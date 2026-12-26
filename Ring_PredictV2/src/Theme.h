@@ -24,6 +24,10 @@ struct ThemeColors {
     QColor onAccent{0x00, 0x00, 0x00};         // text on red
 };
 
+// How strongly the map is shaded red where the last ring is likely to close: first where 8 in 10 games end,
+// then, on top of that, where half of them do. The legend's two boxes are painted the same way.
+inline constexpr double kMostShade = .30, kHalfShade = .52;
+
 // One way text meets a background somewhere in the app
 struct TextPair {
     QString what;

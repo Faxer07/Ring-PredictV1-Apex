@@ -13,6 +13,7 @@
 
 #include "MapPictures.h"
 #include "Theme.h"
+#include "Widgets.h"
 
 namespace rp {
 
@@ -104,8 +105,8 @@ MapRenderer::MapRenderer(GameState* state, MapPictures* pictures, QWidget* paren
     QSizePolicy policy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     policy.setHeightForWidth(true);
     setSizePolicy(policy);
-    setAccessibleDescription(QStringLiteral("Click the map to place the ring. With the keyboard, Enter places the ring in the middle of the map. "
-                                            "After that, arrow keys nudge it, further with Shift, Enter zooms in and out, and Control+Z takes a step back."));
+    setAccessibleDescription(QStringLiteral("Click the map to place the ring. With the keyboard, arrow keys move the ring, further with Shift. "
+                                            "Enter zooms in and out, or puts a ring that is not on the map yet in the middle of it. Control+Z takes a step back."));
 
     glide_.setDuration(kGlideMs);
     glide_.setStartValue(0.0);
@@ -118,6 +119,12 @@ MapRenderer::MapRenderer(GameState* state, MapPictures* pictures, QWidget* paren
         view_ = e >= 1 ? to_ : View{from_.x + (to_.x - from_.x) * part, from_.y + (to_.y - from_.y) * part, span};
         update();
     });
+    pulse_.setDuration(700);
+    pulse_.setStartValue(1.0);
+    pulse_.setEndValue(0.0);
+    pulse_.setEasingCurve(QEasingCurve::InQuad);
+    connect(&pulse_, &QVariantAnimation::valueChanged, this, [this] { update(); });
+    connect(&pulse_, &QVariantAnimation::finished, this, [this] { update(); });
     dragTimer_.setSingleShot(true);
     connect(&dragTimer_, &QTimer::timeout, this, &MapRenderer::applyDrag);
     connect(state_, &GameState::changed, this, &MapRenderer::onStateChanged);
@@ -182,6 +189,13 @@ QStringList MapRenderer::splitName(const QString& name) {
         if (d < gap) { gap = d; best = i; }
     }
     return {words.mid(0, best).join(' '), words.mid(best).join(' ')};
+}
+
+// A red frame that fades: "this is where to tap"
+void MapRenderer::pulse() {
+    if (!animated_ || !isVisible() || style()->styleHint(QStyle::SH_Widget_Animation_Duration, nullptr, this) == 0) return;
+    pulse_.stop();
+    pulse_.start();
 }
 
 void MapRenderer::setPicturesShown(bool on) { picturesShown_ = on; update(); }
@@ -400,8 +414,8 @@ void MapRenderer::paintEvent(QPaintEvent*) {
         meters.translate(X(0), Y(0));
         meters.scale(k, k);
         const QPainterPath most = meters.map(most_), half = meters.map(half_);
-        c.fillPath(most, shade(hot, .30));
-        c.fillPath(half, shade(hot, .52));
+        c.fillPath(most, shade(hot, kMostShade));
+        c.fillPath(half, shade(hot, kHalfShade));
         c.strokePath(most, QPen(shade(hot, .85), 1));
         c.strokePath(half, QPen(t.accentHover, 1.6));
         c.restore();
@@ -540,11 +554,14 @@ void MapRenderer::paintEvent(QPaintEvent*) {
     const double corners[4][4] = {{10, 10, 1, 1}, {w - 10, 10, -1, 1}, {10, h - 10, 1, -1}, {w - 10, h - 10, -1, -1}};
     for (const auto& q : corners) c.drawPolyline(QPolygonF({QPointF(q[0] + 24 * q[2], q[1]), QPointF(q[0], q[1]), QPointF(q[0], q[1] + 24 * q[3])}));
 
-    // the keyboard is here
-    if (hasFocus() && window()->testAttribute(Qt::WA_KeyboardFocusChange)) {
-        c.setPen(QPen(own, 2));
-        c.drawRect(QRectF(rect()).adjusted(2, 2, -2, -2));
+    if (pulse_.state() == QAbstractAnimation::Running) {
+        const double strength = pulse_.currentValue().toDouble();
+        c.setRenderHint(QPainter::Antialiasing, false);
+        c.setPen(QPen(shade(hot, strength), 4));
+        c.drawRect(rect().adjusted(2, 2, -3, -3));
     }
+    // the keyboard is here
+    if (showsKeyboardFocus(this)) paintFocusFrame(c, rect());
 }
 
 } // namespace rp

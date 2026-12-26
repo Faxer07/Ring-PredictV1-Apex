@@ -55,6 +55,9 @@ add_library(ringui STATIC
   src/Theme.cpp src/Theme.h
   src/MapPictures.cpp src/MapPictures.h
   src/MapRenderer.cpp src/MapRenderer.h
+  src/Widgets.cpp src/Widgets.h
+  src/HomePage.cpp src/HomePage.h
+  src/AppWindow.cpp src/AppWindow.h
 )
 target_link_libraries(ringui PUBLIC ringvision Qt6::Widgets Qt6::Concurrent)
 # Fonts, the style sheet and the map pictures travel inside the program

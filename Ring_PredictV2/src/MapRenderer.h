@@ -49,6 +49,7 @@ public:
     static int scaleUnit(double span);                 // meters the scale bar stands for at a view this wide
     static QStringList splitName(const QString& name); // a long place name on two lines
 
+    void pulse();                                      // a short flash of the frame, to show where to tap
     void setAnimated(bool on) { animated_ = on; }      // off: views change at once
     void setPicturesShown(bool on);                    // off: the map is drawn from its locations' outlines alone
     void setWheelZooms(bool on) { wheelZooms_ = on; }  // off where the panel sits in a page that scrolls
@@ -86,7 +87,7 @@ private:
     GameState* state_;
     MapPictures* pictures_;
     View view_, from_, to_;
-    QVariantAnimation glide_;
+    QVariantAnimation glide_, pulse_;
     bool near_ = false, announced_ = false, wasExample_ = true, animated_ = true, picturesShown_ = true, wheelZooms_ = true;
     QString shownMap_;
 

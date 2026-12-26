@@ -21,6 +21,9 @@ rp_test(tst_hotkeys)
 rp_test(tst_detector ringvision)
 rp_test(tst_theme ringui)
 rp_test(tst_maprenderer ringui)
+rp_test(tst_widgets ringui)
+rp_test(tst_home ringui)
+rp_test(tst_appwindow ringui)
 
 # Not a test: paints the screens into PNG files, to look at them without a display
 add_executable(rp_shots shots.cpp)

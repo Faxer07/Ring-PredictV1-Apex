@@ -4,7 +4,9 @@
 #include <QDir>
 #include <QFile>
 
+#include "AppWindow.h"
 #include "GameState.h"
+#include "HomePage.h"
 #include "MapPictures.h"
 #include "MapRenderer.h"
 #include "Theme.h"
@@ -43,6 +45,46 @@ int main(int argc, char** argv) {
     for (int i = 1; i < 5; i++) {
         state.setMap(i);
         map.grab().save(out + QString("/map-%1.png").arg(i));
+    }
+
+    // the Home page, wide and narrow
+    for (const QSize size : {QSize(1440, 860), QSize(1280, 720), QSize(1920, 1010), QSize(760, 2300)}) {
+        GameState session(data);
+        HomePage page(&session, &pictures);
+        page.map()->setAnimated(false);
+        page.setHotkeyHint("IN A MATCH, PRESS ALT+Z TO READ THE MAP OFF YOUR SCREEN AND ALT+Y TO SHOW OR HIDE THE OVERLAY.");
+        page.resize(size);
+        page.show();
+        app.processEvents();
+        const QString name = out + QString("/home-%1x%2").arg(size.width()).arg(size.height());
+        page.grab().save(name + "-start.png");
+        session.placeRing(2, 1534.6, 947.1);
+        app.processEvents();
+        page.grab().save(name + "-ring2.png");
+        if (size.width() != 1440) continue;
+        const MapInfo& m = *session.map();
+        session.setStage(3);
+        session.placeRing(3, 1534.6 + 345 + m.ringRadii[1] - m.ringRadii[2], 947.1);
+        app.processEvents();
+        page.grab().save(name + "-clash.png");
+        session.placeRing(3, 1580, 990);
+        page.map()->setZoomedIn(true);
+        page.setStatus(QString::fromUtf8("No map detected \u2014 open the map and try again."), true);
+        app.processEvents();
+        page.grab().save(name + "-ring3.png");
+    }
+    // the whole window
+    {
+        GameState session(data);
+        AppWindow window(&session, &pictures);
+        window.home()->map()->setAnimated(false);
+        window.home()->setHotkeyHint("IN A MATCH, PRESS ALT+Z TO READ THE MAP OFF YOUR SCREEN AND ALT+Y TO SHOW OR HIDE THE OVERLAY.");
+        window.resize(1360, 860);
+        window.show();
+        app.processEvents();
+        session.placeRing(2, 1534.6, 947.1);
+        app.processEvents();
+        window.grab().save(out + "/window-home.png");
     }
     return 0;
 }

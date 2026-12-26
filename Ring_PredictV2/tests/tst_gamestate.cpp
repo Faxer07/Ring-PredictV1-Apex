@@ -186,6 +186,19 @@ private slots:
         }
         QVERIFY(std::abs(sum - 1.0) < 0.01);
     }
+    void histogramLeavesOutLocationsThatWouldRead0Percent() {
+        GameState s(shippedData());
+        s.placeRing(2, 1534.6, 947.1);                                   // nearly all of the odds in two locations
+        const Results r = s.results();
+        QVERIFY(r.hasPrediction);
+        QVERIFY(r.histogram.size() >= 2);
+        double sum = 0;
+        for (const Bar& bar : r.histogram) {
+            QVERIFY2(bar.percent != "0%", qPrintable(bar.label));
+            sum += bar.share;
+        }
+        QVERIFY(std::abs(sum - 1.0) < 0.01);                             // what was left out is counted under ELSEWHERE
+    }
     void aRingWhereNothingEverEndedSaysSoInsteadOfGuessing() {
         GameState s(shippedData());
         s.placeRing(2, 30, 30);

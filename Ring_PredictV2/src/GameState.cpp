@@ -311,7 +311,7 @@ void GameState::solve() {
 
     double shown = 0;
     for (const LocationShare& s : engine_->histogram(map_, p)) {
-        if (r.histogram.size() >= kHistogramBars) break;
+        if (r.histogram.size() >= kHistogramBars || s.share < .005) break;       // a bar that would read 0% says nothing
         r.histogram.push_back({s.share, percentText(s.share), upper(s.name)});
         shown += s.share;
     }
