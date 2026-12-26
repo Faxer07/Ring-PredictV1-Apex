@@ -17,9 +17,6 @@ namespace {
 
 using json = nlohmann::ordered_json;
 
-const QSize kOverlaySize(360, 150);
-const QSize kOverlayMinimum(220, 96);
-
 QString text(const json& j, const char* key, const QString& fallback) {
     const auto it = j.find(key);
     if (it == j.end() || !it->is_string()) return fallback;

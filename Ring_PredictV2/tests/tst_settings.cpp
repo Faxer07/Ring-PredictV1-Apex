@@ -116,20 +116,22 @@ private slots:
     void theOverlayStartsHorizontallyCenteredInTheUpperPartOfTheScreen() {
         const QRect screen(0, 0, 1920, 1080);
         const QRect r = defaultOverlayRect(screen);
+        QCOMPARE(r.size(), QSize(440, 190));                       // room for the odds, the ring and two alternatives
+        QCOMPARE(r.size(), kOverlaySize);
         QVERIFY(screen.contains(r));
         QVERIFY(std::abs(r.center().x() - screen.center().x()) <= 1);
         QVERIFY(r.bottom() < screen.center().y() - 100);          // clear of the crosshair
     }
     void aSavedPositionOnAScreenThatIsGoneComesBackOntoAScreen() {
         const QList<QRect> screens{QRect(0, 0, 1920, 1080)};
-        const QRect lost(2600, 300, 360, 150);                    // was on a second monitor
+        const QRect lost(2600, 300, 460, 200);                    // was on a second monitor
         const QRect r = fitToScreens(lost, screens);
         QVERIFY(screens[0].contains(r));
         QCOMPARE(r.size(), lost.size());
     }
     void aPositionThatIsStillVisibleIsLeftAlone() {
         const QList<QRect> screens{QRect(0, 0, 1920, 1080), QRect(1920, 0, 1920, 1080)};
-        const QRect kept(2500, 300, 360, 150);
+        const QRect kept(2500, 300, 460, 200);
         QCOMPARE(fitToScreens(kept, screens), kept);
     }
     void anOverlayBiggerThanTheScreenIsShrunkToFit() {

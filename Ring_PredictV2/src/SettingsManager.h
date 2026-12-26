@@ -4,6 +4,7 @@
 #include <QList>
 #include <QObject>
 #include <QRect>
+#include <QSize>
 #include <QString>
 
 namespace rp {
@@ -20,6 +21,8 @@ struct Settings {
     bool operator==(const Settings&) const = default;
 };
 
+// The overlay's size when it first appears, and the smallest it can be made and still be read
+inline constexpr QSize kOverlaySize{440, 190}, kOverlayMinimum{352, 152};
 // Where the overlay first appears: horizontally centered, in the upper part of the screen, clear of the crosshair
 QRect defaultOverlayRect(const QRect& screen);
 // The saved overlay rectangle, moved and shrunk as needed so all of it is on a screen that still exists.

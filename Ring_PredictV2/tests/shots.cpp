@@ -5,12 +5,14 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QPainter>
 #include <QAbstractButton>
 #include <QTemporaryDir>
 
 #include "AppWindow.h"
 #include "MapsPage.h"
 #include "PoiDetailPage.h"
+#include "OverlayWindow.h"
 #include "SettingsManager.h"
 #include "SettingsPage.h"
 #include "DataModels.h"
@@ -157,6 +159,54 @@ int main(int argc, char** argv) {
         page.resize(760, 1000);
         app.processEvents();
         page.grab().save(out + "/settings-narrow.png");
+    }
+    // the overlay in each of its states, pasted onto one sheet over a bright and a dark backdrop
+    {
+        QTemporaryDir dir;
+        SettingsManager settings(dir.filePath("config.json"));
+        settings.load();
+        GameState session(data);
+        OverlayWindow overlay(&session, &settings);
+        overlay.toggle();
+        app.processEvents();
+        QList<QImage> states;
+        const auto snap = [&] { app.processEvents(); states << overlay.grab().toImage(); };
+        snap();                                                        // no ring yet
+        session.placeRing(2, 1534.6, 947.1);
+        snap();                                                        // the odds
+        overlay.setNote("MATCH 86% (HIGH). NOT CONFIRMED YET.");
+        snap();
+        overlay.say(QString::fromUtf8("No map detected — open the map and try again."), true, 60000);
+        snap();
+        overlay.say(QString());
+        overlay.setNote(QString());
+        session.setStage(3);
+        session.placeRing(3, 400, 400);
+        snap();                                                        // rings that cannot be right
+        session.placeRing(3, 1500, 1000);
+        overlay.setAdjusting(true);
+        snap();
+        overlay.setAdjusting(false);
+        overlay.resize(OverlayWindow::smallest());
+        snap();
+        overlay.resize(660, 285);
+        snap();
+        QImage sheet(940, 1010, QImage::Format_RGB32);
+        QPainter p(&sheet);
+        QLinearGradient sky(0, 0, 940, 0);
+        sky.setColorAt(0, QColor(235, 235, 225));
+        sky.setColorAt(1, QColor(30, 40, 50));
+        p.fillRect(sheet.rect(), sky);
+        int x = 20, y = 20, row = 0;
+        for (int i = 0; i < states.size(); i++) {
+            if (x + states[i].width() > sheet.width() - 10) { x = 20; y += row + 20; row = 0; }
+            p.setOpacity(i == 5 ? .9 : .7);                            // as the window is shown: 70%, 90% while adjusting
+            p.drawImage(x, y, states[i]);
+            x += states[i].width() + 20;
+            row = std::max(row, states[i].height());
+        }
+        p.end();
+        sheet.save(out + "/overlay.png");
     }
     return 0;
 }
