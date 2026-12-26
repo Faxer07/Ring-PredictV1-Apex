@@ -13,3 +13,4 @@ function(rp_test name)
 endfunction()
 
 rp_test(tst_datamodels)
+rp_test(tst_engine)

@@ -34,6 +34,7 @@ endif()
 # ---- ringcore: everything that is not a window. The tests link against this.
 add_library(ringcore STATIC
   src/DataModels.cpp src/DataModels.h
+  src/PredictionEngine.cpp src/PredictionEngine.h
 )
 target_include_directories(ringcore PUBLIC src)
 target_link_libraries(ringcore PUBLIC Qt6::Core nlohmann_json::nlohmann_json)
