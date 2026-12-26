@@ -1,0 +1,77 @@
+# Builds Ring_PredictV2 and runs its tests on Linux and on Windows. The Windows job also packages the program
+# with the libraries it needs, as a downloadable artifact.
+name: Ring_PredictV2
+
+on:
+  push:
+    branches: [main]
+    paths: ['Ring_PredictV2/**', '.github/workflows/ring-predict-v2.yml']
+  pull_request:
+    paths: ['Ring_PredictV2/**', '.github/workflows/ring-predict-v2.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ring-predict-v2-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux (build and tests)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt 6, OpenCV and nlohmann/json
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++ \
+            qt6-base-dev qt6-image-formats-plugins libopencv-dev nlohmann-json3-dev
+      - name: Configure
+        run: cmake -S Ring_PredictV2 -B build -G Ninja
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+        env:
+          QT_QPA_PLATFORM: offscreen
+
+  windows:
+    name: Windows (build, tests and package)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt 6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.7.3'
+          arch: win64_msvc2019_64
+          modules: qtimageformats
+          cache: true
+      - name: Install OpenCV
+        shell: pwsh
+        run: |
+          choco install opencv -y --no-progress
+          "C:\tools\opencv\build\x64\vc16\bin" >> $env:GITHUB_PATH
+      - name: Set up the Microsoft compiler
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Configure
+        shell: pwsh
+        run: >
+          cmake -S Ring_PredictV2 -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR"
+          -DOpenCV_DIR=C:/tools/opencv/build
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+        env:
+          QT_QPA_PLATFORM: offscreen
+      - name: Package
+        run: cmake --install build --prefix package
+      - name: Upload the program
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ring_PredictV2-windows
+          path: package/bin
