@@ -223,6 +223,30 @@ private slots:
         QCOMPARE(read.mapIndex, kit_->map("E-DISTRICT"));
     }
 
+    void theSamplePicturesOfTheManualTestAreReadAsItsChecklistSays() {
+        // docs/samples holds made-up screenshots for trying the upload without the game; tests/samples.cpp paints them
+        const QString folder = QStringLiteral(RP_SOURCE_DIR "/docs/samples/");
+        struct Sample { const char* file; const char* map; QList<int> rings; };
+        for (const Sample& sample : {Sample{"e-district-ring-2.jpg", "E-DISTRICT", {1, 2}},
+                                     Sample{"storm-point-rings-2-and-3.jpg", "STORM POINT", {2, 3}}}) {
+            Rig r(*kit_);
+            QVERIFY2(r.shots.readFile(folder + sample.file), sample.file);
+            const ScreenRead read = r.wait();
+            QVERIFY2(read.opened, sample.file);
+            QVERIFY2(read.found(), sample.file);
+            QCOMPARE(read.mapIndex, kit_->map(sample.map));
+            QVERIFY2(mapConfidence(read.strength) == Confidence::High, sample.file);
+            QList<int> rings;
+            for (const DetectedRing& ring : read.rings) rings << ring.n;
+            QCOMPARE(rings, sample.rings);
+        }
+        Rig r(*kit_);
+        QVERIFY(r.shots.readFile(folder + "no-map.jpg"));
+        const ScreenRead read = r.wait();
+        QVERIFY(read.opened);
+        QVERIFY(!read.found());
+    }
+
     void aPictureInAFormatQtHasNoReaderForIsStillOpened() {
         // a Sun raster file: OpenCV reads it, Qt does not. The same road takes a WebP file where Qt has no WebP reader.
         QTemporaryDir dir;

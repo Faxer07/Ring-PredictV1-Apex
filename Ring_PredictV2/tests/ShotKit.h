@@ -36,12 +36,12 @@ struct Kit {
     }
     int map(const char* name) const { return data->mapIndex(name); }
 
-    // The game's map screen: the map fills the height, 420 pixels in from the left. `closed` is the ring the storm
+    // The game's map screen, 16 to 9: the map fills the height, in the middle. `closed` is the ring the storm
     // has reached (0: none yet), `next` the ring drawn inside it. Middles are fractions of the map's width.
-    QImage screen(const char* mapName, int closed, double cu, double cv, int next, double nu, double nv) const {
+    QImage screen(const char* mapName, int closed, double cu, double cv, int next, double nu, double nv, int height = 1080) const {
         const int m = map(mapName);
         synthetic::Shot s;
-        s.W = 1920; s.H = 1080; s.x0 = 420; s.y0 = 0; s.side = 1080;
+        s.H = height; s.W = height * 16 / 9; s.side = height; s.x0 = (s.W - s.side) / 2; s.y0 = 0;
         s.furniture = true;
         const auto ring = [&](int n, double u, double v) {
             synthetic::Ring r;
@@ -57,7 +57,7 @@ struct Kit {
         return toImage(synthetic::paint(s, references[size_t(m)].picture));
     }
     // A desktop with windows on it and no map
-    QImage desktop(int seed = 11) const { return toImage(synthetic::paintOther("desktop", 1920, 1080, seed)); }
+    QImage desktop(int seed = 11, int height = 1080) const { return toImage(synthetic::paintOther("desktop", height * 16 / 9, height, seed)); }
 };
 
 } // namespace shotkit

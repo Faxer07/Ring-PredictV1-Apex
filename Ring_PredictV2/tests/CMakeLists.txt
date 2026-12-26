@@ -33,6 +33,11 @@ rp_test(tst_captureflow ringui)
 rp_test(tst_appwindow ringui)
 rp_test(tst_app ringui)
 
+# Not a test: writes the sample screenshots of docs/samples
+add_executable(rp_samples samples.cpp)
+target_link_libraries(rp_samples PRIVATE ringui)
+target_compile_definitions(rp_samples PRIVATE RP_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
+
 # Not a test: paints the screens into PNG files, to look at them without a display
 add_executable(rp_shots shots.cpp)
 target_link_libraries(rp_shots PRIVATE ringui)

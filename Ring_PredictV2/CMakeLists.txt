@@ -57,6 +57,7 @@ qt_add_resources(ringcore "defaults" PREFIX "/defaults" BASE data
 # ---- ringvision: reading screenshots. Kept apart so the data and the math build without OpenCV.
 add_library(ringvision STATIC src/MapDetector.cpp src/MapDetector.h)
 target_link_libraries(ringvision PUBLIC ringcore ${OpenCV_LIBS})
+target_include_directories(ringvision PUBLIC ${OpenCV_INCLUDE_DIRS})
 
 # ---- ringui: the windows. A library, so the tests can drive the same widgets the program shows.
 add_library(ringui STATIC

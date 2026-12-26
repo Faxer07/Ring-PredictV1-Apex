@@ -1,0 +1,197 @@
+# Ring_PredictV2: manual test checklist
+
+Thirteen steps, in the order of the build specification's checklist. Each step says what to do and what must
+be seen. Steps 7 to 10 need Windows; the others can be done on any system the program is built on.
+
+## Before you start
+
+- Build and start the program as described in [the README](../README.md#build-and-run).
+- For a clean first run, delete `config.json` (Settings shows where it is) or start with
+  `--settings <a new file>`.
+- For steps 7 and 8 with the game: set Apex Legends to **Borderless Window** (Settings, Video, Display
+  Mode). Without the game, a picture of the in-game map shown full screen stands in for it in step 7, for
+  example one of the sample pictures in an image viewer.
+- `docs/samples/` holds three pictures for trying the upload without the game. They are made-up
+  screenshots: the real map picture, placed and marked the way the game's map screen shows it.
+
+  | File | What it shows |
+  | --- | --- |
+  | `e-district-ring-2.jpg` | E-District, Ring 1 closed, Ring 2 drawn inside it |
+  | `storm-point-rings-2-and-3.jpg` | Storm Point, Ring 2 closed, Ring 3 drawn inside it |
+  | `no-map.jpg` | A desktop with windows on it and no map |
+
+## The steps
+
+### 1. Start the app
+
+Start `Ring_PredictV2`.
+
+- [ ] The main window opens on the Home page. The navigation bar shows a small black square, `RING PREDICTOR`,
+      the labels `Home`, `Maps`, `Settings`, and the button `UPLOAD` at the right.
+- [ ] The headline reads `CALL THE LAST RING BEFORE IT CLOSES`.
+- [ ] The subtext reads `UPLOAD A SCREENSHOT OF YOUR MAP, OR TAP THE MIDDLE OF YOUR NEWEST RING.`
+- [ ] `RING 2` and `E-DISTRICT` are the selected (red) ring card and map button.
+- [ ] The overlay is on the screen, in the upper middle, see-through, on top of other windows.
+
+### 2. Upload a screenshot
+
+Click `UPLOAD SCREENSHOT` and choose `docs/samples/e-district-ring-2.jpg`.
+
+- [ ] The status line reads `E-DISTRICT, RING 2 READ FROM e-district-ring-2.jpg. CHECK IT, THEN CONFIRM.`
+- [ ] A card titled `READ FROM e-district-ring-2.jpg` shows a cut-out of the picture with the circles found,
+      `MATCH nn% (HIGH)` for the map and `CONFIDENCE: ...` for the ring.
+- [ ] Ring 2 is drawn on the map, and the results below show a percentage with the badge `1`, a location,
+      a line like `60 M NORTH-WEST OF CENTER`, and two alternatives like `25% — LOCATION`.
+- [ ] `CONFIRM` makes the status read `CONFIRMED: RING 2 ON E-DISTRICT.`
+
+Repeat with `storm-point-rings-2-and-3.jpg`.
+
+- [ ] The status reads `STORM POINT, RINGS 2 AND 3 READ FROM storm-point-rings-2-and-3.jpg. CHECK IT, THEN
+      CONFIRM.`, `STORM POINT` and `RING 3` become selected, and both rings are on the map.
+- [ ] `DISCARD` puts back E-District with the ring confirmed before.
+
+Repeat with `no-map.jpg`.
+
+- [ ] The status reads `No map detected in no-map.jpg — use a screenshot of the in-game map and try again.`
+      and nothing else changes.
+
+### 3. Tap the map
+
+Click `NEW GAME`. The instruction under the map reads `TAP TO MOVE RING 2, OR ZOOM IN TO ADJUST.` Click
+`TAP THE MAP`, then click somewhere on the map.
+
+- [ ] `TAP THE MAP` flashes the map's frame to show where to tap.
+- [ ] Ring 2 is drawn centered where you clicked, with its badge `2`, and the map moves in close on it. The
+      instruction now reads `DRAG UNTIL THE CIRCLE MATCHES YOUR RING 2.`
+- [ ] Click `ZOOM OUT`: the whole map shows again and the instruction reads `TAP TO MOVE RING 2, OR ZOOM IN
+      TO ADJUST.`
+- [ ] Clicking another spot moves Ring 2 there, and the prediction changes with it.
+
+### 4. Switch ring and map
+
+Click `RING 3`, then `RING 4`, then `RING 2`. Click each of the five map buttons.
+
+- [ ] The clicked ring card turns red (filled) and the others become outlined.
+- [ ] With `RING 3` selected, the instruction asks for Ring 3 (`TAP INSIDE RING 2 TO PLACE RING 3.`).
+- [ ] The clicked map button turns red, and the map picture and its location names change.
+- [ ] Every map keeps its own rings: a map you have not tapped yet shows the example ring, and coming back
+      to E-DISTRICT shows the Ring 2 you placed there.
+
+### 5. Zoom in
+
+Select `RING 2` on E-DISTRICT. With the whole map showing (the scale bar reads `250 M`), click `ZOOM IN`.
+
+- [ ] The map enlarges around the ring, the button now reads `ZOOM OUT`, and the scale bar changes to a
+      smaller unit (for example `50 M`).
+- [ ] Dragging slides the map under the ring, which moves the ring on the map; the instruction reads
+      `DRAG UNTIL THE CIRCLE MATCHES YOUR RING 2.`
+- [ ] `ZOOM OUT` shows the whole map again.
+
+### 6. Overlapping rings
+
+Place Ring 2. Select `RING 3` and tap inside Ring 2 to place Ring 3; the map moves in close on it. Drag
+until part of Ring 3 is outside Ring 2.
+
+- [ ] A red warning appears: `RING 3 STICKS OUT OF YOUR RING 2 BY ABOUT nnn M, WHICH THE GAME NEVER ALLOWS.
+      ONE OF THE TWO CIRCLES IS OFF.`
+- [ ] No prediction is shown while the warning is there, and the overlay shows the warning instead of odds.
+- [ ] Dragging Ring 3 back inside Ring 2 removes the warning and brings the prediction back.
+
+### 7. ALT+Z (Windows)
+
+With the game's full map open (or a sample picture shown full screen), press ALT+Z.
+
+- [ ] The main window does not need to be in front. The overlay says `READING THE MAP...`, then shows the
+      prediction with the note `MATCH nn% (...). NOT CONFIRMED YET.`
+- [ ] In the main window, the status reads `<MAP>, RING n READ OFF YOUR SCREEN. CHECK IT, THEN CONFIRM.`
+      and the card `READ OFF YOUR SCREEN` shows the map, the ring and their confidence.
+- [ ] The map and the ring can be changed on the card before `CONFIRM`.
+- [ ] Pressing ALT+Z several times quickly reads the screen once.
+
+Close the map (show the desktop or the game without its map) and press ALT+Z.
+
+- [ ] The status line and the overlay read `No map detected — open the map and try again.` and the rings on
+      the page are unchanged.
+
+### 8. ALT+Y and the overlay (Windows)
+
+Press ALT+Y while the game (or any other program) has the keyboard.
+
+- [ ] The overlay disappears; ALT+Y again brings it back. The other program keeps the keyboard throughout.
+- [ ] Clicking on the overlay clicks what is underneath it.
+- [ ] The overlay stays on top of the game (Borderless Window mode).
+
+In Settings click `Move or Resize Overlay`.
+
+- [ ] The overlay shows `DRAG TO MOVE. DRAG THE CORNER TO RESIZE.` and a `DONE` button. Dragging its body
+      moves it; dragging its lower right corner resizes it; right-clicking it offers `Done` and
+      `Reset Position and Size`.
+- [ ] After `DONE`, clicks go through it again.
+- [ ] Press ALT+Y: it hides. Close and restart the app: the overlay comes back where you left it, at the
+      size you gave it.
+
+### 9. Rebind a hotkey (Windows)
+
+In Settings click the `Capture Hotkey:` field and press ALT+X.
+
+- [ ] The field shows `ALT+X`. ALT+X now reads the screen; ALT+Z no longer does.
+- [ ] Click the field again and press ALT+Y: an error says `ALT+Y is already the Overlay Hotkey. Choose a
+      different combination.` and the field keeps `ALT+X`.
+- [ ] Click the field and press CTRL+C: an error says `CTRL+C is a Windows shortcut. Choose a different
+      combination.` and the binding is unchanged.
+- [ ] `Reset to Defaults` puts back `ALT+Z` and `ALT+Y`, and both work again.
+- [ ] Restart the app after a rebind: the new binding is still there.
+
+### 10. Disable the overlay (Windows)
+
+In Settings untick `Enable Overlay`.
+
+- [ ] The overlay disappears, and ALT+Y does nothing.
+- [ ] Tick it again: the overlay is back, and ALT+Y toggles it.
+- [ ] Move the `Overlay Opacity` slider: the overlay becomes more or less see-through at once. The default is
+      70%.
+
+### 11. Maps and a location's page
+
+Click `Maps`. Expand `E-DISTRICT`. Click `Resort`.
+
+- [ ] The page lists the five maps in uppercase: `E-DISTRICT`, `OLYMPUS`, `BROKEN MOON`, `STORM POINT`,
+      `WORLD'S EDGE`. Expanding one lists its locations in normal case (Resort, City Hall, ...), each with
+      the share of games that ended there.
+- [ ] The location's page is titled `Resort (on E-DISTRICT)` and has four sections: `COMMON ENDING ZONES`,
+      `APPEARANCE FREQUENCY`, `PULL CENTER RELATION`, `RING TRANSITIONS`, each with figures. A figure the data
+      does not have reads `N/A (PLACEHOLDER)`.
+- [ ] The back control returns to the Maps page.
+
+### 12. Text labels
+
+Compare the texts on the screen with the list in section 8 of the build specification.
+
+- [ ] Navigation bar: `RING PREDICTOR`, `Home`, `Maps`, `Settings`, `UPLOAD`.
+- [ ] Home: `UPLOAD SCREENSHOT`, `TAP THE MAP`, `ZOOM IN`, `NEW GAME`, `RING 2`, `RING 3`, `RING 4`, the five
+      map names, `250 M`, `HALF OF GAMES END HERE`, `8 IN 10 END IN HERE`, `WHERE IT SHOULD END`.
+- [ ] Results: `BASED ON THE n RECORDED GAMES THAT ENDED WHERE THIS RING CAN STILL CLOSE, OUT OF 4,022 ON
+      E-DISTRICT` and `HOW OFTEN IT'S RIGHT FROM RING 2 ON E-DISTRICT`.
+- [ ] Settings: `Capture Hotkey:`, `Overlay Hotkey:`, `Reset to Defaults`, `Enable Overlay`,
+      `Overlay Opacity`, `Import Data...`, `Export Data...`, `Reset Data to Defaults`.
+
+### 13. Colors
+
+Look at every page and at the overlay.
+
+- [ ] The background is black, the text white or light gray, and buttons, selected items, badges, the legend
+      and the chart bars are red. Nothing is yellow.
+- [ ] Disabled or unselected accents are dark red (maroon) outlines, and every text is easy to read.
+
+## Data files (acceptance criterion 6)
+
+Not in the specification's thirteen steps, but one of its acceptance criteria.
+
+- [ ] On the Maps page, expand `E-DISTRICT`: `Resort` shows `1.8%`. In Settings click `Open Data Folder` and
+      open `zoneStats.json` in a text editor. In the row `"map": "E-DISTRICT", "ring": 2, "poi": "Resort"`
+      change `"probability": 0.01815` to `"probability": 0.5` and save. Within a second the Maps page shows
+      `50.0%` for `Resort`.
+- [ ] Break the file (delete a comma) and save: the Home status line names the file and the problem and says
+      that the last good data stays in use. Undo the change: the message goes away.
+- [ ] `Export Data...` writes the three files to a folder you choose; `Import Data...` reads edited copies
+      back; `Reset Data to Defaults` restores the built-in data after asking.

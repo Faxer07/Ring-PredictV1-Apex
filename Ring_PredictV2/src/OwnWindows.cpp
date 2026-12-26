@@ -2,6 +2,7 @@
 
 #include <cmath>
 
+#include <QGuiApplication>
 #include <QRegion>
 #include <QWidget>
 
@@ -75,6 +76,8 @@ QList<QRect> visibleParts(const QWidget* window) {
     if (!window || !window->isVisible() || window->isMinimized()) return {};
     const QRect frame = window->frameGeometry();
 #ifdef Q_OS_WIN
+    // Only Qt's "windows" platform puts a real window behind a widget; the tests run on the "offscreen" one
+    if (QGuiApplication::platformName() != QLatin1String("windows")) return {frame};
     Above above;
     above.own = reinterpret_cast<HWND>(window->internalWinId());
     above.process = GetCurrentProcessId();

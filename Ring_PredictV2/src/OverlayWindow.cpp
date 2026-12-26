@@ -109,6 +109,8 @@ void OverlayWindow::applyFlags() {
 // that the overlay is never in the picture this app reads.
 void OverlayWindow::applyNative() {
 #ifdef Q_OS_WIN
+    // Only Qt's "windows" platform puts a real window behind a widget; the tests run on the "offscreen" one
+    if (QGuiApplication::platformName() != QLatin1String("windows")) return;
     const HWND window = reinterpret_cast<HWND>(winId());
     if (!window) return;
     LONG_PTR style = GetWindowLongPtrW(window, GWL_EXSTYLE);

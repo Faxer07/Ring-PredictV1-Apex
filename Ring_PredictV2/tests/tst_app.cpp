@@ -289,6 +289,118 @@ private slots:
         QVERIFY(r.app->state()->ring(2).has_value());
     }
 
+    void theSampleScreenshotsGiveWhatTheManualChecklistSays() {
+        // docs/MANUAL_TEST_CHECKLIST.md, step 2, with the pictures of docs/samples
+        Rig r;
+        r.app->chooseScreenshot = [] { return QStringLiteral(RP_SOURCE_DIR "/docs/samples/e-district-ring-2.jpg"); };
+        QTest::mouseClick(withText<QAbstractButton>(r.app->home(), "UPLOAD SCREENSHOT"), Qt::LeftButton);
+        r.settle();
+        QCOMPARE(r.app->home()->status(), QString("E-DISTRICT, RING 2 READ FROM e-district-ring-2.jpg. CHECK IT, THEN CONFIRM."));
+        ConfirmCard* card = r.app->flow()->card();
+        QCOMPARE(card->title(), QString("READ FROM e-district-ring-2.jpg"));
+        QVERIFY2(card->mapNote().startsWith("MATCH ") && card->mapNote().endsWith("% (HIGH)"), qPrintable(card->mapNote()));
+        QVERIFY2(card->ringNote().startsWith("CONFIDENCE: "), qPrintable(card->ringNote()));
+        QCOMPARE(r.app->state()->mapName(), QString("E-DISTRICT"));
+        QVERIFY(r.app->state()->ring(2).has_value());                // Ring 1 only anchors the reading: the odds start at Ring 2
+        QVERIFY(r.app->state()->results().hasPrediction);            // a prediction is on the page at once
+        QTest::mouseClick(card->confirmButton(), Qt::LeftButton);
+        QCOMPARE(r.app->home()->status(), QString("CONFIRMED: RING 2 ON E-DISTRICT."));
+
+        r.app->chooseScreenshot = [] { return QStringLiteral(RP_SOURCE_DIR "/docs/samples/storm-point-rings-2-and-3.jpg"); };
+        QTest::mouseClick(withText<QAbstractButton>(r.app->home(), "UPLOAD SCREENSHOT"), Qt::LeftButton);
+        r.settle();
+        QCOMPARE(r.app->home()->status(), QString("STORM POINT, RINGS 2 AND 3 READ FROM storm-point-rings-2-and-3.jpg. CHECK IT, THEN CONFIRM."));
+        QCOMPARE(r.app->state()->mapName(), QString("STORM POINT"));
+        QCOMPARE(r.app->state()->stage(), 3);
+        QTest::mouseClick(r.app->flow()->card()->discardButton(), Qt::LeftButton);
+        QCOMPARE(r.app->state()->mapName(), QString("E-DISTRICT"));  // back to what was confirmed before
+
+        r.app->chooseScreenshot = [] { return QStringLiteral(RP_SOURCE_DIR "/docs/samples/no-map.jpg"); };
+        QTest::mouseClick(withText<QAbstractButton>(r.app->home(), "UPLOAD SCREENSHOT"), Qt::LeftButton);
+        r.settle();
+        QCOMPARE(r.app->home()->status(), QString::fromUtf8("No map detected in no-map.jpg — use a screenshot of the in-game map and try again."));
+        QVERIFY(!r.app->flow()->isPending());
+    }
+
+    void tappingZoomingAndOverlappingGoAsTheManualChecklistSays() {
+        // docs/MANUAL_TEST_CHECKLIST.md, steps 3 to 6, done with the mouse on the running app
+        Rig r;
+        HomePage* home = r.app->home();
+        MapRenderer* map = home->map();
+        GameState* state = r.app->state();
+        const auto click = [&](const char* text) {
+            QAbstractButton* button = withText<QAbstractButton>(home, text);
+            QVERIFY2(button && button->isVisibleTo(home), text);
+            QTest::mouseClick(button, Qt::LeftButton);
+        };
+        const auto tap = [&](double x, double y) {
+            QTest::qWait(500);                                       // two taps in quick succession are one double click
+            QTest::mouseClick(map, Qt::LeftButton, Qt::NoModifier, map->toWidget(x, y).toPoint());
+        };
+        const auto isNear = [](const std::optional<Point>& ring, double x, double y) { return ring && std::hypot(ring->x - x, ring->y - y) < 12; };
+
+        // step 3: tap the map
+        QVERIFY(shows<QLabel>(home, "TAP TO MOVE RING 2, OR ZOOM IN TO ADJUST."));
+        click("NEW GAME");
+        click("TAP THE MAP");
+        tap(1100, 1000);
+        QVERIFY(isNear(state->ring(2), 1100, 1000));
+        QVERIFY(map->isZoomedIn());                                  // a placed ring is shown close up
+        QVERIFY(shows<QLabel>(home, "DRAG UNTIL THE CIRCLE MATCHES YOUR RING 2."));
+        click("ZOOM OUT");
+        QVERIFY(shows<QLabel>(home, "TAP TO MOVE RING 2, OR ZOOM IN TO ADJUST."));
+        QCOMPARE(map->scaleLabel(), QString("250 M"));
+        const QString before = state->results().spots.value(0).line;
+        tap(700, 1500);
+        QVERIFY(isNear(state->ring(2), 700, 1500));
+        QVERIFY(state->results().hasPrediction);
+        QVERIFY(state->results().spots.value(0).line != before);     // the prediction moved with the ring
+
+        // step 4: another ring, another map
+        click("RING 3");
+        QCOMPARE(state->stage(), 3);
+        QVERIFY(shows<QLabel>(home, "TAP INSIDE RING 2 TO PLACE RING 3."));
+        click("OLYMPUS");
+        QCOMPARE(state->mapName(), QString("OLYMPUS"));
+        QVERIFY(!state->ring(2).has_value());                        // every map has its own rings
+        click("E-DISTRICT");
+        QVERIFY(isNear(state->ring(2), 700, 1500));                  // and keeps them
+
+        // step 5: zoom in
+        click("RING 2");
+        if (map->isZoomedIn()) click("ZOOM OUT");
+        click("ZOOM IN");
+        QVERIFY(map->isZoomedIn());
+        QVERIFY(withText<QAbstractButton>(home, "ZOOM OUT") != nullptr);
+        QVERIFY(map->scaleLabel() != QString("250 M"));              // a smaller unit for a closer view
+        click("ZOOM OUT");
+        QVERIFY(!map->isZoomedIn());
+
+        // step 6: Ring 3 placed inside Ring 2, then dragged until it sticks out
+        click("RING 3");
+        tap(700, 1500);
+        QVERIFY(isNear(state->ring(3), 700, 1500));
+        QVERIFY(state->results().warning.isEmpty());
+        QVERIFY(map->isZoomedIn());
+        const QPoint from = map->rect().center();
+        const int far = int(260 / (map->view().span / qMin(map->width(), map->height())));   // 260 m, in pixels of the panel
+        QTest::mousePress(map, Qt::LeftButton, Qt::NoModifier, from);
+        QTest::mouseMove(map, from + QPoint(20, 0));
+        QTest::mouseMove(map, from + QPoint(far, 0));
+        QTest::mouseRelease(map, Qt::LeftButton, Qt::NoModifier, from + QPoint(far, 0));
+        const QString warning = state->results().warning;
+        QVERIFY2(warning.startsWith("RING 3 STICKS OUT OF YOUR RING 2 BY ABOUT "), qPrintable(warning));
+        QVERIFY(warning.endsWith(" M, WHICH THE GAME NEVER ALLOWS. ONE OF THE TWO CIRCLES IS OFF."));
+        QVERIFY(!state->results().hasPrediction);
+        QVERIFY(r.app->overlay()->lines().join(' ').contains(warning));
+        QTest::mousePress(map, Qt::LeftButton, Qt::NoModifier, from);
+        QTest::mouseMove(map, from - QPoint(20, 0));
+        QTest::mouseMove(map, from - QPoint(far, 0));
+        QTest::mouseRelease(map, Qt::LeftButton, Qt::NoModifier, from - QPoint(far, 0));
+        QVERIFY(state->results().warning.isEmpty());                 // back inside: the warning is gone
+        QVERIFY(state->results().hasPrediction);
+    }
+
     void theUploadButtonOnTheHomePageDoesTheSame() {
         Rig r;
         const QString path = r.dir.filePath("shot.png");
@@ -429,6 +541,24 @@ private slots:
         QCOMPARE(r.app->state()->data(), r.app->store()->data());    // the session works with the new data too
         QVERIFY(!withText<PoiRow>(card, "Resort"));
         QVERIFY(r.app->home()->status().isEmpty());
+    }
+
+    void aChangedShareInZoneStatsShowsOnTheMapsPage() {
+        // docs/MANUAL_TEST_CHECKLIST.md, "Data files": one number edited in one file
+        Rig r;
+        const auto resort = [&]() -> PoiRow* {
+            MapCard* card = r.app->maps()->card("E-DISTRICT");
+            return card ? withText<PoiRow>(card, "Resort") : nullptr;
+        };
+        QVERIFY(resort());
+        QCOMPARE(resort()->figure(), QString("1.8%"));
+        const QString stats = QDir(r.dataDir()).filePath("zoneStats.json");
+        QString text = fileText(stats);
+        const QRegularExpression row("(\"ring\":\\s*2,\\s*\"poi\":\\s*\"Resort\",\\s*\"probability\":\\s*)0\\.01815");
+        QVERIFY(text.contains(row));
+        text.replace(row, "\\10.5");
+        writeText(stats, text);
+        QTRY_VERIFY_WITH_TIMEOUT(resort() && resort()->figure() == QString("50.0%"), 15000);
     }
 
     void aDataFileThatCannotBeReadIsReportedAndTheLastGoodDataStays() {
