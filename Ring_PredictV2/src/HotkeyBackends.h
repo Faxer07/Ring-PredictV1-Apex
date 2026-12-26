@@ -8,11 +8,11 @@
 
 #include <QHash>
 #include <QObject>
+#include <QPointer>
+#include <QShortcut>
+#include <QWidget>
 
 #include "HotkeyManager.h"
-
-class QShortcut;
-class QWidget;
 
 namespace rp {
 
@@ -30,8 +30,9 @@ public:
     bool isGlobal() const override { return false; }
 
 private:
-    QWidget* host_;
-    QHash<int, QShortcut*> shortcuts_;
+    // The shortcuts belong to the window and go when it goes, whichever of the two is deleted first
+    QPointer<QWidget> host_;
+    QHash<int, QPointer<QShortcut>> shortcuts_;
 };
 
 } // namespace rp

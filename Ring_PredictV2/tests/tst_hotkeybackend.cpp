@@ -71,6 +71,17 @@ private slots:
         QCOMPARE(r.fired, QList<int>{1});
     }
 
+    void theWindowGoingBeforeTheHotkeysIsSafe() {
+        auto host = std::make_unique<QWidget>();
+        auto backend = std::make_unique<LocalHotkeyBackend>(host.get());
+        QVERIFY(backend->registerHotkey(1, Hotkey::parse("ALT+Z")));
+        QVERIFY(backend->registerHotkey(2, Hotkey::parse("ALT+Y")));
+        host.reset();                                                // the window is deleted first, and its shortcuts with it
+        backend->unregisterHotkey(1);
+        QVERIFY(!backend->registerHotkey(1, Hotkey::parse("ALT+Z")));    // nothing left to hang it on
+        backend.reset();                                             // and nothing is deleted twice
+    }
+
     void somethingThatIsNotACombinationIsRefused() {
         Rig r;
         QVERIFY(!r.backend->registerHotkey(1, Hotkey()));

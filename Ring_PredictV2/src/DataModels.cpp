@@ -23,6 +23,7 @@ namespace {
 const char* const kMapsFile = "maps.json";
 const char* const kStatsFile = "zoneStats.json";
 const char* const kGamesFile = "recordedGames.json";
+const char* const kNoteFile = "README.md";           // how to edit the three files
 
 // Stand-in geometry for a map that gives none: the sizes most maps share
 const double kDefaultSize = 2286.0;
@@ -411,6 +412,8 @@ bool DataStore::load() {
     std::string texts[3];
     QString problem;
     const QStringList names = fileNames();
+    // how to edit the files, beside the files; one the user changed is left alone
+    if (!QFile::exists(path(kNoteFile))) writeText(path(kNoteFile), defaultText(kNoteFile).toStdString());
     for (int i = 0; i < 3; i++) {
         if (!QFile::exists(path(names[i]))) writeText(path(names[i]), defaultText(names[i]).toStdString());
         if (!readText(path(names[i]), texts[i])) {

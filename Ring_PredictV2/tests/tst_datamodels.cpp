@@ -183,6 +183,20 @@ private slots:
     }
 
     // ---- DataStore: the files on disk
+    void aNoteOnHowToEditTheFilesIsPutBesideThem() {
+        QTemporaryDir dir;
+        DataStore store(dir.filePath("data"));
+        QVERIFY(store.load());
+        const QString path = dir.filePath("data/README.md");
+        const QString note = QString::fromStdString(readFile(path));
+        for (const char* word : {"maps.json", "zoneStats.json", "probability", "sampleSize", "Placeholder"}) QVERIFY2(note.contains(word), word);
+        writeFile(path, "my own notes");                             // a note the user wrote over is left alone
+        QVERIFY(store.load());
+        QCOMPARE(QString::fromStdString(readFile(path)), QString("my own notes"));
+        QVERIFY(store.resetToDefaults());                            // the data goes back; the note is not data
+        QCOMPARE(QString::fromStdString(readFile(path)), QString("my own notes"));
+    }
+
     void storeWritesTheDefaultsIntoAnEmptyFolder() {
         QTemporaryDir dir;
         DataStore store(dir.filePath("data"));

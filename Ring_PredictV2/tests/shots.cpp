@@ -9,6 +9,7 @@
 #include <QAbstractButton>
 #include <QTemporaryDir>
 
+#include "App.h"
 #include "AppWindow.h"
 #include "MapsPage.h"
 #include "PoiDetailPage.h"
@@ -163,6 +164,31 @@ int main(int argc, char** argv) {
         app.processEvents();
         page.grab().save(out + "/settings-narrow.png");
     }
+    // the whole application, as it comes up, page by page
+    {
+        QTemporaryDir fresh;
+        App::Options options;
+        options.dataDir = fresh.filePath("data");
+        options.settingsFile = fresh.filePath("config.json");
+        App whole(options);
+        whole.home()->map()->setAnimated(false);
+        whole.window()->resize(1360, 860);
+        whole.show();
+        app.processEvents();
+        whole.window()->grab().save(out + "/app-home.png");
+        whole.window()->showPage(AppWindow::Maps);
+        whole.maps()->card("E-DISTRICT")->setExpanded(true);
+        app.processEvents();
+        whole.window()->grab().save(out + "/app-maps.png");
+        emit whole.maps()->poiChosen("E-DISTRICT", "Energy Bank");
+        app.processEvents();
+        whole.window()->grab().save(out + "/app-detail.png");
+        whole.window()->showPage(AppWindow::Settings);
+        app.processEvents();
+        whole.window()->grab().save(out + "/app-settings.png");
+        whole.overlay()->grab().save(out + "/app-overlay.png");
+    }
+
     // the Home page with a reading waiting to be confirmed
     {
         shotkit::Kit kit;

@@ -31,6 +31,7 @@ rp_test(tst_overlay ringui)
 rp_test(tst_capture ringui)
 rp_test(tst_captureflow ringui)
 rp_test(tst_appwindow ringui)
+rp_test(tst_app ringui)
 
 # Not a test: paints the screens into PNG files, to look at them without a display
 add_executable(rp_shots shots.cpp)

@@ -5,6 +5,8 @@
 #include <QApplication>
 #include <QTemporaryDir>
 
+#include <opencv2/imgcodecs.hpp>
+
 #include "OwnWindows.h"
 #include "ScreenshotManager.h"
 #include "ShotKit.h"
@@ -218,6 +220,22 @@ private slots:
         QVERIFY(read.opened);
         QCOMPARE(read.name, QString("my map.png"));
         QCOMPARE(read.source, ScreenRead::Source::File);
+        QCOMPARE(read.mapIndex, kit_->map("E-DISTRICT"));
+    }
+
+    void aPictureInAFormatQtHasNoReaderForIsStillOpened() {
+        // a Sun raster file: OpenCV reads it, Qt does not. The same road takes a WebP file where Qt has no WebP reader.
+        QTemporaryDir dir;
+        const QString path = dir.filePath("map.ras");
+        const QImage bgr = ring2_.convertToFormat(QImage::Format_BGR888);
+        const cv::Mat picture(bgr.height(), bgr.width(), CV_8UC3, const_cast<uchar*>(bgr.constBits()), size_t(bgr.bytesPerLine()));
+        QVERIFY(cv::imwrite(path.toStdString(), picture));
+        QVERIFY(QImage(path).isNull());                              // Qt alone cannot
+        Rig r(*kit_);
+        QVERIFY(r.shots.readFile(path));
+        const ScreenRead read = r.wait();
+        QVERIFY(read.opened);
+        QVERIFY(read.found());
         QCOMPARE(read.mapIndex, kit_->map("E-DISTRICT"));
     }
 

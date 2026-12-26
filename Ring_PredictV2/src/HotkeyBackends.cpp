@@ -17,7 +17,9 @@ namespace rp {
 
 LocalHotkeyBackend::LocalHotkeyBackend(QWidget* host) : host_(host) {}
 
-LocalHotkeyBackend::~LocalHotkeyBackend() { qDeleteAll(shortcuts_); }
+LocalHotkeyBackend::~LocalHotkeyBackend() {
+    for (const QPointer<QShortcut>& shortcut : std::as_const(shortcuts_)) delete shortcut.data();
+}
 
 bool LocalHotkeyBackend::registerHotkey(int id, const Hotkey& key) {
     if (!key.isValid() || !key.qtKey() || !host_) return false;
@@ -30,7 +32,7 @@ bool LocalHotkeyBackend::registerHotkey(int id, const Hotkey& key) {
     return true;
 }
 
-void LocalHotkeyBackend::unregisterHotkey(int id) { delete shortcuts_.take(id); }
+void LocalHotkeyBackend::unregisterHotkey(int id) { delete shortcuts_.take(id).data(); }
 
 // ---- Windows
 

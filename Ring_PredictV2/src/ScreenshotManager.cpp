@@ -3,9 +3,9 @@
 #include <cmath>
 #include <mutex>
 
+#include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
-#include <QImageReader>
 #include <QPainter>
 #include <QPixmap>
 #include <QScreen>
@@ -18,6 +18,7 @@ namespace rp {
 namespace {
 
 const int kPanelSide = 640;
+const qint64 kLargestFile = 256ll * 1024 * 1024;   // no screenshot is bigger than this
 
 cv::Mat toBgr(const QImage& image) {
     if (image.isNull()) return {};
@@ -76,10 +77,12 @@ struct ScreenshotManager::Job {
         out.again = onlyMap >= 0;
         out.askedMap = onlyMap;
         if (!path.isEmpty()) {
-            QImageReader file(path);
-            file.setAutoTransform(true);
-            const QImage image = file.read();
-            if (!image.isNull()) pictures << image;
+            // Qt's readers first, then OpenCV's: a WebP screenshot opens even where Qt has no WebP reader installed
+            QFile file(path);
+            if (file.open(QIODevice::ReadOnly) && file.size() <= kLargestFile) {
+                const QImage image = MapPictures::decodeImage(file.readAll());
+                if (!image.isNull()) pictures << image;
+            }
         }
         std::unique_ptr<MapDetector> oneMap;
         if (onlyMap >= 0 && size_t(onlyMap) < reader->references.size())

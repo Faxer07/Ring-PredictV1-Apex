@@ -14,7 +14,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Concurrent)
-find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs features2d calib3d)
+find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs)
 
 # nlohmann/json: the system package when there is one, else fetched at configure time
 find_package(nlohmann_json 3.10 QUIET)
@@ -46,7 +46,7 @@ target_include_directories(ringcore PUBLIC src)
 target_link_libraries(ringcore PUBLIC Qt6::Core nlohmann_json::nlohmann_json)
 # The data files the app starts from, and goes back to on "Reset Data to Defaults"
 qt_add_resources(ringcore "defaults" PREFIX "/defaults" BASE data
-  FILES data/maps.json data/zoneStats.json data/recordedGames.json)
+  FILES data/maps.json data/zoneStats.json data/recordedGames.json data/README.md)
 
 # ---- ringvision: reading screenshots. Kept apart so the data and the math build without OpenCV.
 add_library(ringvision STATIC src/MapDetector.cpp src/MapDetector.h)
@@ -68,6 +68,7 @@ add_library(ringui STATIC
   src/OwnWindows.cpp src/OwnWindows.h
   src/CaptureFlow.cpp src/CaptureFlow.h
   src/AppWindow.cpp src/AppWindow.h
+  src/App.cpp src/App.h
 )
 target_link_libraries(ringui PUBLIC ringvision Qt6::Widgets Qt6::Concurrent)
 if(WIN32)
@@ -78,6 +79,25 @@ file(GLOB RP_IMAGES CONFIGURE_DEPENDS resources/images/*.webp)
 qt_add_resources(ringui "assets" PREFIX "/" BASE resources OPTIONS -no-compress
   FILES resources/fonts/Cousine-Regular.ttf resources/fonts/Cousine-Bold.ttf
         resources/stylesheets/theme.qss ${RP_IMAGES})
+
+# ---- The program
+qt_add_executable(Ring_PredictV2 WIN32 src/main.cpp)
+target_link_libraries(Ring_PredictV2 PRIVATE ringui)
+target_compile_definitions(Ring_PredictV2 PRIVATE RP_VERSION="${PROJECT_VERSION}")
+
+# ---- cmake --install <build> --prefix <folder>: the program with what it reads beside it
+#   <folder>/bin/Ring_PredictV2(.exe)
+#   <folder>/bin/data/                         maps.json, zoneStats.json, recordedGames.json and how to edit them
+#   <folder>/bin/resources/stylesheets/        theme.qss: the colors, for those who want others
+# On Windows the Qt libraries and plugins are copied beside the program as well (windeployqt).
+include(GNUInstallDirs)
+install(TARGETS Ring_PredictV2 RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES data/maps.json data/zoneStats.json data/recordedGames.json data/README.md DESTINATION ${CMAKE_INSTALL_BINDIR}/data)
+install(FILES resources/stylesheets/theme.qss DESTINATION ${CMAKE_INSTALL_BINDIR}/resources/stylesheets)
+if(WIN32)
+  qt_generate_deploy_app_script(TARGET Ring_PredictV2 OUTPUT_SCRIPT RP_DEPLOY_SCRIPT NO_UNSUPPORTED_PLATFORM_ERROR)
+  install(SCRIPT ${RP_DEPLOY_SCRIPT})
+endif()
 
 if(RP_BUILD_TESTS)
   enable_testing()

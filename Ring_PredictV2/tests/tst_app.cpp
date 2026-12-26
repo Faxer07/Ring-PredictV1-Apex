@@ -1,0 +1,589 @@
+// The whole application put together, driven the way a person would: the hotkeys, the upload button, the pages,
+// the overlay, the data files and the settings file. These follow the acceptance criteria of the specification.
+#include <QtTest>
+
+#include <QAbstractButton>
+#include <QApplication>
+#include <QClipboard>
+#include <QDropEvent>
+#include <QLabel>
+#include <QMimeData>
+#include <QRegularExpression>
+#include <QTemporaryDir>
+
+#include "App.h"
+#include "AppWindow.h"
+#include "CaptureFlow.h"
+#include "DataModels.h"
+#include "GameState.h"
+#include "HomePage.h"
+#include "HotkeyManager.h"
+#include "MapRenderer.h"
+#include "MapsPage.h"
+#include "OverlayWindow.h"
+#include "PoiDetailPage.h"
+#include "ScreenshotManager.h"
+#include "SettingsManager.h"
+#include "SettingsPage.h"
+#include "ShotKit.h"
+#include "Theme.h"
+#include "Widgets.h"
+
+using namespace rp;
+
+namespace {
+
+// Plays the operating system for the hotkeys: remembers what is registered, can be told that another program owns
+// a combination, and presses one.
+class FakeSystem : public HotkeyBackend {
+public:
+    bool registerHotkey(int id, const Hotkey& key) override {
+        if (taken.contains(key.toString())) return false;
+        registered[id] = key.toString();
+        return true;
+    }
+    void unregisterHotkey(int id) override { registered.remove(id); }
+    bool isGlobal() const override { return true; }
+    bool press(const QString& combination) {
+        const int id = registered.key(combination, -1);
+        if (id < 0 || !pressed) return false;
+        pressed(id);
+        return true;
+    }
+    QMap<int, QString> registered;
+    QStringList taken;
+};
+
+template <typename T> T* withText(QWidget* root, const QString& text) {
+    for (T* w : root->findChildren<T*>()) if (w->text() == text) return w;
+    return nullptr;
+}
+template <typename T> bool shows(QWidget* root, const QString& text) {
+    for (T* w : root->findChildren<T*>()) if (w->text() == text && w->isVisibleTo(root)) return true;
+    return false;
+}
+QString fileText(const QString& path) {
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+}
+void writeText(const QString& path, const QString& text) {
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) qFatal("cannot write %s", qPrintable(path));
+    f.write(text.toUtf8());
+}
+
+} // namespace
+
+class TestApp : public QObject {
+    Q_OBJECT
+
+    std::unique_ptr<shotkit::Kit> kit_;
+    QImage ring2_, desktop_;
+    const QString kNoMap = QString::fromUtf8("No map detected — open the map and try again.");
+
+    struct Rig {
+        QTemporaryDir dir;
+        FakeSystem* system = nullptr;
+        QStringList taken;                 // combinations another program holds when the app starts
+        std::unique_ptr<App> app;
+        int grabs = 0;
+        QList<QImage> screens;
+
+        Rig() { start(); }
+        explicit Rig(const std::function<void(Rig&)>& before) { before(*this); start(); }
+        ~Rig() { app.reset(); }
+
+        void start() {
+            app.reset();
+            App::Options options;
+            options.dataDir = dataDir();
+            options.settingsFile = settingsFile();
+            options.hotkeyBackend = [this](QWidget*) {
+                auto made = std::make_unique<FakeSystem>();
+                made->taken = taken;
+                system = made.get();
+                return made;
+            };
+            app = std::make_unique<App>(options);
+            app->home()->map()->setAnimated(false);
+            app->flow()->settleMilliseconds = 10;
+            app->shots()->grabScreens = [this](const QList<QRect>&) { grabs++; return screens; };
+            app->window()->resize(1360, 840);
+            app->window()->move(40, 40);
+            app->show();
+            [&] { QVERIFY(QTest::qWaitForWindowExposed(app->window())); }();
+        }
+        QString dataDir() const { return dir.filePath("data"); }
+        QString settingsFile() const { return dir.filePath("config.json"); }
+        void settle() {
+            [&] { QTRY_VERIFY_WITH_TIMEOUT(!app->flow()->isBusy(), 60000); }();
+            QApplication::processEvents();
+        }
+        void capture(const QImage& screen) {
+            screens = {screen};
+            [&] { QVERIFY(system->press("ALT+Z")); }();
+            settle();
+        }
+        QWidget* w() const { return app->window(); }
+    };
+
+private slots:
+    void initTestCase() {
+        Theme::install(*qApp);
+        kit_ = std::make_unique<shotkit::Kit>();
+        ring2_ = kit_->screen("E-DISTRICT", 1, .50, .52, 2, .53, .49);
+        desktop_ = kit_->desktop();
+    }
+
+    // ---- Launch and defaults
+
+    void itLaunchesWithTheMainWindowAndTheOverlay() {
+        Rig r;
+        QVERIFY(r.app->window()->isVisible());
+        QVERIFY(r.app->overlay()->isVisible());
+        QCOMPARE(r.app->window()->currentPage(), AppWindow::Home);
+        QVERIFY(r.app->window()->windowTitle().contains("Ring Predictor"));
+    }
+
+    void theDefaultsAreTheOnesTheSpecificationNames() {
+        Rig r;
+        QCOMPARE(r.system->registered.values(), (QList<QString>{"ALT+Z", "ALT+Y"}));     // capture, overlay
+        QCOMPARE(r.app->hotkeys()->binding(HotkeyAction::Capture).toString(), QString("ALT+Z"));
+        QCOMPARE(r.app->hotkeys()->binding(HotkeyAction::Overlay).toString(), QString("ALT+Y"));
+        QVERIFY(r.app->settings()->settings().overlayEnabled);
+        QCOMPARE(r.app->settings()->settings().overlayOpacity, 70);
+        QVERIFY(qAbs(r.app->overlay()->windowOpacity() - .70) < .01);
+        QCOMPARE(r.app->state()->mapName(), QString("E-DISTRICT"));
+        QCOMPARE(r.app->state()->stage(), 2);
+        QVERIFY(withText<QAbstractButton>(r.app->home(), "E-DISTRICT")->isChecked());
+        QVERIFY(withText<QAbstractButton>(r.app->home(), "RING 2")->isChecked());
+    }
+
+    void theDataFilesAreWrittenWhereAPersonCanEditThem() {
+        Rig r;
+        for (const QString& name : DataStore::fileNames()) QVERIFY2(QFileInfo::exists(QDir(r.dataDir()).filePath(name)), qPrintable(name));
+        QVERIFY(fileText(QDir(r.dataDir()).filePath("maps.json")).contains("\"pois\""));
+    }
+
+    void theMapAndRingItOpensOnComeFromTheSettingsFile() {
+        Rig r([](Rig& rig) { writeText(rig.settingsFile(), R"({"initialMap": "olympus", "initialRing": 3})"); });
+        QCOMPARE(r.app->state()->mapName(), QString("OLYMPUS"));
+        QCOMPARE(r.app->state()->stage(), 3);
+    }
+
+    // ---- The overlay hotkey
+
+    void theOverlayHotkeyShowsAndHidesTheOverlay() {
+        Rig r;
+        QVERIFY(r.app->overlay()->isVisible());
+        QVERIFY(r.system->press("ALT+Y"));
+        QVERIFY(!r.app->overlay()->isVisible());
+        QVERIFY(r.system->press("ALT+Y"));
+        QVERIFY(r.app->overlay()->isVisible());
+        QVERIFY(!r.app->overlay()->isActiveWindow());                // it never takes the keyboard
+        QVERIFY(r.app->overlay()->windowFlags() & Qt::WindowStaysOnTopHint);
+        QVERIFY(r.app->overlay()->windowFlags() & Qt::WindowTransparentForInput);
+    }
+
+    void withTheOverlaySwitchedOffTheHotkeyDoesNothing() {
+        Rig r;
+        r.app->settings()->setOverlayEnabled(false);
+        QVERIFY(!r.app->overlay()->isVisible());                     // switching it off takes it down
+        r.system->press("ALT+Y");
+        QVERIFY(!r.app->overlay()->isVisible());
+        r.app->settings()->setOverlayEnabled(true);
+        QVERIFY(r.app->overlay()->isVisible());                      // and switching it on shows it
+    }
+
+    void anOverlaySwitchedOffStaysOffAtTheNextLaunch() {
+        Rig r;
+        r.app->settings()->setOverlayEnabled(false);
+        r.start();
+        QVERIFY(r.app->window()->isVisible());
+        QVERIFY(!r.app->overlay()->isVisible());
+    }
+
+    // ---- The capture hotkey
+
+    void theCaptureHotkeyReadsTheMapOffTheScreen() {
+        Rig r;
+        r.capture(ring2_);
+        QCOMPARE(r.grabs, 1);
+        QVERIFY(r.app->flow()->isPending());
+        QCOMPARE(r.app->state()->mapName(), QString("E-DISTRICT"));
+        QVERIFY(r.app->state()->ring(2).has_value());
+        QVERIFY(r.app->flow()->card()->isVisibleTo(r.w()));
+        QVERIFY(r.app->flow()->card()->mapNote().startsWith("MATCH "));
+        QVERIFY(r.app->overlay()->lines().contains(r.app->state()->results().spots[0].location));
+        // the user confirms
+        QTest::mouseClick(r.app->flow()->card()->confirmButton(), Qt::LeftButton);
+        QVERIFY(!r.app->flow()->isPending());
+        QVERIFY(r.app->state()->ring(2).has_value());
+    }
+
+    void withoutAMapOnTheScreenItSaysNoMapDetected() {
+        Rig r;
+        r.capture(desktop_);
+        QCOMPARE(r.app->home()->status(), kNoMap);
+        QVERIFY(shows<QLabel>(r.w(), kNoMap));
+        QVERIFY(r.app->overlay()->lines().contains(kNoMap));
+        QVERIFY(!r.app->flow()->isPending());
+        QVERIFY(!r.app->state()->hasPlacedRings());
+    }
+
+    void pressingTheCaptureHotkeyAgainWhileItWorksIsIgnored() {
+        Rig r;
+        r.screens = {ring2_};
+        QSignalSpy finished(r.app->shots(), &ScreenshotManager::finished);
+        QVERIFY(r.system->press("ALT+Z"));
+        QVERIFY(r.app->hotkeys()->isBusy(HotkeyAction::Capture));
+        r.system->press("ALT+Z");
+        r.system->press("ALT+Z");
+        r.settle();
+        r.system->press("ALT+Y");                                    // the other hotkey is not held up by it
+        QCOMPARE(r.grabs, 1);
+        QCOMPARE(finished.count(), 1);
+        QVERIFY(!r.app->hotkeys()->isBusy(HotkeyAction::Capture));
+        r.capture(ring2_);                                           // and afterwards it works again
+        QCOMPARE(r.grabs, 2);
+    }
+
+    void aCaptureFromAnotherPageBringsTheHomePageUp() {
+        Rig r;
+        r.app->window()->showPage(AppWindow::Settings);
+        r.capture(ring2_);
+        QCOMPARE(r.app->window()->currentPage(), AppWindow::Home);
+        r.app->window()->showPage(AppWindow::Maps);
+        r.capture(desktop_);
+        QCOMPARE(r.app->window()->currentPage(), AppWindow::Home);   // where the message is
+    }
+
+    void theUploadButtonsWaitWhileAPictureIsRead() {
+        Rig r;
+        r.screens = {ring2_};
+        QAbstractButton* upload = withText<QAbstractButton>(r.app->window()->navigationBar(), "UPLOAD");
+        QVERIFY(upload && upload->isEnabled());
+        r.system->press("ALT+Z");
+        QVERIFY(!upload->isEnabled());
+        QVERIFY(!withText<QAbstractButton>(r.app->home(), "UPLOAD SCREENSHOT")->isEnabled());
+        r.settle();
+        QVERIFY(upload->isEnabled());
+    }
+
+    // ---- Uploading a screenshot
+
+    void uploadAsksForAPictureAndReadsIt() {
+        Rig r;
+        const QString path = r.dir.filePath("my screenshot.png");
+        QVERIFY(ring2_.save(path));
+        int asked = 0;
+        r.app->chooseScreenshot = [&] { asked++; return path; };
+        r.app->window()->showPage(AppWindow::Maps);
+        QTest::mouseClick(withText<QAbstractButton>(r.app->window()->navigationBar(), "UPLOAD"), Qt::LeftButton);
+        QCOMPARE(asked, 1);
+        QCOMPARE(r.app->window()->currentPage(), AppWindow::Home);
+        r.settle();
+        QCOMPARE(r.grabs, 0);                                        // the screen is not looked at
+        QVERIFY(r.app->flow()->isPending());
+        QCOMPARE(r.app->flow()->card()->title(), QString("READ FROM my screenshot.png"));
+        QVERIFY(r.app->state()->ring(2).has_value());
+    }
+
+    void theUploadButtonOnTheHomePageDoesTheSame() {
+        Rig r;
+        const QString path = r.dir.filePath("shot.png");
+        QVERIFY(ring2_.save(path));
+        r.app->chooseScreenshot = [&] { return path; };
+        QTest::mouseClick(withText<QAbstractButton>(r.app->home(), "UPLOAD SCREENSHOT"), Qt::LeftButton);
+        r.settle();
+        QVERIFY(r.app->flow()->isPending());
+    }
+
+    void closingTheFileChooserWithoutAFileChangesNothing() {
+        Rig r;
+        r.app->chooseScreenshot = [] { return QString(); };
+        r.app->upload();
+        QVERIFY(!r.app->flow()->isBusy());
+        QVERIFY(r.app->home()->status().isEmpty());
+    }
+
+    void aPictureDroppedOnTheWindowIsRead() {
+        Rig r;
+        QVERIFY(r.app->window()->acceptDrops());
+        QMimeData dropped;
+        dropped.setImageData(ring2_);
+        QDragEnterEvent enter(QPoint(200, 200), Qt::CopyAction, &dropped, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(r.app->window(), &enter);
+        QVERIFY(enter.isAccepted());
+        QDropEvent drop(QPointF(200, 200), Qt::CopyAction, &dropped, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(r.app->window(), &drop);
+        r.settle();
+        QVERIFY(r.app->flow()->isPending());
+        QCOMPARE(r.app->flow()->card()->title(), QString("READ FROM THE DROPPED PICTURE"));
+    }
+
+    void aPictureFileDroppedOnTheWindowIsRead() {
+        Rig r;
+        const QString path = r.dir.filePath("dropped.png");
+        QVERIFY(ring2_.save(path));
+        QMimeData dropped;
+        dropped.setUrls({QUrl::fromLocalFile(path)});
+        QDragEnterEvent enter(QPoint(200, 200), Qt::CopyAction, &dropped, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(r.app->window(), &enter);
+        QVERIFY(enter.isAccepted());
+        QDropEvent drop(QPointF(200, 200), Qt::CopyAction, &dropped, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(r.app->window(), &drop);
+        r.settle();
+        QVERIFY(r.app->flow()->isPending());
+        QCOMPARE(r.app->flow()->card()->title(), QString("READ FROM dropped.png"));
+    }
+
+    void textDraggedOverTheWindowIsNotTaken() {
+        Rig r;
+        QMimeData dropped;
+        dropped.setText("hello");
+        QDragEnterEvent enter(QPoint(200, 200), Qt::CopyAction, &dropped, Qt::LeftButton, Qt::NoModifier);
+        enter.ignore();
+        QApplication::sendEvent(r.app->window(), &enter);
+        QVERIFY(!enter.isAccepted());
+    }
+
+    void aPictureOnTheClipboardIsReadWhenPasted() {
+        Rig r;
+        QGuiApplication::clipboard()->setImage(ring2_);
+        if (QGuiApplication::clipboard()->image().isNull()) QSKIP("this platform has no clipboard to test with");
+        r.app->paste();
+        r.settle();
+        QVERIFY(r.app->flow()->isPending());
+        QCOMPARE(r.app->flow()->card()->title(), QString("READ FROM THE PASTED PICTURE"));
+    }
+
+    void pastingWithoutAPictureSaysSo() {
+        Rig r;
+        QGuiApplication::clipboard()->setText("not a picture");
+        r.app->paste();
+        QVERIFY(!r.app->flow()->isBusy());
+        QCOMPARE(r.app->home()->status(), QString("THERE IS NO PICTURE ON THE CLIPBOARD. COPY A SCREENSHOT OF YOUR MAP FIRST."));
+    }
+
+    // ---- Pages
+
+    void aLocationOnTheMapsPageOpensItsPageAndBackReturns() {
+        Rig r;
+        r.app->window()->showPage(AppWindow::Maps);
+        QCOMPARE(r.app->maps()->cards().size(), 5);
+        for (const char* map : {"E-DISTRICT", "OLYMPUS", "BROKEN MOON", "STORM POINT", "WORLD'S EDGE"}) QVERIFY2(r.app->maps()->card(map), map);
+        MapCard* card = r.app->maps()->card("E-DISTRICT");
+        card->setExpanded(true);
+        QApplication::processEvents();
+        PoiRow* row = withText<PoiRow>(card, "Energy Bank");
+        QVERIFY(row);
+        QTest::mouseClick(row, Qt::LeftButton);
+        QCOMPARE(r.app->window()->currentPage(), AppWindow::Detail);
+        QCOMPARE(r.app->detail()->mapName(), QString("E-DISTRICT"));
+        QCOMPARE(r.app->detail()->poiName(), QString("Energy Bank"));
+        for (const char* heading : {"COMMON ENDING ZONES", "APPEARANCE FREQUENCY", "PULL CENTER RELATION", "RING TRANSITIONS"})
+            QVERIFY2(withText<QLabel>(r.app->detail(), heading), heading);
+        emit r.app->detail()->backRequested();
+        QCOMPARE(r.app->window()->currentPage(), AppWindow::Maps);
+    }
+
+    void everyFixedLabelOfTheSpecificationIsInTheApp() {
+        Rig r;
+        QWidget* bar = r.app->window()->navigationBar();
+        QVERIFY(shows<QLabel>(bar, "RING PREDICTOR"));
+        for (const char* text : {"Home", "Maps", "Settings", "UPLOAD"}) QVERIFY2(shows<QAbstractButton>(bar, text), text);
+
+        QWidget* home = r.app->home();
+        for (const char* text : {"CALL THE LAST RING BEFORE IT CLOSES", "UPLOAD A SCREENSHOT OF YOUR MAP, OR TAP THE MIDDLE OF YOUR NEWEST RING.",
+                                 "HALF OF GAMES END HERE", "8 IN 10 END IN HERE", "WHERE IT SHOULD END", "TAP TO MOVE RING 2, OR ZOOM IN TO ADJUST.",
+                                 "HOW OFTEN IT'S RIGHT FROM RING 2 ON E-DISTRICT"})
+            QVERIFY2(shows<QLabel>(home, text), text);
+        for (const char* text : {"UPLOAD SCREENSHOT", "TAP THE MAP", "ZOOM IN", "NEW GAME", "RING 2", "RING 3", "RING 4",
+                                 "E-DISTRICT", "OLYMPUS", "BROKEN MOON", "STORM POINT", "WORLD'S EDGE"})
+            QVERIFY2(shows<QAbstractButton>(home, text), text);
+        QCOMPARE(r.app->home()->map()->scaleLabel(), QString("250 M"));
+
+        r.app->window()->showPage(AppWindow::Settings);
+        QApplication::processEvents();
+        QWidget* settings = r.app->settingsPage();
+        for (const char* text : {"Capture Hotkey:", "Overlay Hotkey:", "Overlay Opacity"}) QVERIFY2(shows<QLabel>(settings, text), text);
+        for (const char* text : {"Reset to Defaults", "Enable Overlay", "Import Data...", "Export Data...", "Reset Data to Defaults"})
+            QVERIFY2(shows<QAbstractButton>(settings, text), text);
+    }
+
+    // ---- The data files
+
+    void editingADataFileChangesWhatTheAppShows() {
+        Rig r;
+        const QString maps = QDir(r.dataDir()).filePath("maps.json"), stats = QDir(r.dataDir()).filePath("zoneStats.json");
+        QString mapsText = fileText(maps), statsText = fileText(stats);
+        QVERIFY(mapsText.contains("\"Resort\""));
+        mapsText.replace("\"Resort\"", "\"Grand Resort\"");
+        statsText.replace("\"Resort\"", "\"Grand Resort\"");
+        writeText(maps, mapsText);
+        writeText(stats, statsText);
+        // nobody tells the app: it watches the folder
+        QTRY_VERIFY_WITH_TIMEOUT(r.app->maps()->card("E-DISTRICT") && withText<PoiRow>(r.app->maps()->card("E-DISTRICT"), "Grand Resort"), 15000);
+        MapCard* card = r.app->maps()->card("E-DISTRICT");
+        QCOMPARE(r.app->state()->data(), r.app->store()->data());    // the session works with the new data too
+        QVERIFY(!withText<PoiRow>(card, "Resort"));
+        QVERIFY(r.app->home()->status().isEmpty());
+    }
+
+    void aDataFileThatCannotBeReadIsReportedAndTheLastGoodDataStays() {
+        Rig r;
+        const QString maps = QDir(r.dataDir()).filePath("maps.json");
+        const QString good = fileText(maps);
+        const auto before = r.app->store()->data();
+        writeText(maps, "{ this is not what maps.json looks like");
+        QVERIFY(!r.app->store()->load());
+        QVERIFY2(r.app->home()->status().contains("maps.json"), qPrintable(r.app->home()->status()));
+        QVERIFY(r.app->home()->status().endsWith("The last good data stays in use."));
+        QCOMPARE(r.app->state()->data(), before);
+        QCOMPARE(r.app->state()->mapName(), QString("E-DISTRICT"));
+        writeText(maps, good);
+        QVERIFY(r.app->store()->load());
+        QVERIFY(r.app->home()->status().isEmpty());                  // the complaint goes when the file is good again
+    }
+
+    void aDataFileThatIsBrokenAtLaunchIsReportedToo() {
+        Rig r([](Rig& rig) {
+            QDir().mkpath(rig.dataDir());
+            writeText(QDir(rig.dataDir()).filePath("zoneStats.json"), "[ 1, 2, 3 ]");
+        });
+        QVERIFY2(r.app->home()->status().contains("zoneStats.json"), qPrintable(r.app->home()->status()));
+        QCOMPARE(r.app->state()->mapName(), QString("E-DISTRICT"));  // the built-in data is in use
+        QCOMPARE(r.app->maps()->cards().size(), 5);
+    }
+
+    void aReadingThatWaitsIsLetGoWhenTheDataChanges() {
+        Rig r;
+        r.capture(ring2_);
+        QVERIFY(r.app->flow()->isPending());
+        QVERIFY(r.app->store()->resetToDefaults());                  // the same data again: nothing to let go of
+        QVERIFY(r.app->flow()->isPending());
+        const QString maps = QDir(r.dataDir()).filePath("maps.json"), stats = QDir(r.dataDir()).filePath("zoneStats.json");
+        QString mapsText = fileText(maps), statsText = fileText(stats);
+        mapsText.replace("\"Resort\"", "\"Grand Resort\"");
+        statsText.replace("\"Resort\"", "\"Grand Resort\"");
+        writeText(maps, mapsText);
+        writeText(stats, statsText);
+        QVERIFY(r.app->store()->load());
+        QVERIFY(!r.app->flow()->isPending());
+        QVERIFY(r.app->state()->ring(2).has_value());                // what it filled in stays
+    }
+
+    // ---- Settings
+
+    void aNewHotkeyWorksAtOnceAndIsStillThereAtTheNextLaunch() {
+        Rig r;
+        emit r.app->settingsPage()->field(HotkeyAction::Capture)->recorded(Hotkey::parse("CTRL+SHIFT+M"));
+        QCOMPARE(r.app->hotkeys()->binding(HotkeyAction::Capture).toString(), QString("CTRL+SHIFT+M"));
+        QVERIFY(!r.system->registered.values().contains("ALT+Z"));
+        r.screens = {ring2_};
+        QVERIFY(r.system->press("CTRL+SHIFT+M"));
+        r.settle();
+        QCOMPARE(r.grabs, 1);
+        QVERIFY(r.app->hotkeyHint().contains("CTRL+SHIFT+M"));
+        QVERIFY(!r.app->hotkeyHint().contains("ALT+Z"));
+
+        r.start();                                                   // the app is closed and opened again
+        QCOMPARE(r.app->hotkeys()->binding(HotkeyAction::Capture).toString(), QString("CTRL+SHIFT+M"));
+        QCOMPARE(r.system->registered.values(), (QList<QString>{"CTRL+SHIFT+M", "ALT+Y"}));
+    }
+
+    void aCombinationThatBelongsToTheOtherActionIsRejected() {
+        Rig r;
+        emit r.app->settingsPage()->field(HotkeyAction::Capture)->recorded(Hotkey::parse("ALT+Y"));
+        QCOMPARE(r.app->hotkeys()->binding(HotkeyAction::Capture).toString(), QString("ALT+Z"));
+        QVERIFY(r.app->settingsPage()->hotkeyNotice()->isProblem());
+        QVERIFY(!r.app->settingsPage()->hotkeyNotice()->text().isEmpty());
+        r.screens = {ring2_};
+        QVERIFY(r.system->press("ALT+Z"));                           // the old one still works
+        r.settle();
+        QCOMPARE(r.grabs, 1);
+    }
+
+    void resetToDefaultsBringsBackAltZAndAltY() {
+        Rig r;
+        emit r.app->settingsPage()->field(HotkeyAction::Capture)->recorded(Hotkey::parse("CTRL+SHIFT+M"));
+        emit r.app->settingsPage()->field(HotkeyAction::Overlay)->recorded(Hotkey::parse("F9"));
+        QCOMPARE(r.system->registered.values(), (QList<QString>{"CTRL+SHIFT+M", "F9"}));
+        r.app->window()->showPage(AppWindow::Settings);
+        QApplication::processEvents();
+        QTest::mouseClick(withText<QAbstractButton>(r.app->settingsPage(), "Reset to Defaults"), Qt::LeftButton);
+        QCOMPARE(r.system->registered.values(), (QList<QString>{"ALT+Z", "ALT+Y"}));
+        QCOMPARE(r.app->settings()->settings().captureHotkey, QString("ALT+Z"));
+        QCOMPARE(r.app->settings()->settings().overlayHotkey, QString("ALT+Y"));
+    }
+
+    void aHotkeyAnotherProgramHoldsIsReportedInSettingsAndNotPromisedOnTheHomePage() {
+        Rig r([](Rig& rig) { rig.taken = {"ALT+Z"}; });
+        QVERIFY(!r.system->registered.values().contains("ALT+Z"));
+        QVERIFY(!r.app->hotkeys()->registrationError(HotkeyAction::Capture).isEmpty());
+        QVERIFY(r.app->settingsPage()->hotkeyNotice()->isProblem());
+        QVERIFY(r.app->settingsPage()->hotkeyNotice()->text().contains("ALT+Z"));
+        QVERIFY2(!r.app->hotkeyHint().contains("PRESS ALT+Z"), qPrintable(r.app->hotkeyHint()));
+        QVERIFY2(r.app->hotkeyHint().contains("SETTINGS"), qPrintable(r.app->hotkeyHint()));
+        QVERIFY(shows<QLabel>(r.app->home(), r.app->hotkeyHint()));
+        QVERIFY(r.system->press("ALT+Y"));                           // the other hotkey works all the same
+    }
+
+    void theHintOnTheHomePageNamesTheHotkeys() {
+        Rig r;
+        QCOMPARE(r.app->hotkeyHint(), QString("IN A MATCH, PRESS ALT+Z TO READ THE MAP OFF YOUR SCREEN AND ALT+Y TO SHOW OR HIDE THE OVERLAY."));
+        QVERIFY(shows<QLabel>(r.app->home(), r.app->hotkeyHint()));
+        r.app->settings()->setOverlayEnabled(false);                 // ALT+Y does nothing now, so it is not offered
+        QCOMPARE(r.app->hotkeyHint(), QString("IN A MATCH, PRESS ALT+Z TO READ THE MAP OFF YOUR SCREEN."));
+        QVERIFY(shows<QLabel>(r.app->home(), r.app->hotkeyHint()));
+    }
+
+    void theOverlayIsMovedFromSettingsAndSaysWhenItIsDone() {
+        Rig r;
+        r.app->window()->showPage(AppWindow::Settings);
+        QApplication::processEvents();
+        QAbstractButton* move = withText<QAbstractButton>(r.app->settingsPage(), "Move or Resize Overlay");
+        QVERIFY(move);
+        QTest::mouseClick(move, Qt::LeftButton);
+        QVERIFY(r.app->overlay()->isAdjusting());
+        QVERIFY(!(r.app->overlay()->windowFlags() & Qt::WindowTransparentForInput));     // it takes the mouse now
+        QCOMPARE(move->text(), QString("Done Moving Overlay"));
+        r.app->overlay()->setAdjusting(false);                       // DONE on the overlay itself
+        QCOMPARE(move->text(), QString("Move or Resize Overlay"));
+        QVERIFY(r.app->overlay()->windowFlags() & Qt::WindowTransparentForInput);
+    }
+
+    void whereTheOverlayWasPutIsRememberedAtTheNextLaunch() {
+        Rig r;
+        r.app->overlay()->setAdjusting(true);
+        const QRect put(120, 160, 520, 230);
+        r.app->settings()->setOverlayGeometry(put);
+        r.app->settings()->setOverlayOpacity(45);
+        r.start();
+        QCOMPARE(r.app->overlay()->geometry(), put);
+        QVERIFY(qAbs(r.app->overlay()->windowOpacity() - .45) < .01);
+    }
+
+    // ---- Closing
+
+    void closingTheMainWindowTakesTheOverlayDown() {
+        Rig r;
+        QVERIFY(r.app->overlay()->isVisible());
+        r.app->window()->close();
+        QVERIFY(!r.app->window()->isVisible());
+        QVERIFY(!r.app->overlay()->isVisible());
+        QVERIFY(r.system->registered.isEmpty());                     // the combinations are free for other programs again
+    }
+
+    void closingWhileAPictureIsBeingReadIsSafe() {
+        Rig r;
+        r.screens = {ring2_};
+        r.system->press("ALT+Z");
+        QTRY_VERIFY_WITH_TIMEOUT(r.app->shots()->isBusy(), 5000);
+        r.app.reset();                                               // waits for the reading, then goes
+    }
+};
+
+QTEST_MAIN(TestApp)
+#include "tst_app.moc"
