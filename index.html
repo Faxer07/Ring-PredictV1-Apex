@@ -1,0 +1,773 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ring predictor</title>
+<meta name="claude:search" content="An Apex Legends ring predictor. Pick one of five battle royale maps and tap the middle of Ring 2, Ring 3 or Ring 4, or upload a screenshot of the in-game map and let the page find the rings. It shades where the last ring is likely to close and lists the three likeliest spots with their odds. Black and signal yellow, monospace capitals, a dotted globe, and the in-game map pictures. Also called a zone predictor, ring calculator or endgame circle tool.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cousine:wght@400;700&display=swap">
+<style>
+/* One color on black, in both themes. Solid yellow means "press this" or "it ends here"; on the map your own rings are white. */
+:root{color-scheme:dark;--y:#ffd801;--dim:#bda21c;--bg:#060606;--card:#130f00;--line:#ffd80180;--gap:12px}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%;scroll-behavior:smooth;scroll-padding-top:62px}
+body{margin:0;padding:var(--gap);background:var(--bg) url(data:image/png;base64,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);color:var(--y);font:15px/1.4 Cousine,"Liberation Mono","Courier New",monospace;text-transform:uppercase;overflow-x:clip}
+h1,h2,p,ol{margin:0;font-weight:400}
+button,.line{font:inherit;font-size:14px;line-height:1.1;text-transform:inherit;color:inherit;background:none;border:0;border-radius:0;cursor:pointer}
+a{color:inherit;text-decoration:none}
+:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.fill,.line{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:2px 14px 0;border:1px solid var(--y)}
+.fill{background:var(--y);color:#000}.fill:hover{background:#ffe75a;border-color:#ffe75a}.line:hover{background:#ffd80124}
+.fill:disabled{background:#4a3f00;border-color:#4a3f00;color:var(--y);cursor:default}
+.tag{font-size:14px;color:var(--dim)}.tag::before{content:"/ "}
+/* a panel: a lit top edge, and a faint grid that fades in from the right */
+.card{position:relative;isolation:isolate;background:var(--card);border-top:1px solid var(--line)}
+.card::after{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(90deg,#ffd8011f 1px,transparent 1px) right 0 top 0/22px 22px,linear-gradient(#ffd8011f 1px,transparent 1px) right 0 top 0/22px 22px;-webkit-mask:linear-gradient(270deg,#000,transparent 52%);mask:linear-gradient(270deg,#000,transparent 52%)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(min-width:900px){:root{--gap:15px}body{max-width:1440px;margin:auto}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#bar0{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:26px;height:50px;padding:0 3px 0 14px;background:var(--y);color:#000}
+.brand{display:flex;align-items:center;gap:9px;margin-right:auto;font-size:16px;white-space:nowrap}
+.brand::before{content:"";width:12px;height:12px;background:#000}
+#bar0 nav{display:none;gap:26px;font-size:14px}#bar0 nav a{padding:13px 0}#bar0 nav a:hover{text-decoration:underline;text-underline-offset:4px}
+#bar0 button{min-height:44px;padding:2px 14px 0;background:#000;color:var(--y)}#bar0 button:hover{background:#262000}#bar0 button:disabled{cursor:default}
+#bar0 :focus-visible{outline-color:#000;outline-offset:-4px}#bar0 button:focus-visible{outline-color:#fff}
+#bar0 span{display:none}
+@media(min-width:760px){#bar0 nav{display:flex}#bar0 span{display:inline}}
+</style>
+<header id="bar0">
+  <a class="brand" href="#hero">Ring predictor</a>
+  <nav aria-label="On this page"><a href="#tool">Map</a><a href="#answer">Ending</a><a href="#record">Accuracy</a></nav>
+  <button class="pick" type="button" aria-label="Upload screenshot">Upload<span> screenshot</span></button>
+</header>
+
+<style>
+#hero{position:relative;padding:26px 0 116px;overflow:hidden}
+h1{position:relative;font-size:clamp(28px,8.75vw,76px);line-height:.98;letter-spacing:-.045em}
+#hero p{position:relative;margin-top:14px;max-width:44ch}
+.acts{position:relative;display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+#follow{align-self:center;font-size:14px;color:var(--dim)}@media(min-width:640px){#follow{margin-left:auto}}
+#globe{position:absolute;inset:0;width:100%;height:100%}
+#rings{position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gap)}
+#rings button{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:0 9px;min-height:62px;padding:10px 11px;text-align:left;font-size:16px}
+#rings svg{width:24px;height:24px;fill:none;stroke:currentColor}
+#rings small{display:none}
+#rings button:hover{background:#231c00}
+#rings [aria-pressed=true]{background:var(--y);color:#000;border-color:var(--y)}#rings [aria-pressed=true]:hover{background:var(--y)}
+#rings [aria-pressed=true]::after{background-image:linear-gradient(90deg,#0000002e 1px,transparent 1px),linear-gradient(#0000002e 1px,transparent 1px)}
+#rings .set::before{content:"";position:absolute;top:8px;right:8px;width:8px;height:8px;background:currentColor;z-index:1}
+#rings button:focus-visible{outline-offset:-4px}
+@media(max-width:380px){#rings button{padding:10px 8px;gap:0 7px;font-size:15px}}
+@media(min-width:760px){
+  #hero{padding:44px 0 238px}#hero p{margin-top:20px}.acts{gap:12px;margin-top:22px}
+  #rings button{grid-template-columns:1fr;align-content:space-between;gap:10px;min-height:128px;padding:18px 16px 16px;font-size:19px}
+  #rings small{display:block;margin-top:5px;font-size:14px;line-height:1.35;color:var(--dim)}#rings [aria-pressed=true] small{color:#000}
+}
+</style>
+<section id="hero">
+  <canvas id="globe" aria-hidden="true"></canvas>
+  <h1>Call the last ring<br>before it closes</h1>
+  <p>Upload a screenshot of your map, or tap the middle of your newest ring.</p>
+  <div class="acts">
+    <button id="pick" class="fill pick" type="button">Upload screenshot</button>
+    <a class="line" href="#tool">Tap the map</a>
+    <span id="follow">also pls follow @faxer07 :3</span>
+  </div>
+</section>
+<input id="file" type="file" accept="image/*" hidden>
+<div id="rings" role="group" aria-label="Ring to place">
+  <button id="ring-2" class="card" type="button" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" stroke-width="2.4"/><circle cx="12" cy="12" r="6" stroke-opacity=".55"/><circle cx="12" cy="12" r="2" stroke-opacity=".55"/></svg><span>Ring 2<small></small></span></button>
+  <button id="ring-3" class="card" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" stroke-opacity=".55"/><circle cx="12" cy="12" r="6.5" stroke-width="2.4"/><circle cx="12" cy="12" r="2" stroke-opacity=".55"/></svg><span>Ring 3<small></small></span></button>
+  <button id="ring-4" class="card" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" stroke-opacity=".55"/><circle cx="12" cy="12" r="7" stroke-opacity=".55"/><circle cx="12" cy="12" r="2.8" stroke-width="2.4"/></svg><span>Ring 4<small></small></span></button>
+</div>
+
+<style>
+#tool{display:grid;gap:var(--gap);margin-top:var(--gap)}
+#chart{display:grid;gap:var(--gap);align-content:start}
+#shot{display:grid;grid-template-columns:124px minmax(0,1fr);align-items:center;gap:12px;padding:11px}
+#shot[hidden],#grow[hidden]{display:none}
+#grow{display:block;padding:0;cursor:zoom-in;line-height:0}
+#thumb{display:block;width:100%;height:auto;max-height:150px;object-fit:contain}
+#shot.big,#shot.plain{grid-template-columns:minmax(0,1fr)}.big #grow{cursor:zoom-out}.big #thumb{max-height:none}
+#got{display:block;font-weight:400;font-size:18px;line-height:1.15}
+#note{margin-top:6px;font-size:14px;line-height:1.35;color:var(--dim)}#note:empty{display:none}
+#load{position:absolute;left:0;top:-2px;height:3px;width:var(--p,0%);background:var(--y);transition:width .2s}
+#maps{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
+#maps a{grid-column:span 2;display:grid;place-content:center;min-height:44px;padding-top:2px;font-size:14px;white-space:nowrap;position:relative}
+#maps a:nth-child(n+4){grid-column:span 3}
+#maps a:hover{background:#ffd80124}#maps a[aria-current]{background:var(--y);color:#000}
+#maps a:focus-visible{outline-offset:-4px}
+#board{position:relative}
+#map{display:block;width:100%;aspect-ratio:1;background:#130f00;cursor:crosshair;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+#map.near{cursor:grab;touch-action:none}#map.held{cursor:grabbing}#map:focus-visible{outline-offset:-3px}
+#board button{position:absolute;bottom:20px;background:#060606e0}#board button:hover{background:#3a3100}#board button[hidden]{display:none}
+#zoom{left:20px}#undo{right:20px}
+#under{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;align-items:start}
+#hint{padding-top:2px}
+#key{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:2px 18px;font-size:14px;color:var(--dim)}
+#key span{display:inline-flex;align-items:center;gap:8px}
+#key i{width:18px;height:12px;background:#ffd80138;border:1px solid #ffd801a0}#key .half{background:#ffd80199;border-color:#fff3a8}
+#fresh:disabled{border-color:#ffd80140;color:#ffd80180;background:none;cursor:default}
+@media(min-width:520px){#maps{display:flex;justify-content:space-between;padding:0 4px}#maps a{padding:2px 9px 0}#maps a+a{margin-left:14px}#maps a+a::before{content:"";position:absolute;left:-11px;top:50%;width:8px;height:8px;margin-top:-4px;background:var(--y)}}
+@media(min-width:900px){#tool{grid-template-columns:minmax(0,1.14fr) minmax(0,1fr)}}
+</style>
+<main id="tool">
+  <div id="chart">
+    <div id="shot" class="card" hidden>
+      <button id="grow" type="button" aria-expanded="false" aria-label="Enlarge the screenshot"><canvas id="thumb"></canvas></button>
+      <div><strong id="got" aria-live="polite"></strong><p id="note"></p></div>
+      <i id="load"></i>
+    </div>
+    <nav id="maps" class="card" aria-label="Choose a map">
+      <a id="tab-e-district" href="#e-district" aria-current="true">E-District</a>
+      <a id="tab-olympus" href="#olympus">Olympus</a>
+      <a id="tab-broken-moon" href="#broken-moon">Broken Moon</a>
+      <a id="tab-storm-point" href="#storm-point">Storm Point</a>
+      <a id="tab-worlds-edge" href="#worlds-edge">World's Edge</a>
+    </nav>
+    <div id="board">
+      <canvas id="map" tabindex="0" role="application" aria-roledescription="map" aria-label="Map" aria-describedby="hint keys"></canvas>
+      <button id="zoom" class="line" type="button" hidden>Zoom in</button>
+      <button id="undo" class="line" type="button" hidden>Undo</button>
+    </div>
+    <div id="under">
+      <p id="hint">Example ring. Tap the map to place your Ring 2.</p>
+      <button id="fresh" class="line" type="button" disabled>New game</button>
+      <p id="key"><span><i class="half"></i>Half of games end here</span><span><i></i>8 in 10 end in here</span></p>
+      <p id="keys" class="sr">Enter places the ring in the middle of the map. After that, arrow keys nudge it, further with Shift, and Enter zooms in and out.</p>
+    </div>
+  </div>
+
+<style>
+#answer{padding-top:18px}
+#warn{margin-top:14px;padding:12px 14px;background:var(--y);color:#000}#warn:empty{display:none}
+#spots{list-style:none;margin-top:12px;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gap)}
+#spots:empty{display:none}
+#spots li{display:flex;flex-direction:column;min-height:168px;padding:12px 13px 14px;background:var(--card);border-top:1px solid var(--line)}
+#spots em{display:flex;align-items:center;justify-content:space-between;font-style:normal;font-size:34px;line-height:1;letter-spacing:-.045em}
+#spots b{display:grid;place-items:center;width:26px;height:26px;background:var(--y);color:#000;font-weight:700;font-size:16px;letter-spacing:0}
+#spots strong{margin-top:auto;padding-top:16px;font-weight:400;font-size:16px;line-height:1.2;overflow-wrap:break-word}
+#spots small{margin-top:5px;font-size:14px;line-height:1.3;color:var(--dim)}
+#spots li:first-child{grid-column:1/-1;min-height:0;padding:0 0 10px;background:none;border:0}#spots li:first-child::after{display:none}
+#spots li:first-child em{justify-content:flex-start;gap:16px;font-size:clamp(76px,22vw,104px)}
+#spots li:first-child b{width:38px;height:38px;font-size:23px}
+#spots li:first-child strong{padding-top:8px;font-size:clamp(27px,7.4vw,42px);line-height:1;letter-spacing:-.045em}
+#spots li:first-child small{margin-top:9px;font-size:15px;color:inherit}
+#why{margin-top:16px;max-width:60ch}#basis{margin-top:10px;max-width:64ch;font-size:14px;color:var(--dim)}
+@media(min-width:900px){#answer{padding:4px 0 0 14px}#spots li:first-child em{font-size:104px}#spots li:first-child strong{font-size:clamp(30px,3.1vw,42px)}}
+</style>
+  <section id="answer" aria-labelledby="head">
+    <h2 id="head" class="tag">Where it should end</h2>
+    <p id="warn"></p>
+    <ol id="spots"></ol>
+    <p id="why"></p>
+    <p id="basis"></p>
+    <p id="say" class="sr" aria-live="polite"></p>
+  </section>
+</main>
+
+<style>
+#ends{margin-top:34px;height:46px;overflow:hidden;cursor:pointer}
+#ends div{display:flex;width:max-content;height:100%;align-items:center;font-size:14px;white-space:nowrap}#ends>div{animation:roll 70s linear infinite}
+#ends:hover>div,#ends.still>div{animation-play-state:paused}
+#ends span{display:flex;align-items:center;padding-top:1px}#ends>div>div{padding-left:14px}#ends span::after{content:"";width:9px;height:9px;margin:0 22px;background:var(--y)}
+@keyframes roll{to{transform:translateX(-50%)}}
+@media (prefers-reduced-motion:reduce){#ends{overflow-x:auto}#ends [aria-hidden]{display:none}}
+</style>
+<div id="ends" class="card"><div></div></div>
+
+<style>
+#record{padding:34px 0 24px}
+#rhead{margin-top:12px;max-width:26ch;font-size:clamp(27px,4.4vw,46px);line-height:.98;letter-spacing:-.045em}#rhead span{white-space:nowrap}
+#rnote{margin-top:16px;max-width:66ch}
+#bars{margin-top:26px;display:grid;gap:var(--gap)}
+#bars div{display:flex;align-items:baseline;justify-content:space-between;gap:14px;padding:15px 14px}
+#bars i{position:absolute;left:0;top:-3px;height:5px;width:var(--p);background:var(--y)}
+#bars b{font-weight:400;font-size:38px;line-height:1;letter-spacing:-.045em}
+#bars span{text-align:right}
+@media(min-width:760px){#bars{grid-template-columns:repeat(3,minmax(0,1fr))}#bars div{flex-direction:column;align-items:flex-start;min-height:210px;padding:18px 16px 16px}#bars b{font-size:46px}#bars span{text-align:left;font-size:17px;line-height:1.3;max-width:22ch}}
+</style>
+<section id="record">
+  <p class="tag">Accuracy</p>
+  <h2 id="rhead">How often it's right</h2>
+  <p id="rnote"></p>
+  <div id="bars"></div>
+</section>
+
+<script src="maps.js"></script>
+<script src="rings.js"></script>
+<script src="photo.js"></script>
+<script>
+{
+  // How often the page was right when each recorded game was predicted from the others, per map and ring:
+  // [spot 1 %, any of the three spots %, guessing the ring's middle %, games tested, evidence below which a ring counts as rare]
+  const TESTED = {
+    'e-district': { 2: [60, 92, 22, 4022, 2.82], 3: [51, 81, 8, 4022, 2.96], 4: [49, 80, 6, 4022, 4.91] },
+    'olympus': { 2: [48, 81, 23, 938, 1.04], 3: [46, 74, 5, 938, 2.29], 4: [44, 75, 4, 938, 2.97] },
+    'broken-moon': { 2: [59, 88, 24, 815, 0.445], 3: [44, 72, 8, 815, 1.6], 4: [43, 73, 5, 815, 2.38] },
+    'storm-point': { 2: [65, 93, 12, 3837, 0.704], 3: [58, 86, 7, 3837, 2.05], 4: [60, 86, 4, 3837, 3.1] },
+    'worlds-edge': { 2: [55, 87, 24, 1127, 0.671], 3: [43, 74, 9, 1127, 1.62], 4: [48, 79, 6, 1127, 2.74] }
+  };
+
+  const $ = id => document.getElementById(id);
+  const canvas = $('map'), c = canvas.getContext('2d');
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  const FACE = 'Cousine,"Liberation Mono","Courier New",monospace';
+  const KEY = 'ring2-predictor';
+  const RING = '#fff', HOT = '#ffd801', INK = '#060606';      // white: rings you place. Yellow: where it ends
+  const SLIM = .82;                                    // map lettering, share of its normal width
+  const ZOOM = { 2: 2.26, 3: 2.7, 4: 3 };              // width of the close view, in ring radii
+  const NUDGE = { 2: 10, 3: 5, 4: 2 };                 // meters per arrow key
+
+  const maps = MAPS.map(q => {
+    const g = decode(q), id = q.name.toLowerCase().replace(/'/g, '').replace(/[^a-z]+/g, '-');
+    const zones = q.zones.map(([name, x, y, area, line]) => {
+      const n = line.split(' ').map(v => v / 1000 * g.size), pts = [];
+      for (let i = 0; i < n.length; i += 2) pts.push([n[i], n[i + 1]]);
+      return { name, x: x / 1000 * g.size, y: y / 1000 * g.size, area, pts, lines: split(name.toUpperCase()) };
+    }).sort((a, b) => b.area - a.area);
+    return { ...q, ...g, id, zones, landPath: new Path2D(q.land), cliffPath: new Path2D(q.cliff) };
+  });
+  // Long names break into two lines on the map
+  function split(name) {
+    const words = name.split(' ');
+    if (name.length < 11 || words.length < 2) return [name];
+    let best = 1, gap = 99;
+    for (let i = 1; i < words.length; i++) { const d = Math.abs(words.slice(0, i).join(' ').length - words.slice(i).join(' ').length); if (d < gap) { gap = d; best = i; } }
+    return [words.slice(0, best).join(' '), words.slice(best).join(' ')];
+  }
+  // The game's own map picture, loaded the first time the map is shown
+  function art(q) {
+    if (q.art !== undefined) return;
+    q.art = null;
+    const file = `map-${q.id}.webp`, img = new Image();
+    img.onload = () => { q.art = img; if (q === m) draw(); };
+    img.onerror = () => { img.onerror = null; fetch(file).then(r => r.ok ? r.blob() : Promise.reject()).then(b => { img.src = URL.createObjectURL(b); }).catch(() => { }); };
+    img.src = file;
+  }
+
+  let m = maps[0], stage = 2, view = { x: 0, y: 0, span: 1 }, near = false, res = null, area = null, moving = 0;
+  const rings = {}, past = {};       // rings[map] = { 2: [x, y], 3: ..., 4: ... } as fractions of the map picture; past[map] = earlier states for Undo
+
+  // ---- Your rings
+  const mine = () => rings[m.id] ??= {};
+  const at = n => { const p = mine()[n]; return p ? { n, x: p[0] * m.size, y: p[1] * m.size } : null; };
+  // The ring the odds come from: the one being placed, else the nearest ring that is placed, else an example Ring 2
+  function focus() {
+    for (const n of [stage, stage - 1, stage - 2, stage + 1, stage + 2]) { const p = at(n); if (p) return p; }
+    return { n: 2, x: m.example[0] * m.size, y: m.example[1] * m.size, example: true };
+  }
+  // The next bigger ring that is placed: the view to place this ring in
+  function parent() { for (let n = stage - 1; n >= 2; n--) { const p = at(n); if (p) return p; } return null; }
+  const clamp = v => Math.max(0, Math.min(m.size, v));
+  function put(n, x, y) { mine()[n] = [+(clamp(x) / m.size).toFixed(5), +(clamp(y) / m.size).toFixed(5)]; }
+  function keep() { (past[m.id] ??= []).push(JSON.stringify([stage, mine()])); if (past[m.id].length > 40) past[m.id].shift(); }
+
+  // ---- Remembering your rings in this browser
+  const ok = p => Array.isArray(p) && p.length === 2 && p.every(v => typeof v === 'number' && v >= 0 && v <= 1);
+  function adopt(saved) {
+    for (const q of maps) {
+      const r = saved?.rings?.[q.id];
+      if (ok(r)) rings[q.id] = { 2: r };                                   // saved by the first version, which had Ring 2 only
+      else if (r && typeof r === 'object') { rings[q.id] = {}; for (const n of [2, 3, 4]) if (ok(r[n])) rings[q.id][n] = r[n]; }
+    }
+    if ([2, 3, 4].includes(saved?.stage)) stage = saved.stage;
+  }
+  function recall() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } }
+  function remember() { try { localStorage.setItem(KEY, JSON.stringify({ map: m.id, stage, rings })); } catch { } }
+
+  // ---- Views
+  const wholeView = () => ({ x: m.crop[0] * m.size, y: m.crop[1] * m.size, span: m.crop[2] * m.size });
+  const closeTo = p => ({ x: p.x, y: p.y, span: m.r[p.n - 1] * ZOOM[p.n] });
+  const home = () => { const p = near ? at(stage) : parent(); return p ? closeTo(p) : wholeView(); };
+  function glide(to) {
+    cancelAnimationFrame(moving);
+    if (calm.matches) { view = to; draw(); return; }
+    const from = view, t0 = performance.now(), ratio = to.span / from.span;
+    const step = now => {
+      const t = Math.min(1, Math.max(0, now - t0) / 380), e = 1 - (1 - t) ** 3, span = from.span * ratio ** e;      // the first frame can carry a time from before t0
+      const w = Math.abs(ratio - 1) < .02 ? e : (from.span - span) / (from.span - to.span);
+      view = t < 1 ? { x: from.x + (to.x - from.x) * w, y: from.y + (to.y - from.y) * w, span } : to;
+      draw(); if (t < 1) moving = requestAnimationFrame(step);
+    };
+    moving = requestAnimationFrame(step);
+  }
+  // Buttons, hint and zoom state follow the rings
+  function controls() {
+    const here = at(stage), up = parent(), f = focus();
+    near = near && !!here; canvas.classList.toggle('near', near);
+    for (const n of [2, 3, 4]) { const b = $('ring-' + n); b.setAttribute('aria-pressed', n === stage); b.classList.toggle('set', !!at(n)); const p = at(n), T = TESTED[m.id][n]; b.querySelector('small').textContent = p ? `Placed ${whereabouts(p)}` : `Spot 1 is right ${T[0]}% of the time, to within ${STAGE[n].spot}\u00a0m`; }
+    $('fresh').disabled = ![2, 3, 4].some(at);
+    $('zoom').hidden = !here; $('zoom').textContent = near ? 'Zoom out' : 'Zoom in';
+    $('undo').hidden = !past[m.id]?.length;
+    $('hint').textContent = f.example ? `Example ring. Tap the map to place your Ring ${stage}.`
+      : !here ? (up ? `Tap inside Ring ${up.n} to place Ring ${stage}.` : `Tap the map to place Ring ${stage}.`)
+      : near ? `Drag until the circle matches your Ring ${stage}.`
+      : `Tap to move Ring ${stage}, or zoom in to adjust.`;
+  }
+  function setNear(on, still) { near = on; controls(); if (still) { view = home(); draw(); } else glide(home()); }
+  // After any change to the rings: new odds, saved, controls and view brought up to date
+  function refresh(still) { solve(); remember(); setNear(near, still); }
+
+  // ---- Answer
+  const bySide = ['east', 'south-east', 'south', 'south-west', 'west', 'north-west', 'north', 'north-east'];
+  const inside = (pts, x, y) => { let hit = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [a, b] = pts[i], [p, q] = pts[j]; if ((b > y) !== (q > y) && x < (p - a) * (y - b) / (q - b) + a) hit = !hit; } return hit; };
+  function edge(pts, x, y) {
+    let best = 1e9;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const [a, b] = pts[j], dx = pts[i][0] - a, dy = pts[i][1] - b, t = Math.max(0, Math.min(1, ((x - a) * dx + (y - b) * dy) / (dx * dx + dy * dy || 1)));
+      best = Math.min(best, Math.hypot(x - a - t * dx, y - b - t * dy));
+    }
+    return best;
+  }
+  function place(x, y) {
+    const here = m.zones.filter(z => inside(z.pts, x, y)).sort((a, b) => a.area - b.area)[0];
+    if (here) return here.name;
+    const [a, b] = m.zones.map(z => ({ name: z.name, d: edge(z.pts, x, y) })).sort((p, q) => p.d - q.d);
+    return b.d > a.d * 2 + 60 ? `Beside ${a.name}` : `Between ${a.name} and ${b.name}`;
+  }
+  // The same inside a sentence: "at Bean", "beside Bean" or "between Bean and The Pylon"
+  function whereabouts(p) { const s = place(p.x, p.y); return /^(Beside|Between) /.test(s) ? s[0].toLowerCase() + s.slice(1) : 'at ' + s; }
+  const pct = p => Math.round(p * 100) + '%';
+  function where(s, f) {
+    const d = Math.hypot(s.x - f.x, s.y - f.y), by = f.n === 4 ? 5 : 10;
+    if (d < STAGE[f.n].spot * .35) return `Right in the middle of Ring ${f.n}`;
+    return `${Math.round(d / by) * by}\u00a0m ${bySide[(Math.round(Math.atan2(s.y - f.y, s.x - f.x) / (Math.PI / 4)) + 8) % 8]} of center`;
+  }
+  // A ring that pokes out of a bigger ring you placed
+  function clash() {
+    for (let a = 2; a < 4; a++) for (let b = a + 1; b <= 4; b++) {
+      const p = at(a), q = at(b); if (!p || !q) continue;
+      const over = Math.hypot(p.x - q.x, p.y - q.y) - (m.r[a - 1] - m.r[b - 1]);
+      if (over > 25) return `Ring ${b} sticks out of your Ring ${a} by about ${Math.round(over / 5) * 5}\u00a0m, which the game never allows. One of the two circles is off.`;
+    }
+    return '';
+  }
+  let sayLater = 0, shown = '';
+  function solve() {
+    const f = focus(); res = predict(m, f.n, f.x, f.y); res.from = f;
+    const few = res.weight < TESTED[m.id][f.n][4] / 10;                    // recorded rings all but never have this little behind them
+    if (few) { res.spots = []; res.heat = null; }
+    area = res.heat && { most: contour(res, res.half80), half: contour(res, res.half50) };
+    const spots = res.spots.filter(s => s.p >= .01), far = Math.hypot(f.x - m.cx, f.y - m.cy), d = Math.round(far / 10) * 10, T = TESTED[m.id][f.n];
+    $('warn').textContent = !spots.length ? `None of the ${m.n.toLocaleString('en-US')} recorded games on ${m.name} had a Ring ${f.n} like this, so there are no odds to show. Check the map and the circle.`
+      : clash() || (res.weight < T[4] ? `Ring ${f.n} hardly ever lands here. Check the map and the circle before you trust these odds.` : '');
+    $('spots').innerHTML = spots.map((s, i) => `<li class="card"><em>${i ? `<span>${pct(s.p)}</span><b>${i + 1}</b>` : `<b>1</b><span>${pct(s.p)}</span>`}</em><strong>${place(s.x, s.y)}</strong><small>${where(s, f)}</small></li>`).join('');
+    $('why').textContent = !spots.length ? (far > m.inner ? `By the pull rule alone, lean ${bySide[(Math.round(Math.atan2(f.y - m.cy, f.x - m.cx) / (Math.PI / 4)) + 8) % 8]}, away from the pull center.` : '')
+      : f.n > 2 ? `These odds lean on what past games did after a Ring ${f.n} like this one.`
+      : res.out >= .7 ? `The middle of Ring 2 is ${d}\u00a0m from the pull center (the cross), so expect the far side: ${pct(res.out)} of the odds are on the half facing away from it.`
+      : res.out >= .55 ? `The middle of Ring 2 is ${d}\u00a0m from the pull center (the cross). The far side is a little likelier, with ${pct(res.out)} of the odds on the half facing away from it.`
+      : far < 450 ? `The middle of Ring 2 is only ${d}\u00a0m from the pull center (the cross). This close, the pull doesn't favor the far side.`
+      : `The middle of Ring 2 is ${d}\u00a0m from the pull center (the cross). Rings this far out usually end on the far side, but few past games did here: it holds ${pct(res.out)} of the odds.`;
+    $('basis').textContent = !spots.length ? ''
+      : `Based on the ${res.games.toLocaleString('en-US')} recorded games that ended where this ring can still close, out of ${m.n.toLocaleString('en-US')} on ${m.name}.`;
+    if (shown !== m.id + f.n) {
+      shown = m.id + f.n;
+      $('rhead').innerHTML = `How often it's right from Ring ${f.n} on <span>${m.name}</span>`;
+      $('bars').innerHTML = [['Spot 1', T[0]], ['Any of the three spots', T[1]], [`Just guessing the middle of Ring ${f.n}`, T[2]]]
+        .map(([t, p]) => `<div class="card"><i style="--p:${p}%"></i><b>${p}%</b><span>${t}</span></div>`).join('');
+      $('rnote').textContent = `Tested on ${T[3].toLocaleString('en-US')} recorded games, predicting each one from the others. Right means the last ring was centered within ${STAGE[f.n].spot}\u00a0m of the number.`
+        + (m.id === 'broken-moon' ? ' Those games used the older, bigger rings.' : '');
+    }
+    clearTimeout(sayLater);
+    sayLater = setTimeout(() => {
+      const here = `${f.example ? 'Example ring' : `Ring ${f.n}`} ${whereabouts(f)}.`;
+      $('say').textContent = [here, $('warn').textContent, ...spots.map((s, i) => `Spot ${i + 1}: ${place(s.x, s.y)}, ${pct(s.p)}.`)].filter(Boolean).join(' ');
+      canvas.setAttribute('aria-label', `${m.name}. ${here}`);
+    }, 500);
+  }
+
+  // Outline of the cells at or above a level, as one smooth path in meters
+  const TURNS = [[], [[3, 0]], [[0, 1]], [[3, 1]], [[1, 2]], [[3, 0], [1, 2]], [[0, 2]], [[3, 2]], [[2, 3]], [[2, 0]], [[0, 1], [2, 3]], [[2, 1]], [[1, 3]], [[1, 0]], [[0, 3]], []];
+  function contour(r, level) {
+    const { n, half, heat, cell } = r, w = n + 3, next = new Map(), path = new Path2D();
+    const at = (i, j) => i < 0 || j < 0 || i >= n || j >= n ? 0 : heat[j * n + i];
+    const cut = (a, b) => (level - a) / (b - a);
+    for (let j = -1; j < n; j++) for (let i = -1; i < n; i++) {
+      const a = at(i, j), b = at(i + 1, j), d = at(i + 1, j + 1), e = at(i, j + 1);
+      const code = (a >= level) + 2 * (b >= level) + 4 * (d >= level) + 8 * (e >= level);
+      if (!code || code === 15) continue;
+      const id = [2 * ((j + 1) * w + i + 1), 2 * ((j + 1) * w + i + 2) + 1, 2 * ((j + 2) * w + i + 1), 2 * ((j + 1) * w + i + 1) + 1];
+      const xy = [() => [i + cut(a, b), j], () => [i + 1, j + cut(b, d)], () => [i + cut(e, d), j + 1], () => [i, j + cut(a, e)]];
+      for (const [from, to] of TURNS[code]) next.set(id[from], [id[to], xy[from]()]);
+    }
+    const X = v => r.x + (v - half) * cell, Y = v => r.y + (v - half) * cell;
+    while (next.size) {
+      const loop = []; let key = next.keys().next().value;
+      while (next.has(key)) { const [to, p] = next.get(key); next.delete(key); loop.push(p); key = to; }
+      if (loop.length < 6) continue;
+      const mid = i => { const p = loop[i % loop.length], q = loop[(i + 1) % loop.length]; return [X((p[0] + q[0]) / 2), Y((p[1] + q[1]) / 2)]; };
+      path.moveTo(...mid(0));
+      for (let i = 1; i <= loop.length; i++) { const p = loop[i % loop.length]; path.quadraticCurveTo(X(p[0]), Y(p[1]), ...mid(i)); }
+      path.closePath();
+    }
+    return path;
+  }
+
+  // ---- Drawing
+  function draw() {
+    const px = canvas.width; if (!px || !res) return;
+    const d = px / canvas.clientWidth, k = px / view.span, css = px / d, f = res.from, S = STAGE[f.n];
+    const X = x => (x - view.x) * k + px / 2, Y = y => (y - view.y) * k + px / 2, flat = () => c.setTransform(1, 0, 0, 1, 0, 0);
+    const meters = () => c.setTransform(k, 0, 0, k, X(0), Y(0)), t = m.size / 1000 * k, thousandths = () => c.setTransform(t, 0, 0, t, X(0), Y(0));
+    const rx = X(f.x), ry = Y(f.y), rr = m.r[f.n - 1] * k;
+    const circle = (x, y, r) => { c.beginPath(); c.arc(x, y, r, 0, 7); };
+    const box = (x, y, r) => { c.beginPath(); c.rect(x - r, y - r, 2 * r, 2 * r); };
+    // text with a dark outline, set a little narrow so more place names fit
+    const type = (s, x, y, color, edge) => { c.save(); c.translate(x, y); c.scale(SLIM, 1); if (edge) { c.lineWidth = edge * d; c.strokeStyle = '#060606e0'; c.strokeText(s, 0, 0); } c.fillStyle = color; c.fillText(s, 0, 0); c.restore(); };
+    c.lineJoin = 'round'; c.lineCap = 'butt';
+    // the map picture, or flat shapes until it has loaded
+    flat(); c.fillStyle = m.look.sea; c.fillRect(0, 0, px, px);
+    if (m.art) { const s = m.size * k / m.art.naturalWidth; c.setTransform(s, 0, 0, s, X(0), Y(0)); c.imageSmoothingQuality = 'high'; c.drawImage(m.art, 0, 0); }
+    else { thousandths(); c.fillStyle = m.look.land; c.fill(m.landPath, 'evenodd'); c.fillStyle = m.look.cliff; c.fill(m.cliffPath, 'evenodd'); }
+    const unit = view.span > 1500 ? 250 : view.span > 500 ? 100 : view.span > 250 ? 50 : 25;
+    // odds, kept to where the ring can still close
+    if (area) {
+      flat(); c.save(); circle(rx, ry, (res.limit + S.tap * .8) * k); c.clip();
+      meters(); c.fillStyle = '#ffd80138'; c.fill(area.most); c.fillStyle = '#ffd80180'; c.fill(area.half);
+      c.lineWidth = d / k; c.strokeStyle = '#ffd801c0'; c.stroke(area.most); c.lineWidth = 1.6 * d / k; c.strokeStyle = '#fff3a8'; c.stroke(area.half); c.restore();
+    }
+    // everything outside the ring steps back
+    flat(); c.beginPath(); c.rect(0, 0, px, px); c.arc(rx, ry, rr, 0, 7); c.fillStyle = '#06060652'; c.fill('evenodd');
+    // your other rings, thin
+    for (const n of [2, 3, 4]) {
+      const p = at(n); if (!p || n === f.n) continue;
+      circle(X(p.x), Y(p.y), m.r[n - 1] * k); c.setLineDash(n > f.n ? [6 * d, 5 * d] : []);
+      c.lineWidth = 3.5 * d; c.strokeStyle = '#06060699'; c.stroke(); c.lineWidth = 1.5 * d; c.strokeStyle = '#ffffffc0'; c.stroke(); c.setLineDash([]);
+    }
+    // the ring the odds come from
+    circle(rx, ry, rr); c.lineWidth = 6.5 * d; c.strokeStyle = INK; c.stroke();
+    c.setLineDash(f.example ? [10 * d, 7 * d] : []); c.lineWidth = 3 * d; c.strokeStyle = RING; c.stroke(); c.setLineDash([]);
+    const boxes = [[0, css - 70, 124, css], [css - 92, css - 70, css, css]];         // the two buttons
+    const free = b => b[0] > 3 && b[1] > 3 && b[2] < css - 3 && b[3] < css - 3 && !boxes.some(q => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]);
+    const cross = (x, y, s, w, color) => { c.beginPath(); c.moveTo(x - s * d, y); c.lineTo(x + s * d, y); c.moveTo(x, y - s * d); c.lineTo(x, y + s * d); c.lineWidth = w * d; c.strokeStyle = color; c.stroke(); };
+    // pull center, with a line to the ring
+    const px0 = X(m.cx), py0 = Y(m.cy), gone = Math.hypot(rx - px0, ry - py0), seen = px0 > 0 && px0 < px && py0 > 0 && py0 < px;
+    if (seen && gone > 24 * d) {
+      const a = (rx - px0) / gone, b = (ry - py0) / gone;
+      c.beginPath(); c.moveTo(px0 + a * 13 * d, py0 + b * 13 * d); c.lineTo(rx - a * 9 * d, ry - b * 9 * d);
+      c.setLineDash([1 * d, 6 * d]); c.lineWidth = 2 * d; c.strokeStyle = '#ffffffb0'; c.stroke(); c.setLineDash([]);
+    }
+    if (seen) { cross(px0, py0, 9, 6, INK); cross(px0, py0, 9, 2.2, '#fff'); boxes.push([px0 / d - 13, py0 / d - 13, px0 / d + 13, py0 / d + 13]); }
+    // middle of the ring
+    box(rx, ry, 4 * d); c.fillStyle = RING; c.fill(); c.lineWidth = 2 * d; c.strokeStyle = INK; c.stroke();
+    boxes.push([rx / d - 7, ry / d - 7, rx / d + 7, ry / d + 7]);
+    // the three spots
+    const big = css > 520 ? 1.2 : 1, spots = res.spots.filter(s => s.p >= .01), zoomed = view.span < m.r[f.n - 1] * 4;
+    c.save(); circle(rx, ry, rr); c.clip(); c.setLineDash([5 * d, 4 * d]);
+    for (const s of spots) { circle(X(s.x), Y(s.y), S.spot * k); c.lineWidth = 3.4 * d; c.strokeStyle = '#06060690'; c.stroke(); c.lineWidth = 1.5 * d; c.strokeStyle = HOT; c.stroke(); }
+    c.restore(); c.textAlign = 'center';
+    spots.map((s, i) => [s, i]).reverse().forEach(([s, i]) => {
+      const x = X(s.x), y = Y(s.y), r = (i ? 9 : 12) * big * (zoomed ? 1.15 : 1), low = zoomed ? 26 * big : 0;
+      if (zoomed) {
+        c.font = `700 ${(i ? 18 : 25) * big * d}px ${FACE}`;
+        const above = Math.hypot(x - rx, y + (r + 12 * big) * d - ry) < (i ? 24 : 30) * big * d, ty = above ? y - (r + 6) * d : y + (r + (i ? 18 : 23) * big) * d;
+        type(pct(s.p), x, ty, HOT, 5);
+      }
+      box(x, y, r * d); c.fillStyle = HOT; c.fill(); c.lineWidth = 2 * d; c.strokeStyle = INK; c.stroke();
+      c.fillStyle = INK; c.font = `700 ${r * 1.55 * d}px ${FACE}`; c.fillText(i + 1, x, y + r * .52 * d);
+      boxes.push([x / d - r - 5, y / d - r - 3 - low, x / d + r + 5, y / d + r + 3 + low]);
+    });
+    // scale, inside the corner bracket
+    const len = unit * k / d; c.font = `400 ${13 * d}px ${FACE}`; c.textAlign = 'left';
+    const wide = len + 26 + c.measureText(unit + ' M').width / d * SLIM; boxes.push([0, 0, wide + 24, 48]);
+    c.fillStyle = '#060606c0'; c.fillRect(18 * d, 18 * d, wide * d, 24 * d);
+    c.strokeStyle = HOT; c.lineWidth = 1.5 * d; c.beginPath(); c.moveTo(26 * d, 26 * d); c.lineTo(26 * d, 32 * d); c.lineTo((26 + len) * d, 32 * d); c.lineTo((26 + len) * d, 26 * d); c.stroke();
+    type(unit + ' M', (33 + len) * d, 34.5 * d, HOT);
+    // names, biggest zones first, wherever one fits
+    const size = (zoomed ? 14 : 12) * (css > 520 ? 1.12 : 1);
+    const write = (lines, places) => {
+      c.font = `700 ${size * d}px ${FACE}`; c.textAlign = 'center';
+      const w = Math.max(...lines.map(s => c.measureText(s).width)) / d * SLIM, h = lines.length * size, rim = rr / d, ox = rx / d, oy = ry / d;
+      for (const [x, y] of places) {
+        const b = [x - w / 2 - 2, y - h / 2 - 1, x + w / 2 + 2, y + h / 2 + 1];
+        const nearest = Math.hypot(Math.max(b[0] - ox, 0, ox - b[2]), Math.max(b[1] - oy, 0, oy - b[3])), farthest = Math.hypot(Math.max(ox - b[0], b[2] - ox), Math.max(oy - b[1], b[3] - oy));
+        if (!free(b) || (nearest < rim + 5 && farthest > rim - 5)) continue;          // taken, or on the ring's line
+        lines.forEach((s, i) => {
+          const tx = x * d, ty = (y - h / 2 + size * (i + .8)) * d;
+          type(s, tx, ty, nearest > rim ? '#d8d6cb' : '#fff', 3.5);
+        });
+        boxes.push(b); return;
+      }
+    };
+    if (seen) write(['PULL CENTER'], [23, -23, 34].map(o => [px0 / d, py0 / d + o]));
+    for (const z of m.zones) {
+      const line = visible(z.pts.map(([a, b]) => [X(a) / d, Y(b) / d]), css, zoomed); if (!line) continue;
+      let x = X(z.x) / d, y = Y(z.y) / d; if (!inside(line, x, y)) [x, y] = middle(line);
+      const xs = line.map(p => p[0]), ys = line.map(p => p[1]), gap = zoomed ? 14 : 8, places = [];
+      for (let q = Math.min(...ys) + gap; q < Math.max(...ys); q += gap) for (let p = Math.min(...xs) + gap; p < Math.max(...xs); p += gap) if (inside(line, p, q)) places.push([p, q]);
+      places.sort((p, q) => Math.hypot(p[0] - x, p[1] - y) - Math.hypot(q[0] - x, q[1] - y));
+      write(z.lines, [[x, y], ...places]);
+    }
+    // corner brackets
+    flat(); c.beginPath();
+    for (const [x, y, a, b] of [[10, 10, 1, 1], [css - 10, 10, -1, 1], [10, css - 10, 1, -1], [css - 10, css - 10, -1, -1]]) { c.moveTo((x + 24 * a) * d, y * d); c.lineTo(x * d, y * d); c.lineTo(x * d, (y + 24 * b) * d); }
+    c.lineWidth = 1.5 * d; c.strokeStyle = HOT; c.stroke();
+  }
+  // The part of a zone that is on screen, or nothing if only a sliver shows
+  function visible(pts, css, zoomed) {
+    for (const [ax, lim, sign] of [[0, 8, 1], [0, css - 8, -1], [1, 8, 1], [1, css - 8, -1]]) {
+      const out = [];
+      pts.forEach((p, i) => {
+        const q = pts[(i + 1) % pts.length], a = (p[ax] - lim) * sign, b = (q[ax] - lim) * sign;
+        if (a >= 0) out.push(p);
+        if (a * b < 0) out.push([p[0] + (q[0] - p[0]) * a / (a - b), p[1] + (q[1] - p[1]) * a / (a - b)]);
+      });
+      pts = out; if (pts.length < 3) return null;
+    }
+    return Math.abs(areaOf(pts)) < (zoomed ? 1800 : 300) ? null : pts;
+  }
+  const areaOf = pts => pts.reduce((s, p, i) => { const q = pts[(i + 1) % pts.length]; return s + (p[0] * q[1] - q[0] * p[1]) / 2; }, 0);
+  function middle(pts) {
+    let x = 0, y = 0; const s = 6 * areaOf(pts);
+    pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length], t = p[0] * q[1] - q[0] * p[1]; x += (p[0] + q[0]) * t; y += (p[1] + q[1]) * t; });
+    return [x / s, y / s];
+  }
+
+  // ---- Placing and moving rings
+  let frame = 0;
+  function live() { if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (near) view = home(); solve(); draw(); }); }
+  function undo() {
+    const was = past[m.id]?.pop(); if (!was) return;
+    [stage, rings[m.id]] = JSON.parse(was); refresh();
+  }
+  const spot = e => { const b = canvas.getBoundingClientRect(); return { px: e.clientX - b.left, py: e.clientY - b.top, w: b.width }; };
+  const toMap = q => ({ x: view.x + (q.px / q.w - .5) * view.span, y: view.y + (q.py / q.w - .5) * view.span });
+  const onRing = (e, by) => { const p = toMap(spot(e)), q = at(stage); return !!q && Math.hypot(p.x - q.x, p.y - q.y) < by; };
+  // Zoomed out, a finger scrolls the page, unless it starts on the middle of the ring
+  const grip = e => onRing(e, 26 / canvas.clientWidth * view.span);
+  const fingers = new Map(); let grab = null, pinch = 0, placed = 0;
+  canvas.addEventListener('touchstart', e => { if (near || e.touches.length > 1 || grip(e.touches[0])) e.preventDefault(); }, { passive: false });
+  canvas.addEventListener('pointerdown', e => {
+    if (e.button) return;
+    fingers.set(e.pointerId, e);
+    if (fingers.size > 1) {                                                // two fingers pinch, more than two do nothing
+      const [a, b] = fingers.values(); pinch = fingers.size === 2 ? Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) : 0;
+      if (grab?.moved && grab.drags) remember();                           // the drag ends here, so save it
+      grab = null; canvas.classList.remove('held'); return;
+    }
+    cancelAnimationFrame(moving); view = home(); draw();                   // a press cuts a running zoom short, so show where it ends
+    const here = at(stage), drags = !!here && (near || (e.pointerType === 'touch' ? grip(e) : onRing(e, m.r[stage - 1])));
+    grab = { id: e.pointerId, x: e.clientX, y: e.clientY, from: here, drags, moved: false };
+    try { canvas.setPointerCapture(e.pointerId); } catch { }
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (!fingers.has(e.pointerId)) return;
+    fingers.set(e.pointerId, e);
+    if (fingers.size === 2 && pinch) {
+      const [a, b] = fingers.values(), r = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / pinch;
+      if (r > 1.2 && !near && at(stage)) { pinch = 0; setNear(true); } else if (r < .84 && near) { pinch = 0; setNear(false); }
+      return;
+    }
+    if (!grab || grab.id !== e.pointerId) return;
+    const dx = e.clientX - grab.x, dy = e.clientY - grab.y;
+    if (!grab.moved) {
+      if (Math.hypot(dx, dy) < 8) return;
+      grab.moved = true;
+      if (grab.drags) { keep(); canvas.classList.add('held'); controls(); }
+    }
+    if (!grab.drags) return;
+    const per = view.span / canvas.clientWidth * (near ? -1 : 1);
+    put(stage, grab.from.x + dx * per, grab.from.y + dy * per); live();
+  });
+  function release(e, tap) {
+    fingers.delete(e.pointerId); if (fingers.size < 2) pinch = 0;
+    canvas.classList.remove('held');
+    if (!grab || grab.id !== e.pointerId) return;
+    const g = grab; grab = null;
+    if (g.moved) { if (g.drags) remember(); return; }
+    if (!tap || performance.now() - placed < 450) return;
+    placed = performance.now();
+    const p = toMap(spot(e)); keep(); put(stage, p.x, p.y); near = true; refresh();
+  }
+  canvas.addEventListener('pointerup', e => release(e, true));
+  canvas.addEventListener('pointercancel', e => release(e, false));
+  let lastKey = 0;
+  canvas.addEventListener('keydown', e => {
+    const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key], here = at(stage);
+    if (dir && here) {
+      e.preventDefault(); if (Date.now() - lastKey > 900) { keep(); controls(); } lastKey = Date.now();
+      const by = NUDGE[stage] * (e.shiftKey ? 5 : 1); put(stage, here.x + dir[0] * by, here.y + dir[1] * by); remember(); live();
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault(); if (e.repeat) return;
+      if (here) setNear(!near);
+      else { const v = home(); keep(); put(stage, v.x, v.y); near = true; refresh(); }          // no ring yet: start it in the middle of the view
+    } else if (e.key === 'z' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); undo(); }
+  });
+  $('zoom').addEventListener('click', () => setNear(!near));
+  $('undo').addEventListener('click', undo);
+  $('fresh').addEventListener('click', () => { keep(); rings[m.id] = {}; stage = 2; near = false; refresh(); });
+  for (const n of [2, 3, 4]) $('ring-' + n).addEventListener('click', () => { stage = n; near = !!at(n); refresh(); });
+
+  // ---- Rings from a screenshot (the reading itself is in photo.js)
+  const PICS = ['e-district', 'olympus', 'broken-moon', 'storm-point', 'worlds-edge'];       // order of the map pictures in match.webp
+  const ALSO = { 'broken-moon': [28500, 13000, 8000, 4000, 2000] };                          // ring sizes also seen there, in game units
+  let known = null, reading = 0;
+  function picture(src) { return new Promise((yes, no) => { const i = new Image(); i.onload = () => yes(i); i.onerror = no; i.src = src; }); }
+  async function opened(blob) { const url = URL.createObjectURL(blob); try { return await picture(url); } finally { URL.revokeObjectURL(url); } }
+  function pixels(img, side, from) {                                                         // halved step by step, so fine lines survive
+    let [x, y, w, h] = from || [0, 0, img.naturalWidth, img.naturalHeight], src = img; const k = Math.min(1, side / Math.max(w, h)), tw = Math.max(1, Math.round(w * k)), th = Math.max(1, Math.round(h * k)), left = x, top = y, per = w / tw;
+    for (;;) {
+      const nw = Math.max(tw, Math.ceil(w / 2)), nh = Math.max(th, Math.ceil(h / 2)), a = document.createElement('canvas'); a.width = nw; a.height = nh;
+      const g = a.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(src, x, y, w, h, 0, 0, nw, nh);
+      if (nw === tw && nh === th) return { data: g.getImageData(0, 0, tw, th).data, w: tw, h: th, left, top, per };        // per: pixels of the picture to one of these
+      src = a; [x, y, w, h] = [0, 0, nw, nh];
+    }
+  }
+  // What screenshots are compared with, made once, when the first one comes in
+  function library() { return known ??= collect().catch(e => { known = null; throw e; }); }
+  async function collect() {
+    const cut = img => PICS.map((_, i) => pixels(img, 512, [0, i * 512, 512, 512])); let pics;
+    try {
+      let img; try { const q = await fetch('match.webp'); if (!q.ok) throw 0; img = await opened(await q.blob()); } catch { img = await picture('match.webp'); }
+      pics = cut(img);
+    } catch {                                                              // opened straight from a file, a page may show match.webp but not read it: match.js holds a copy it can
+      await new Promise((yes, no) => { const s = document.createElement('script'); s.onload = yes; s.onerror = no; s.src = 'match.js'; document.head.append(s); });
+      pics = cut(await picture(MATCH));
+    }
+    const radii = PICS.map(id => { const q = maps.find(a => a.id === id), other = ALSO[id]; return [q.r.map(v => v / q.size), ...(other ? [other.map(v => v / q.W)] : [])]; });
+    return { pics, radii, textures: PHOTO.mapTextures(pics) };
+  }
+  function report(title, note, mode) { $('shot').hidden = false; $('shot').classList.toggle('plain', mode === 'plain'); $('grow').hidden = mode === 'plain'; $('got').textContent = title; $('note').textContent = note; }
+  const enlarge = on => { $('shot').classList.toggle('big', on); $('grow').setAttribute('aria-expanded', on); $('grow').setAttribute('aria-label', on ? 'Shrink the screenshot' : 'Enlarge the screenshot'); };
+  // The screenshot with the circles that were found on it
+  function sketch(img, shot, found) {
+    const t = $('thumb'), k = Math.min(1, 1000 / Math.max(img.naturalWidth, img.naturalHeight)), g = t.getContext('2d'); t.width = Math.round(img.naturalWidth * k); t.height = Math.round(img.naturalHeight * k);
+    g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, t.width, t.height);
+    const z = shot.per * k, line = Math.max(3, t.width / 130), newest = Math.max(...found.map(b => b.n));
+    for (const b of found) {
+      g.beginPath(); g.arc(shot.left * k + b.x * z, shot.top * k + b.y * z, b.r * z, 0, 7); g.lineWidth = line * 2; g.strokeStyle = '#060606b0'; g.stroke(); g.lineWidth = line; g.strokeStyle = b.n === newest ? HOT : '#fff'; g.stroke();
+    }
+  }
+  const picks = document.querySelectorAll('.pick');
+  function busy(on) { for (const b of picks) b.disabled = on; $('pick').textContent = on ? 'Reading screenshot' : 'Upload screenshot'; }
+  async function readFile(file) {
+    if (!file) return;
+    const turn = ++reading, bar = $('load'), stale = () => turn !== reading; let img;
+    enlarge(false); busy(true); bar.style.setProperty('--p', '4%');
+    try {
+      try { img = await opened(file); } catch { if (!stale()) report("That file didn't open as a picture", 'Try a JPG or PNG screenshot.', 'plain'); return; }
+      if (stale()) return;                                                 // a newer picture came in while this one was opening
+      const W = img.naturalWidth, H = img.naturalHeight, wide = W > H * 1.9; let shot = pixels(img, 640), pass = 0;
+      sketch(img, shot, []); report('Finding the map', ''); $('shot').scrollIntoView({ block: 'start' });
+      let last = performance.now();
+      const rest = async p => { if (stale()) throw 0; bar.style.setProperty('--p', 8 + (wide ? (pass + p) / 2 : p) * 84 + '%'); if (performance.now() - last > 60) { await new Promise(done => setTimeout(done)); last = performance.now(); } };
+      await new Promise(done => setTimeout(done, 30));
+      const lib = await library(), read = () => PHOTO.readShot(shot, lib.pics, lib.textures, lib.radii, rest);
+      let got = await read();
+      // on an ultrawide screen the whole map is too small a part of the picture to be found, so look once more at the 16:9 in the middle
+      if (got.map < 0 && wide) { const w = Math.round(H * 16 / 9); shot = pixels(img, 640, [Math.round((W - w) / 2), 0, w, H]); pass = 1; got = await read(); }
+      if (stale()) return;
+      settleShot(img, shot, got); $('shot').scrollIntoView({ block: 'start' });
+    } catch (e) { if (stale()) return; console.error(e); report("The screenshot couldn't be read", 'Tap the map to place your ring instead.', 'plain'); }
+    finally { if (!stale()) { busy(false); bar.style.setProperty('--p', '0%'); $('file').value = ''; } }
+  }
+  function settleShot(img, shot, got) {
+    if (got.map < 0) { report('No match with the five maps here', "Use a screenshot of the in-game map with as much of it showing as you can, not a photo of the screen. Kings Canyon isn't covered."); return; }
+    const q = maps.find(a => a.id === PICS[got.map]), use = got.rings.filter(b => b.n > 1), names = got.rings.map(b => b.n);
+    if (q.id !== m.id) { show(q.id); location.hash = q.id; }                // the address names the map too, or a reload would bring the old one back
+    sketch(img, shot, got.rings);
+    if (!use.length) {
+      if (names.length) report(`${q.name}, Ring 1 only`, 'The odds start at Ring 2. Upload another screenshot once Ring 2 shows.');
+      else report(`${q.name}, but no ring found`, 'Tap the map to place your newest ring.');
+      return;
+    }
+    keep();
+    const least = Math.min(...use.map(b => b.n)), first = use.find(b => b.n === least);
+    for (const n of [2, 3, 4]) { const p = at(n); if (p && (n >= least || Math.hypot(p.x - first.u * q.size, p.y - first.v * q.size) > q.r[n - 1] - q.r[least - 1] + 25)) delete mine()[n]; }   // rings from an earlier game go
+    for (const b of use) put(b.n, b.u * q.size, b.v * q.size);
+    stage = Math.max(...use.map(b => b.n)); near = true; refresh();
+    const big = use.find(b => b.n === stage).bigger;
+    report(`${q.name}, ${names.length > 1 ? `Rings ${names.join(' and ')}` : `Ring ${names[0]}`}`, `Yellow is your newest ring. If it's off, drag it on the map.` + (big > 1.05 ? ` It looks bigger than on this page, but only its center counts.` : ''));
+  }
+  for (const b of picks) b.addEventListener('click', () => $('file').click());
+  $('file').addEventListener('change', () => readFile($('file').files[0]));
+  $('grow').addEventListener('click', () => enlarge(!$('shot').classList.contains('big')));
+  addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/')); if (f) { e.preventDefault(); readFile(f); } });
+  addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
+  addEventListener('drop', e => { const f = e.dataTransfer?.files[0]; if (f) { e.preventDefault(); readFile(f); } });
+
+  for (const a of document.querySelectorAll('#bar0 a, .acts a')) a.addEventListener('click', e => { e.preventDefault(); $(a.hash.slice(1)).scrollIntoView({ block: 'start' }); });
+
+  // ---- The globe: this map's land in dots, brighter where recorded games ended
+  const globe = $('globe'), sky = globe.getContext('2d'); let dots = [], turn = -1, awake = true, last = 0;
+  function charted() {
+    const N = 200, a = document.createElement('canvas'); a.width = a.height = N; const g = a.getContext('2d', { willReadFrequently: true });
+    g.scale(N / 1000, N / 1000); g.fill(m.landPath, 'evenodd'); g.globalCompositeOperation = 'destination-out'; g.fill(m.cliffPath, 'evenodd'); const land = g.getImageData(0, 0, N, N).data, B = 40, ends = new Float32Array(B * B);
+    for (let i = 0; i < m.n; i++) ends[Math.min(B - 1, Math.floor(m.ey[i] / m.size * B)) * B + Math.min(B - 1, Math.floor(m.ex[i] / m.size * B))]++;
+    const top = Float32Array.from(ends).sort()[Math.floor(B * B * .97)] || 1; dots = [];
+    let row = 0;
+    for (let lat = 8; lat < 84; lat += 2.1) {
+      const p = lat * Math.PI / 180, n = Math.round(172 * Math.cos(p)), v = (84 - lat) / 78, off = row++ % 2 / 2;
+      for (let j = 0; j < n; j++) { const i = j + off; const u = ((i / n * 3) % 1 - .5) / .84 + .5; if (u < 0 || u >= 1) continue; if (land[(Math.floor(v * N) * N + Math.floor(u * N)) * 4 + 3] > 120) dots.push([Math.cos(p), Math.sin(p), i / n * 2 * Math.PI, Math.min(1, ends[Math.floor(v * B) * B + Math.floor(u * B)] / top)]); }
+    }
+  }
+  function spin() {
+    const d = Math.min(2, devicePixelRatio || 1), W = globe.clientWidth, H = globe.clientHeight; if (!W) return;
+    if (globe.width !== Math.round(W * d) || globe.height !== Math.round(H * d)) { globe.width = Math.round(W * d); globe.height = Math.round(H * d); }
+    const wide = W > 700, R = wide ? Math.min(330, W * .27) : W * .44, x0 = W * (wide ? .67 : .56), y0 = H - R * (wide ? .64 : .58) + R, g = sky, tilt = .16, ct = Math.cos(tilt), st = Math.sin(tilt);
+    g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, W, H);
+    let s = g.createRadialGradient(x0, y0, R * .5, x0, y0, R); s.addColorStop(0, '#100d00'); s.addColorStop(.85, '#1a1500'); s.addColorStop(1, '#3d3300'); g.fillStyle = s; g.beginPath(); g.arc(x0, y0, R, 0, 7); g.fill();
+    s = g.createRadialGradient(x0, y0, R * .985, x0, y0, R * 1.09); s.addColorStop(0, '#ffd80100'); s.addColorStop(.14, '#ffd8015c'); s.addColorStop(.4, '#ffd8011c'); s.addColorStop(1, '#ffd80100'); g.fillStyle = s; g.beginPath(); g.arc(x0, y0, R * 1.09, 0, 7); g.arc(x0, y0, R * .985, 0, 7, true); g.fill();
+    const size = Math.max(1, R / 165), bins = [[], [], [], [], []];
+    for (const [c1, s1, lon, hot] of dots) {
+      const z0 = c1 * Math.cos(lon + turn), x = c1 * Math.sin(lon + turn), y = s1 * ct - z0 * st, z = s1 * st + z0 * ct; if (z < .05 || y < .3) continue;
+      bins[Math.min(4, Math.floor((.3 + .5 * z + .45 * hot) * 4.2))].push(x0 + x * R, y0 - y * R, size * (.55 + .45 * z));
+    }
+    bins.forEach((b, i) => { g.fillStyle = `rgba(255,${i > 3 ? 226 : 216},${i > 3 ? 70 : 1},${.3 + i * .175})`; g.beginPath(); for (let k = 0; k < b.length; k += 3) { g.moveTo(b[k] + b[k + 2], b[k + 1]); g.arc(b[k], b[k + 1], b[k + 2], 0, 7); } g.fill(); });
+  }
+  function roll(now) { if (!awake || calm.matches || document.hidden) { last = 0; return; } rolling = requestAnimationFrame(roll); if (now - last < 32) return; turn += last ? Math.min(100, now - last) * .00006 : 0; last = now; spin(); }
+  let rolling = 0;
+  const wake = () => { cancelAnimationFrame(rolling); rolling = requestAnimationFrame(roll); };      // a hidden page keeps its last request waiting, so drop that one or two would run
+  new IntersectionObserver(seen => { const was = awake; awake = seen.at(-1).isIntersecting; if (awake && !was) wake(); }).observe(globe);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && awake) wake(); });
+  new ResizeObserver(spin).observe(globe);
+
+  // ---- The strip: where recorded games on this map ended most
+  const tally = {};
+  function strip() {
+    const q = m;
+    tally[q.id] ??= (() => {
+      const count = {}, small = [...q.zones].reverse();
+      for (let i = 0; i < q.n; i++) { const z = small.find(z => inside(z.pts, q.ex[i], q.ey[i])); if (z) count[z.name] = (count[z.name] || 0) + 1; }
+      return Object.entries(count).sort((a, b) => b[1] - a[1]).slice(0, 10);
+    })();
+    const run = `<span>Where ${q.n.toLocaleString('en-US')} ${q.name} games ended</span>` + tally[q.id].map(([name, n]) => `<span>${name} ${(100 * n / q.n).toFixed(1)}%</span>`).join('');
+    $('ends').firstElementChild.innerHTML = `<div>${run}</div><div aria-hidden="true">${run}</div>`;
+  }
+  $('ends').addEventListener('click', () => $('ends').classList.toggle('still'));
+
+  // ---- Changing maps
+  function show(id, stayNear, first) {
+    cancelAnimationFrame(moving); m = maps.find(q => q.id === id) || maps[0]; art(m);
+    canvas.style.background = m.look.sea;
+    for (const a of $('maps').children) a.id === 'tab-' + m.id ? a.setAttribute('aria-current', 'true') : a.removeAttribute('aria-current');
+    if (!first || ![2, 3, 4].some(at)) stage = [4, 3, 2].find(n => at(n)) || 2;        // on another map, carry on from its newest ring
+    near = !!stayNear; refresh(true);
+    charted(); spin(); setTimeout(strip);
+  }
+  function fit() { const w = Math.round(canvas.clientWidth * Math.min(3, window.devicePixelRatio || 1)); if (w && w !== canvas.width) canvas.width = canvas.height = w; draw(); }
+  const sizer = new ResizeObserver(fit);
+
+  function start(kept) {
+    const from = kept && kept.map ? kept : recall(), want = location.hash.slice(1), id = maps.some(q => q.id === want) ? want : from.map;
+    adopt(from);
+    show(id, !!(kept && kept.near), id === from.map);                       // the saved ring number belongs to the saved map only
+    sizer.observe(canvas); fit(); wake();
+    $('maps').addEventListener('click', e => { const a = e.target.closest('a'); if (a && a.hash.slice(1) !== m.id) show(a.hash.slice(1)); });
+    addEventListener('hashchange', () => { const id = location.hash.slice(1); if (id !== m.id && maps.some(q => q.id === id)) show(id); });
+    document.fonts?.load('700 16px Cousine').then(draw, () => { }); document.fonts?.ready.then(draw);
+  }
+  window.claude?.hot?.snapshot(() => ({ map: m.id, stage, rings, near }));
+  if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
+}
+</script>
+</body>
+</html>
