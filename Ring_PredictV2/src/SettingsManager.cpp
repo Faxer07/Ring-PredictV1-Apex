@@ -103,7 +103,7 @@ void SettingsManager::load() {
     if (different) emit changed();
 }
 
-bool SettingsManager::save() {
+void SettingsManager::save() {
     json j;
     j["captureHotkey"] = settings_.captureHotkey.toStdString();
     j["overlayHotkey"] = settings_.overlayHotkey.toStdString();
@@ -116,15 +116,14 @@ bool SettingsManager::save() {
     j["initialMap"] = settings_.initialMap.toStdString();
     j["initialRing"] = settings_.initialRing;
 
-    saveError_.clear();
-    if (!QDir().mkpath(QFileInfo(file_).absolutePath())) saveError_ = QString("Could not create the folder for %1.").arg(file_);
+    QString why;
+    if (!QDir().mkpath(QFileInfo(file_).absolutePath())) why = QStringLiteral("its folder could not be created");
     else {
         QSaveFile out(file_);                                    // the old file stays whole if the write fails
         const QByteArray bytes = QByteArray::fromStdString(j.dump(2)) + "\n";
-        if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() || !out.commit())
-            saveError_ = QString("Could not save settings to %1: %2").arg(file_, out.errorString());
+        if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() || !out.commit()) why = out.errorString();
     }
-    return saveError_.isEmpty();
+    saveError_ = why.isEmpty() ? QString() : QStringLiteral("The settings could not be saved to %1 (%2)").arg(QDir::toNativeSeparators(file_), why);
 }
 
 void SettingsManager::apply(const Settings& next) {

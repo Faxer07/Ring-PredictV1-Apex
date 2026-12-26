@@ -519,16 +519,16 @@ void MapRenderer::paintEvent(QPaintEvent*) {
     const double size = (zoomed ? 14 : 12) * (css > 520 ? 1.12 : 1);
     const int namePx = int(std::lround(size));
     const QColor away = own.darker(118);               // names outside the ring are a shade quieter
-    const auto fits = [&](const QStringList& lines, const QPointF& at) {
+    const auto fits = [&](const QStringList& lines, const QPointF& at, bool overLine = false) {
         double widest = 0;
         for (const QString& s : lines) widest = std::max(widest, advance(s, namePx, true) * kSlim);
         const double tall = lines.size() * size;
         const QRectF b(at.x() - widest / 2 - 2, at.y() - tall / 2 - 1, widest + 4, tall + 2);
         const double nearest = std::hypot(std::max({b.left() - rx, 0.0, rx - b.right()}), std::max({b.top() - ry, 0.0, ry - b.bottom()}));
         const double farthest = std::hypot(std::max(rx - b.left(), b.right() - rx), std::max(ry - b.top(), b.bottom() - ry));
-        if (!isFree(b) || (nearest < rr + 5 && farthest > rr - 5)) return false;             // taken, or on the ring's line
+        if (!isFree(b) || (!overLine && nearest < rr + 5 && farthest > rr - 5)) return false;    // taken, or on the ring's line
         for (qsizetype i = 0; i < lines.size(); i++) type(lines[i], at.x(), at.y() - tall / 2 + size * (i + .8), nearest > rr ? away : own, 3.5, namePx, true, true);
-        taken.push_back(b);
+        taken.push_back(b.adjusted(-size * .6, 0, size * .6, 0));        // names side by side must not read as one
         return true;
     };
     if (seen) for (double off : {23.0, -23.0, 34.0}) if (fits({QStringLiteral("PULL CENTER")}, QPointF(px0, py0 + off))) break;
@@ -536,29 +536,32 @@ void MapRenderer::paintEvent(QPaintEvent*) {
     std::vector<const Poi*> order;
     for (const Poi& z : m->pois) if (!z.isPlaceholder()) order.push_back(&z);
     std::stable_sort(order.begin(), order.end(), [](const Poi* a, const Poi* b) { return a->area() > b->area(); });
+    struct Name { QStringList lines; QPointF at; Shape ground; };
+    std::vector<Name> names;
     for (const Poi* z : order) {
-        const QStringList lines = splitName(QString::fromStdString(z->name).toUpper());
-        QPointF at(X(z->x), Y(z->y));
-        if (z->outline.size() < 3) {                   // a location known by its point alone: its name goes there
-            if (at.x() < 0 || at.x() > w || at.y() < 0 || at.y() > h) continue;
-            for (double off : {0.0, -size * 1.3, size * 1.3}) if (fits(lines, at + QPointF(0, off))) break;
-            continue;
-        }
-        Shape shape;
-        for (const Point& p : z->outline) shape.push_back(QPointF(X(p.x), Y(p.y)));
-        shape = visiblePart(std::move(shape), w, h, zoomed);
-        if (shape.empty()) continue;
-        if (!holds(shape, at.x(), at.y())) at = middleOf(shape);
-        if (fits(lines, at)) continue;
-        // not at its own point: the nearest free place inside the location
-        double left = 1e9, top = 1e9, right = -1e9, bottom = -1e9;
-        for (const QPointF& p : shape) { left = std::min(left, p.x()); right = std::max(right, p.x()); top = std::min(top, p.y()); bottom = std::max(bottom, p.y()); }
-        const double gap = zoomed ? 14 : 8;
-        std::vector<QPointF> places;
-        for (double q = top + gap; q < bottom; q += gap) for (double p = left + gap; p < right; p += gap) if (holds(shape, p, q)) places.push_back(QPointF(p, q));
-        std::sort(places.begin(), places.end(), [&](const QPointF& p, const QPointF& q) { return std::hypot(p.x() - at.x(), p.y() - at.y()) < std::hypot(q.x() - at.x(), q.y() - at.y()); });
-        for (const QPointF& place : places) if (fits(lines, place)) break;
+        Name n{splitName(QString::fromStdString(z->name).toUpper()), QPointF(X(z->x), Y(z->y)), {}};
+        if (z->outline.size() >= 3) for (const Point& p : z->outline) n.ground.push_back(QPointF(X(p.x), Y(p.y)));
+        else for (int i = 0; i < 16; i++) n.ground.push_back(n.at + QLineF::fromPolar(kBareRadius * k, i * 22.5).p2());
+        n.ground = visiblePart(std::move(n.ground), w, h, zoomed);
+        if (n.ground.empty()) continue;
+        if (!holds(n.ground, n.at.x(), n.at.y())) n.at = middleOf(n.ground);
+        names.push_back(std::move(n));
     }
+    // at the location's own point, or else at the nearest free place inside it, or up to so many pixels beside it
+    const double gap = zoomed ? 14 : 8;
+    const auto write = [&](const Name& n, bool overLine, double beside) {
+        if (fits(n.lines, n.at, overLine)) return true;
+        double left = 1e9, top = 1e9, right = -1e9, bottom = -1e9;
+        for (const QPointF& p : n.ground) { left = std::min(left, p.x()); right = std::max(right, p.x()); top = std::min(top, p.y()); bottom = std::max(bottom, p.y()); }
+        std::vector<QPointF> places;
+        for (double q = top - beside + gap; q < bottom + beside; q += gap) for (double p = left - beside + gap; p < right + beside; p += gap) if (beside > 0 || holds(n.ground, p, q)) places.push_back(QPointF(p, q));
+        std::sort(places.begin(), places.end(), [&](const QPointF& p, const QPointF& q) { return std::hypot(p.x() - n.at.x(), p.y() - n.at.y()) < std::hypot(q.x() - n.at.x(), q.y() - n.at.y()); });
+        return std::any_of(places.begin(), places.end(), [&](const QPointF& place) { return fits(n.lines, place, overLine); });
+    };
+    const auto writeAll = [&](bool overLine, double beside) { std::erase_if(names, [&](const Name& n) { return write(n, overLine, beside); }); };
+    writeAll(false, 0);
+    // the whole map names every location: those still without a place may cross the ring's line, or stand beside their location
+    if (!zoomed) { writeAll(true, 0); writeAll(true, 40); }
 
     // corner brackets
     c.setPen(line(hot, 1.5));

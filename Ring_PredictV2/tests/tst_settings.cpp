@@ -101,6 +101,23 @@ private slots:
         QCOMPARE(s.settings().captureHotkey, QString("ALT+Z"));
         QCOMPARE(s.settings().overlayHotkey, QString("ALT+Y"));
     }
+    void aSaveThatFailsSaysWhyAndTheChangeStillCounts() {
+        QTemporaryDir dir;
+        writeFile(dir.filePath("taken"), "a file where the folder should be");
+        SettingsManager s(dir.filePath("taken/config.json"));
+        s.load();
+        QVERIFY(s.saveError().isEmpty());                         // nothing was saved yet
+        QSignalSpy changed(&s, &SettingsManager::changed);
+        s.setOverlayOpacity(40);
+        QCOMPARE(s.settings().overlayOpacity, 40);
+        QCOMPARE(changed.count(), 1);
+        QVERIFY2(s.saveError().contains("config.json") && s.saveError().contains("folder"), qPrintable(s.saveError()));
+
+        QVERIFY(QFile::remove(dir.filePath("taken")));            // the way is clear: the next save works and the error goes
+        s.setOverlayOpacity(45);
+        QVERIFY2(s.saveError().isEmpty(), qPrintable(s.saveError()));
+        QVERIFY(QFile::exists(dir.filePath("taken/config.json")));
+    }
     void settingsAnnounceChanges() {
         QTemporaryDir dir;
         SettingsManager s(dir.filePath("config.json"));

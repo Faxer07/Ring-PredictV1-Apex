@@ -24,6 +24,9 @@ struct Point {
     bool operator==(const Point&) const = default;
 };
 
+// A location without an outline counts as a disc this wide around its point, in meters
+inline constexpr double kBareRadius = 110.0;
+
 // A named location ("point of interest") on a map
 struct Poi {
     std::string name;

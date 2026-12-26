@@ -4,6 +4,10 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 
+#include <functional>
+
+#include <nlohmann/json.hpp>
+
 #include "DataModels.h"
 
 using namespace rp;
@@ -28,9 +32,12 @@ static const char* kStats = R"([{"map": "TEST MAP", "ring": 2, "poi": "Alpha", "
 
 // Runs the parser and gives back the error it raised, or an empty one
 static DataError errorOf(const std::string& maps, const std::string& stats, const std::string& games = "") {
-    try { parseDataSet(maps, stats, games); } catch (const DataError& e) { return e; }
+    try { parseDataSet(maps, stats, games); }
+    catch (const DataError& e) { return e; }
+    catch (const std::exception& e) { return DataError("not a DataError", e.what()); }     // the app does not catch these: it would close
     return DataError("", "");
 }
+static QString mapWith(const QString& fields) { return QStringLiteral("[{\"name\": \"M\", %1, \"pois\": []}]").arg(fields); }
 
 class TestDataModels : public QObject {
     Q_OBJECT
@@ -150,6 +157,25 @@ private slots:
         QTest::newRow("same row twice") << m << "[{\"map\": \"TEST MAP\", \"ring\": 2, \"poi\": \"Alpha\", \"probability\": 0.1, \"sampleSize\": 5}, {\"map\": \"TEST MAP\", \"ring\": 2, \"poi\": \"Alpha\", \"probability\": 0.2, \"sampleSize\": 5}]" << "" << "zoneStats.json" << "twice";
         QTest::newRow("game row too short") << m << s << "[{\"map\": \"TEST MAP\", \"games\": [[1, 2, 3, 4, 5]]}]" << "recordedGames.json" << "six";
         QTest::newRow("games for unknown map") << m << s << "[{\"map\": \"NOPE\", \"games\": []}]" << "recordedGames.json" << "NOPE";
+
+        // numbers no computer number can hold, and ones far beyond anything on a map
+        QTest::newRow("endless number in maps") << mapWith("\"sizeMeters\": 1e999") << "[]" << "" << "maps.json" << "1e999";
+        QTest::newRow("endless number in stats") << m << "[{\"map\": \"TEST MAP\", \"ring\": 2, \"poi\": \"Alpha\", \"probability\": 1e999, \"sampleSize\": 5}]" << "" << "zoneStats.json" << "1e999";
+        QTest::newRow("endless number in games") << m << s << "[{\"map\": \"TEST MAP\", \"games\": [[1, 2, 3, 4, 5, 1e999]]}]" << "recordedGames.json" << "1e999";
+        QTest::newRow("a location on another planet") << "[{\"name\": \"M\", \"pois\": [{\"name\": \"A\", \"x\": 1e300, \"y\": 1}]}]" << "[]" << "" << "maps.json" << "\"x\"";
+        QTest::newRow("an outline on another planet") << "[{\"name\": \"M\", \"pois\": [{\"name\": \"A\", \"x\": 1, \"y\": 1, \"outline\": [[0, 0], [1, 0], [0, 1e300]]}]}]" << "[]" << "" << "maps.json" << "outline";
+        QTest::newRow("a game on another planet") << m << s << "[{\"map\": \"TEST MAP\", \"games\": [[1e300, 2, 3, 4, 5, 6]]}]" << "recordedGames.json" << "game 1";
+        QTest::newRow("more games than were ever played") << m << "[{\"map\": \"TEST MAP\", \"ring\": 2, \"poi\": \"Alpha\", \"probability\": 0.1, \"sampleSize\": 4022000000000}]" << "" << "zoneStats.json" << "sampleSize";
+        QTest::newRow("placeholder mark is not true or false") << mapWith("\"placeholderGeometry\": \"yes\"") << "[]" << "" << "maps.json" << "placeholderGeometry";
+
+        // sizes that cannot be a map's or a ring's in meters: with these the odds took minutes, or all the memory there was
+        QTest::newRow("a map 20 km wide") << mapWith("\"sizeMeters\": 21922") << "[]" << "" << "maps.json" << "sizeMeters";
+        QTest::newRow("a map 2 m wide") << mapWith("\"sizeMeters\": 2.19") << "[]" << "" << "maps.json" << "sizeMeters";
+        QTest::newRow("a view 2 m wide") << mapWith("\"view\": {\"x\": 1000, \"y\": 1000, \"spanMeters\": 2}") << "[]" << "" << "maps.json" << "spanMeters";
+        QTest::newRow("ring sizes without their decimal points") << mapWith("\"sizeMeters\": 2192.3, \"ringRadiiMeters\": [6731, 3302, 2032, 1016, 508]") << "[]" << "" << "maps.json" << "Ring 1 is wider than the map";
+        QTest::newRow("Ring 1 without its decimal point") << mapWith("\"sizeMeters\": 2192.3, \"ringRadiiMeters\": [6731, 330.2, 203.2, 101.6, 50.8]") << "[]" << "" << "maps.json" << "6731";
+        QTest::newRow("another season's rings without their decimal points") << mapWith("\"sizeMeters\": 2192.3, \"otherRingRadiiMeters\": [[6731, 3302, 2032, 1016, 508]]") << "[]" << "" << "maps.json" << "otherRingRadiiMeters";
+        QTest::newRow("rings smaller than a player") << mapWith("\"sizeMeters\": 2192.3, \"ringRadiiMeters\": [0.6731, 0.3302, 0.2032, 0.1016, 0.0508]") << "[]" << "" << "maps.json" << "ringRadiiMeters";
     }
     void badFilesAreRejectedWithTheFileAndTheReason() {
         QFETCH(QString, maps); QFETCH(QString, stats); QFETCH(QString, games); QFETCH(QString, file); QFETCH(QString, mentions);
@@ -157,6 +183,55 @@ private slots:
         QCOMPARE(QString::fromStdString(e.file()), file);
         QVERIFY2(QString(e.what()).contains(mentions), e.what());
         QVERIFY2(QString(e.what()).startsWith(file), e.what());      // the message itself names the file
+    }
+
+    // The app catches DataError and nothing else, so nothing else may come out of the parser, whatever a hand-edited
+    // file holds. Every field of the three files in turn is left out and given every kind of wrong value.
+    void anyWrongValueInAnyFieldIsTakenOrRefusedNeverACrash() {
+        using json = nlohmann::json;
+        json maps = json::array({json::parse(shipped("maps.json"), nullptr, true, true)[0]});
+        json& map = maps[0];
+        map["placeholderGeometry"] = false;                                  // the fields the shipped file leaves out
+        map["note"] = "a note";
+        map["background"] = "#101010";
+        map["otherRingRadiiMeters"] = json::array({map["ringRadiiMeters"]});
+        map["pois"] = json::array({map["pois"][0], map["pois"][1]});
+        const json row = {{"map", map["name"]}, {"ring", 2}, {"poi", map["pois"][0]["name"]}, {"probability", .5}, {"sampleSize", 10}};
+        json stats = json::array({row});
+        json games = json::array({{{"map", map["name"]}, {"games", json::array({json::array({1000, 1000, 10, 20, 5, 5})})}}});
+
+        int taken = 0, refused = 0;
+        QStringList escaped;
+        const auto check = [&](const std::string& what) {
+            const DataError e = errorOf(maps.dump(), stats.dump(), games.dump());
+            if (e.file().empty()) taken++;
+            else if (e.file() == "not a DataError") escaped << QString::fromStdString(what + ": " + e.what());
+            else refused++;
+        };
+        check("the files as they are");
+        QCOMPARE(taken, 1);
+
+        const std::vector<json> wrong{nullptr, true, "text", "", -1, 0, 1.5, 1e300, -1e300, 18446744073709551615ull, json::array(), json::array({1}), json::object(), json::object({{"x", 1}})};
+        const std::function<void(json&, const std::string&)> walk = [&](json& at, const std::string& path) {
+            const json keep = at;
+            for (const json& w : wrong) { at = w; check(path + " = " + w.dump()); }
+            at = keep;
+            if (at.is_object()) {
+                for (const auto& [key, value] : keep.items()) {
+                    at.erase(key);
+                    check(path + " without " + key);
+                    at[key] = value;
+                    walk(at[key], path + "." + key);
+                }
+            } else if (at.is_array()) {
+                for (size_t i = 0; i < std::min<size_t>(at.size(), 2); i++) walk(at[i], path + "[" + std::to_string(i) + "]");
+            }
+        };
+        walk(maps, "maps");
+        walk(stats, "stats");
+        walk(games, "games");
+        QVERIFY2(escaped.isEmpty(), qPrintable(QStringLiteral("%1 escaped, such as %2").arg(escaped.size()).arg(escaped.value(0))));
+        QVERIFY(taken > 100 && refused > 500);                               // both ends of it were really tried
     }
 
     // ---- Which location a point belongs to, and how it is described
@@ -267,6 +342,16 @@ private slots:
         QCOMPARE(store.data()->maps.size(), size_t(5));
         QVERIFY(store.lastError().contains("maps.json"));
         QCOMPARE(readFile(dir.filePath("maps.json")), std::string("nonsense"));   // the user's file is left alone
+    }
+    void aFileWithAnImpossibleNumberIsReportedLikeAnyOther() {
+        QTemporaryDir dir;
+        writeFile(dir.filePath("zoneStats.json"), R"([{"map": "E-DISTRICT", "ring": 2, "poi": "Resort", "probability": 1e999, "sampleSize": 10}])");
+        DataStore store(dir.path());
+        QVERIFY(!store.load());                                              // at the app's start
+        QCOMPARE(store.data()->maps.size(), size_t(5));
+        QVERIFY2(store.lastError().startsWith("zoneStats.json"), qPrintable(store.lastError()));
+        QVERIFY(!store.importFiles({dir.filePath("zoneStats.json")}));       // and when it is imported
+        QVERIFY2(store.lastError().startsWith("zoneStats.json"), qPrintable(store.lastError()));
     }
     void importReplacesTheNamedFilesAfterChecking() {
         QTemporaryDir dir, from;

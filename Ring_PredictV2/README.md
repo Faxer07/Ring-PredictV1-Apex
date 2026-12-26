@@ -60,7 +60,7 @@ The parts, each a class or a small group of them in `src/`:
 | `main.cpp`, `App` | Starts Qt, allows one running copy, and wires every part below together. |
 | `AppWindow` | The main window: navigation bar (`Home`, `Maps`, `Settings`, the logo, `RING PREDICTOR`, `UPLOAD`) and the stack of pages. |
 | `HomePage` | Headline, the two main buttons, ring cards, map buttons, the map panel, legend, warning, results, histogram, accuracy. |
-| `MapRenderer` | Draws the map picture, location names, rings with number badges, the shaded areas where the last ring is likely to close, the `250 M` scale bar and the corner brackets. Handles tapping, dragging and zoom. |
+| `MapRenderer` | Draws the map picture, location names, your rings, the three predicted spots with their number badges, the shaded areas where the last ring is likely to close, the `250 M` scale bar and the corner brackets. Handles tapping, dragging and zoom. |
 | `MapPictures` | Finds and decodes the map pictures: the data folder first, then the ones built into the program. |
 | `MapsPage`, `PoiDetailPage` | The five maps with their locations, and the page of one location. |
 | `SettingsPage` | Hotkey fields, overlay options, data actions. |
@@ -313,7 +313,7 @@ entry and the reason, and the last good data stays in use. `Import Data...` copi
 ## Acceptance criteria
 
 How each criterion of the build specification is covered. "Tests" are the automated tests in `tests/`
-(19 programs, 464 test cases), which run on Linux without a display; "Windows" marks what only a run on
+(19 programs, 496 test cases), which run on Linux without a display; "Windows" marks what only a run on
 Windows can show, and the manual checklist covers it.
 
 | Criterion | Covered by |

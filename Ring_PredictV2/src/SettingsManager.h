@@ -39,7 +39,7 @@ public:
 
     QString file() const { return file_; }
     const Settings& settings() const { return settings_; }
-    // Empty unless the last save failed
+    // Why the last save failed, without a full stop; empty when it worked
     QString saveError() const { return saveError_; }
 
     // Reads the file. A missing or damaged file gives the defaults; values out of range are repaired.
@@ -56,7 +56,7 @@ signals:
 
 private:
     void apply(const Settings& next);
-    bool save();
+    void save();
 
     QString file_, saveError_;
     Settings settings_;

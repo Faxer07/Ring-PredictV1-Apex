@@ -30,8 +30,11 @@ const char* const kNoteFile = "README.md";           // how to edit the three fi
 const double kDefaultSize = 2286.0;
 const std::array<double, 5> kDefaultRadii{673.1, 330.2, 203.2, 101.6, 50.8};
 const double kDefaultInner = 762.0, kDefaultOuter = 1016.0;
-// A location without an outline counts as a disc this wide around its point
-const double kBareRadius = 110.0;
+// What the numbers can be. The five maps are 2,191 to 2,591 m wide, so anything far outside these is a slip: a lost
+// decimal point, or another unit. It is refused rather than tried, because the work for the odds grows with the
+// square of the ring sizes, up to minutes and then to more memory than there is.
+const double kSmallestMap = 100, kLargestMap = 5000, kSmallestRing = 1, kFarthest = 100000;
+const double kMostGames = 1e9;
 const double kPi = 3.14159265358979323846;
 
 std::string inQuotes(const std::string& s) { return "\"" + s + "\""; }
@@ -39,7 +42,7 @@ std::string inQuotes(const std::string& s) { return "\"" + s + "\""; }
 json parseText(const std::string& text, const char* file) {
     try {
         return json::parse(text, nullptr, true, /* ignore_comments */ true);
-    } catch (const json::parse_error& e) {
+    } catch (const json::exception& e) {                         // not only parse_error: 1e999 is an out_of_range
         std::string why = e.what();                              // "[json.exception.parse_error.101] parse error at line 1, ..."
         const auto cut = why.find("] ");
         if (cut != std::string::npos) why = why.substr(cut + 2);
@@ -47,12 +50,27 @@ json parseText(const std::string& text, const char* file) {
     }
 }
 
-bool finiteNumber(const json& v) { return v.is_number() && std::isfinite(v.get<double>()); }
+// A number as people write it: 12 or 12.5, not 12.500000
+std::string plain(double v) { return QString::number(v, 'g', 10).toStdString(); }
+bool usableNumber(const json& v) { return v.is_number() && std::abs(v.get<double>()) <= kFarthest; }
 
 // Reads obj[key] as a number; `where` says which record this is, for the error message
 double number(const json& obj, const char* key, const char* file, const std::string& where) {
-    if (!obj.contains(key) || !finiteNumber(obj[key])) throw DataError(file, where + ": " + inQuotes(key) + " must be a number");
+    if (!obj.contains(key) || !obj[key].is_number()) throw DataError(file, where + ": " + inQuotes(key) + " must be a number");
+    if (!usableNumber(obj[key])) throw DataError(file, where + ": " + inQuotes(key) + " must be between " + plain(-kFarthest) + " and " + plain(kFarthest));
     return obj[key].get<double>();
+}
+// A width in meters: of a map, or of the part of it on show
+double width(const json& obj, const char* key, const char* file, const std::string& where) {
+    const double v = obj[key].is_number() ? obj[key].get<double>() : 0;
+    if (v < kSmallestMap || v > kLargestMap) throw DataError(file, where + ": " + inQuotes(key) + " must be a number of meters between " + plain(kSmallestMap) + " and " + plain(kLargestMap));
+    return v;
+}
+// How many games
+int count(const json& obj, const char* key, const char* file, const std::string& where) {
+    if (!obj.contains(key) || !obj[key].is_number_integer() || obj[key].get<double>() < 0 || obj[key].get<double>() > kMostGames)
+        throw DataError(file, where + ": " + inQuotes(key) + " must be a whole number from 0 to " + plain(kMostGames));
+    return obj[key].get<int>();
 }
 std::string text(const json& obj, const char* key, const char* file, const std::string& where) {
     if (!obj.contains(key) || !obj[key].is_string() || obj[key].get<std::string>().empty())
@@ -64,14 +82,18 @@ Point point(const json& obj, const char* key, const char* file, const std::strin
     const std::string inner = where + ", " + inQuotes(key);
     return {number(obj[key], "x", file, inner), number(obj[key], "y", file, inner)};
 }
-bool fiveShrinking(const json& v, std::array<double, 5>& out) {
-    if (!v.is_array() || v.size() != 5) return false;
-    for (size_t i = 0; i < 5; i++) {
-        if (!finiteNumber(v[i])) return false;
+// The radii of Rings 1 to 5 on a map this wide
+std::array<double, 5> ringSizes(const json& v, const char* key, double mapWidth, const std::string& where) {
+    std::array<double, 5> out{};
+    bool fine = v.is_array() && v.size() == 5 && std::all_of(v.begin(), v.end(), [](const json& r) { return r.is_number(); });
+    for (size_t i = 0; fine && i < 5; i++) {
         out[i] = v[i].get<double>();
-        if (out[i] <= 0 || (i && out[i] >= out[i - 1])) return false;
+        fine = out[i] >= kSmallestRing && (!i || out[i] < out[i - 1]);
     }
-    return true;
+    if (!fine) throw DataError(kMapsFile, where + ": " + inQuotes(key) + " must hold five sizes in meters for Rings 1 to 5, each smaller than the one before and none below " + plain(kSmallestRing));
+    if (out[0] * 2 > mapWidth)
+        throw DataError(kMapsFile, where + ": in " + inQuotes(key) + ", Ring 1 is wider than the map (radius " + plain(out[0]) + " m, map " + plain(mapWidth) + " m). Check the decimal points");
+    return out;
 }
 
 std::vector<MapInfo> readMaps(const json& root) {
@@ -92,20 +114,14 @@ std::vector<MapInfo> readMaps(const json& root) {
         if (j.contains("background")) m.background = text(j, "background", kMapsFile, where);
         if (j.contains("note") && j["note"].is_string()) m.note = j["note"].get<std::string>();
 
+        if (j.contains("placeholderGeometry") && !j["placeholderGeometry"].is_boolean()) throw DataError(kMapsFile, where + ": \"placeholderGeometry\" must be true or false");
         m.geometryPlaceholder = !j.contains("sizeMeters") || !j.contains("ringRadiiMeters") || j.value("placeholderGeometry", false);
-        m.sizeMeters = j.contains("sizeMeters") ? number(j, "sizeMeters", kMapsFile, where) : kDefaultSize;
-        if (m.sizeMeters <= 0) throw DataError(kMapsFile, where + ": \"sizeMeters\" must be more than 0");
-        m.ringRadii = kDefaultRadii;
-        if (j.contains("ringRadiiMeters") && !fiveShrinking(j["ringRadiiMeters"], m.ringRadii))
-            throw DataError(kMapsFile, where + ": \"ringRadiiMeters\" must be five sizes for Rings 1 to 5, each smaller than the one before");
+        m.sizeMeters = j.contains("sizeMeters") ? width(j, "sizeMeters", kMapsFile, where) : kDefaultSize;
+        m.ringRadii = j.contains("ringRadiiMeters") ? ringSizes(j["ringRadiiMeters"], "ringRadiiMeters", m.sizeMeters, where) : kDefaultRadii;
         if (j.contains("otherRingRadiiMeters")) {
             const json& list = j["otherRingRadiiMeters"];
             if (!list.is_array()) throw DataError(kMapsFile, where + ": \"otherRingRadiiMeters\" must be a list of ring-size lists");
-            for (const json& one : list) {
-                std::array<double, 5> r{};
-                if (!fiveShrinking(one, r)) throw DataError(kMapsFile, where + ": each entry of \"otherRingRadiiMeters\" must be five sizes, each smaller than the one before");
-                m.otherRingRadii.push_back(r);
-            }
+            for (const json& one : list) m.otherRingRadii.push_back(ringSizes(one, "otherRingRadiiMeters", m.sizeMeters, where));
         }
         m.pullCenter = j.contains("pullCenter") ? point(j, "pullCenter", kMapsFile, where) : Point{m.sizeMeters / 2, m.sizeMeters / 2};
         m.pullInner = kDefaultInner; m.pullOuter = kDefaultOuter; m.pullAngle = 30;
@@ -123,8 +139,7 @@ std::vector<MapInfo> readMaps(const json& root) {
         m.viewSpan = m.sizeMeters;
         if (j.contains("view")) {
             m.viewCenter = point(j, "view", kMapsFile, where);
-            if (j["view"].contains("spanMeters")) m.viewSpan = number(j["view"], "spanMeters", kMapsFile, where + ", \"view\"");
-            if (m.viewSpan <= 0) throw DataError(kMapsFile, where + ", \"view\": \"spanMeters\" must be more than 0");
+            if (j["view"].contains("spanMeters")) m.viewSpan = width(j["view"], "spanMeters", kMapsFile, where + ", \"view\"");
         }
         m.exampleRing = j.contains("exampleRing") ? point(j, "exampleRing", kMapsFile, where) : Point{m.sizeMeters * 0.62, m.sizeMeters * 0.42};
 
@@ -139,7 +154,7 @@ std::vector<MapInfo> readMaps(const json& root) {
                 acc.top1 = number(a, "top1", kMapsFile, inner);
                 acc.top3 = number(a, "top3", kMapsFile, inner);
                 acc.ringCenter = a.contains("ringCenter") ? number(a, "ringCenter", kMapsFile, inner) : 0;
-                acc.gamesTested = a.contains("gamesTested") ? int(number(a, "gamesTested", kMapsFile, inner)) : 0;
+                acc.gamesTested = a.contains("gamesTested") ? count(a, "gamesTested", kMapsFile, inner) : 0;
                 acc.rareEvidence = a.contains("rareEvidence") ? number(a, "rareEvidence", kMapsFile, inner) : 0;
                 for (double share : {acc.top1, acc.top3, acc.ringCenter})
                     if (share < 0 || share > 1) throw DataError(kMapsFile, inner + ": shares must be between 0 and 1");
@@ -163,7 +178,7 @@ std::vector<MapInfo> readMaps(const json& root) {
                 if (p.contains("outline")) {
                     const json& o = p["outline"];
                     const bool fine = o.is_array() && o.size() >= 3 && std::all_of(o.begin(), o.end(), [](const json& q) {
-                        return q.is_array() && q.size() == 2 && finiteNumber(q[0]) && finiteNumber(q[1]);
+                        return q.is_array() && q.size() == 2 && usableNumber(q[0]) && usableNumber(q[1]);
                     });
                     if (!fine) throw DataError(kMapsFile, at + ": \"outline\" must be a list of at least three [x, y] points");
                     for (const json& q : o) poi.outline.push_back({q[0].get<double>(), q[1].get<double>()});
@@ -197,9 +212,7 @@ std::vector<ZoneStat> readStats(const json& root, const std::vector<MapInfo>& ma
         if (s.probability < 0 || s.probability > 100)
             throw DataError(kStatsFile, where + ": \"probability\" must be a fraction between 0 and 1, or a percentage up to 100");
         if (s.probability > 1) s.probability /= 100;             // a value above 1 is a percentage
-        if (!j.contains("sampleSize") || !j["sampleSize"].is_number_integer() || j["sampleSize"].get<long long>() < 0)
-            throw DataError(kStatsFile, where + ": \"sampleSize\" must be a whole number, 0 or more");
-        s.sampleSize = j["sampleSize"].get<int>();
+        s.sampleSize = count(j, "sampleSize", kStatsFile, where);
         if (!seen.insert({s.map, s.ring, s.poi}).second)
             throw DataError(kStatsFile, where + ": " + s.map + ", Ring " + std::to_string(s.ring) + ", " + s.poi + " is listed twice");
         stats.push_back(std::move(s));
@@ -225,7 +238,7 @@ std::vector<GameSet> readGames(const json& root, const std::vector<MapInfo>& map
         set.games.reserve(j["games"].size());
         for (size_t k = 0; k < j["games"].size(); k++) {
             const json& g = j["games"][k];
-            const bool fine = g.is_array() && g.size() == 6 && std::all_of(g.begin(), g.end(), finiteNumber);
+            const bool fine = g.is_array() && g.size() == 6 && std::all_of(g.begin(), g.end(), usableNumber);
             if (!fine) throw DataError(kGamesFile, where + ", game " + std::to_string(k + 1) + ": must be six numbers (endX, endY, ring3dX, ring3dY, ring4dX, ring4dY)");
             set.games.push_back({g[0].get<double>(), g[1].get<double>(), g[2].get<double>(), g[3].get<double>(), g[4].get<double>(), g[5].get<double>()});
         }
@@ -286,7 +299,7 @@ bool writeText(const QString& path, const std::string& textToWrite) {
 // Which of the three files a piece of JSON is: 0 maps, 1 statistics, 2 games, -1 none of them
 int kindOf(const std::string& textToCheck, const QString& fileName) {
     json root;
-    try { root = json::parse(textToCheck, nullptr, true, true); } catch (const json::parse_error&) { root = nullptr; }
+    try { root = json::parse(textToCheck, nullptr, true, true); } catch (const json::exception&) { root = nullptr; }
     if (root.is_array() && !root.empty() && root[0].is_object()) {
         const json& first = root[0];
         if (first.contains("pois") || first.contains("name")) return 0;

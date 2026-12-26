@@ -61,6 +61,7 @@ public:
     SettingsPage(SettingsManager* settings, HotkeyManager* hotkeys, DataStore* store, QWidget* parent = nullptr);
 
     HotkeyField* field(HotkeyAction action) const { return action == HotkeyAction::Capture ? capture_ : overlay_; }
+    Notice* saveNotice() const { return saveNotice_; }
     Notice* hotkeyNotice() const { return hotkeyNotice_; }
     Notice* dataNotice() const { return dataNotice_; }
     // The overlay is being moved or resized (or no longer is): the button offers the opposite
@@ -89,7 +90,7 @@ private:
     DataStore* store_;
 
     HotkeyField *capture_ = nullptr, *overlay_ = nullptr;
-    Notice *hotkeyNotice_ = nullptr, *dataNotice_ = nullptr;
+    Notice *saveNotice_ = nullptr, *hotkeyNotice_ = nullptr, *dataNotice_ = nullptr;
     QString refused_;                  // why the last combination was not taken
     CheckBox* enabled_ = nullptr;
     Slider* opacity_ = nullptr;

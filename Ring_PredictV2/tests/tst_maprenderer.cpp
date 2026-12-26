@@ -2,7 +2,11 @@
 #include <QtTest>
 
 #include <QApplication>
+#include <QPainter>
 #include <QTemporaryDir>
+
+#include <functional>
+#include <utility>
 
 #include "GameState.h"
 #include "MapPictures.h"
@@ -45,6 +49,30 @@ class TestMapRenderer : public QObject {
         return p;
     }
     static QPoint at(const MapRenderer& map, double x, double y) { return map.toWidget(x, y).toPoint(); }
+
+    // The locations of a map that go without their name on the whole map. Nothing asks the panel: a name that was
+    // left out leaves the picture as it is when that location gets a name that cannot fit anywhere.
+    static QStringList nameless(const DataSet& all, int map, int side, const std::function<void(GameState&)>& place = {}) {
+        const auto data = std::make_shared<DataSet>(all);                // ours to change under the panel, which only reads it
+        GameState state(data);
+        state.setMap(map);
+        if (place) place(state);
+        MapPictures pictures;
+        MapRenderer panel(&state, &pictures);
+        panel.setAnimated(false);
+        panel.setPicturesShown(false);
+        panel.resize(side, side);
+        panel.setCoveredAreas({QRectF(20, side - 54, 95, 34)});          // the ZOOM IN button
+        panel.setZoomedIn(false);
+        const QImage shown = panel.grab().toImage();
+        QStringList out;
+        for (Poi& p : data->maps[size_t(map)].pois) {
+            const std::string name = std::exchange(p.name, std::string(300, 'W'));
+            if (panel.grab().toImage() == shown) out << QString::fromStdString(name);
+            p.name = name;
+        }
+        return out;
+    }
 
 private slots:
     void initTestCase() {
@@ -366,6 +394,72 @@ private slots:
         QCOMPARE(MapRenderer::splitName("SHIPYARD ARCADE"), QStringList({"SHIPYARD", "ARCADE"}));
         QCOMPARE(MapRenderer::splitName("THE GEYSER OF DOOM"), QStringList({"THE GEYSER", "OF DOOM"}));
         QCOMPARE(MapRenderer::splitName("SUPERCALIFRAGILISTIC"), QStringList({"SUPERCALIFRAGILISTIC"}));
+    }
+
+    void everyLocationIsNamedOnTheWholeMap_data() {
+        QTest::addColumn<int>("map");
+        QTest::addColumn<int>("side");
+        for (int side : {500, 636})                                      // the panel in a 1280 by 720 window, and in the default one
+            for (int m = 0; m < 5; m++) QTest::addRow("map %d at %d px", m + 1, side) << m << side;
+    }
+    void everyLocationIsNamedOnTheWholeMap() {
+        QFETCH(int, map); QFETCH(int, side);
+        const QStringList left = nameless(*data_, map, side);
+        QVERIFY2(left.isEmpty(), qPrintable("no name for " + left.join(", ")));
+    }
+    void locationsGivenByTheirPointAloneAreNamedToo() {
+        DataSet bare = *data_;                                           // the specification's own schema: name, x and y
+        for (MapInfo& m : bare.maps) for (Poi& p : m.pois) p.outline.clear();
+        for (int m = 0; m < 5; m++) {
+            const QStringList left = nameless(bare, m, 636);
+            QVERIFY2(left.isEmpty(), qPrintable(QString::fromStdString(bare.maps[size_t(m)].name) + ": no name for " + left.join(", ")));
+        }
+    }
+    void theNamesStayWhenARingLiesAcrossThem() {
+        // rings of the player's own, Ring 2 and then Ring 4 inside it, whose lines and badges cover other places
+        const QStringList left = nameless(*data_, 0, 500, [](GameState& s) { s.placeRing(2, 900, 1000); s.placeRing(3, 960, 1050); s.placeRing(4, 1000, 1080); });
+        QVERIFY2(left.isEmpty(), qPrintable("no name for " + left.join(", ")));
+    }
+
+    void namesOnOneLineDoNotReadAsOne() {
+        // Two locations side by side, a little further apart each time. Wherever the second name ends up on the line of
+        // the first, the space between them has to be clearly wider than the one between the words of a name.
+        const auto picture = [](const QString& second) {
+            const std::string maps = QStringLiteral(R"([{"name": "M", "pullCenter": {"x": 300, "y": 300}, "exampleRing": {"x": 1700, "y": 500}, "pois": [{"name": "ALPHA HILL", "x": 800, "y": 1700}%1]}])").arg(second).toStdString();
+            GameState state(std::make_shared<const DataSet>(parseDataSet(maps, "[]", "")));
+            MapPictures pictures;
+            MapRenderer panel(&state, &pictures);
+            panel.setAnimated(false);
+            panel.resize(600, 600);
+            return panel.grab().toImage();
+        };
+        const QRect around(100, 400, 400, 100);                          // both names, and nothing else that is white
+        const auto lettering = [&](const QImage& shot) {
+            QRect box;
+            for (int y = around.top(); y <= around.bottom(); y++) for (int x = around.left(); x <= around.right(); x++) if (whitish(shot.pixelColor(x, y))) box |= QRect(x, y, 1, 1);
+            return box;
+        };
+        const QImage alone = picture(QString());
+        const QRect first = lettering(alone);
+        QVERIFY(first.width() > 40 && first.width() < 80 && first.height() < 14);
+        int wordSpace = 0;
+        for (int x = first.left(), last = x; x <= first.right(); x++)
+            for (int y = first.top(); y <= first.bottom(); y++) if (whitish(alone.pixelColor(x, y))) { wordSpace = std::max(wordSpace, x - last - 1); last = x; }
+        QVERIFY(wordSpace > 4);
+
+        int side = 0;
+        for (int meters = 220; meters <= 340; meters += 3) {
+            QImage shot = picture(QStringLiteral(R"(, {"name": "GAMMA HILL", "x": %1, "y": 1700})").arg(800 + meters));
+            QVERIFY(lettering(shot).contains(first));
+            QPainter(&shot).fillRect(first, Qt::black);
+            const QRect second = lettering(shot);
+            QVERIFY(second.isValid());
+            if (second.top() > first.bottom() || second.bottom() < first.top()) continue;      // on a line of its own
+            side++;
+            const int space = std::max(second.left() - first.right(), first.left() - second.right()) - 1;
+            QVERIFY2(space >= wordSpace + 4, qPrintable(QStringLiteral("%1 m apart: %2 pixels between the names, %3 between the words").arg(meters).arg(space).arg(wordSpace)));
+        }
+        QVERIFY(side >= 5);                                              // it was really tried
     }
 
     void theRingIsWhiteAndTheSpotBadgesAreRed() {

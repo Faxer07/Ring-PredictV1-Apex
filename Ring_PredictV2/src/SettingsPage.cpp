@@ -199,6 +199,8 @@ SettingsPage::SettingsPage(SettingsManager* settings, HotkeyManager* hotkeys, Da
     down->setContentsMargins(0, 0, 0, 0);
     down->setSpacing(20);
     down->addWidget(makeLabel(QStringLiteral("Settings"), 34, true));
+    saveNotice_ = new Notice;
+    down->addWidget(saveNotice_);
     down->addWidget(buildHotkeys());
     down->addWidget(new Rule);
     down->addWidget(buildOverlay());
@@ -219,6 +221,10 @@ SettingsPage::SettingsPage(SettingsManager* settings, HotkeyManager* hotkeys, Da
     connect(hotkeys_, &HotkeyManager::bindingsChanged, this, &SettingsPage::showHotkeys);
     connect(hotkeys_, &HotkeyManager::registrationChanged, this, &SettingsPage::showHotkeys);
     connect(settings_, &SettingsManager::changed, this, &SettingsPage::showOverlay);
+    connect(settings_, &SettingsManager::changed, this, [this] {      // every change is saved at once, or was meant to be
+        const QString trouble = settings_->saveError();
+        saveNotice_->say(trouble.isEmpty() ? QString() : trouble + QStringLiteral(". They stay as you set them until you close Ring Predictor."), true);
+    });
     connect(store_, &DataStore::loadFailed, this, [this](const QString& message) {
         dataNotice_->say(message + QStringLiteral(". The last good data stays in use."), true);
     });

@@ -61,8 +61,9 @@ Click `NEW GAME`. The instruction under the map reads `TAP TO MOVE RING 2, OR ZO
 `TAP THE MAP`, then click somewhere on the map.
 
 - [ ] `TAP THE MAP` flashes the map's frame to show where to tap.
-- [ ] Ring 2 is drawn centered where you clicked, with its badge `2`, and the map moves in close on it. The
-      instruction now reads `DRAG UNTIL THE CIRCLE MATCHES YOUR RING 2.`
+- [ ] Ring 2 is drawn as a white circle centered where you clicked, and the map moves in close on it. The
+      three places the last ring is most likely to close are dashed red circles with the badges `1`, `2` and
+      `3`. The instruction now reads `DRAG UNTIL THE CIRCLE MATCHES YOUR RING 2.`
 - [ ] Click `ZOOM OUT`: the whole map shows again and the instruction reads `TAP TO MOVE RING 2, OR ZOOM IN
       TO ADJUST.`
 - [ ] Clicking another spot moves Ring 2 there, and the prediction changes with it.
@@ -73,7 +74,8 @@ Click `RING 3`, then `RING 4`, then `RING 2`. Click each of the five map buttons
 
 - [ ] The clicked ring card turns red (filled) and the others become outlined.
 - [ ] With `RING 3` selected, the instruction asks for Ring 3 (`TAP INSIDE RING 2 TO PLACE RING 3.`).
-- [ ] The clicked map button turns red, and the map picture and its location names change.
+- [ ] The clicked map button turns red, and the map picture and its location names change. With the whole map
+      showing, every location has its name on it.
 - [ ] Every map keeps its own rings: a map you have not tapped yet shows the example ring, and coming back
       to E-DISTRICT shows the Ring 2 you placed there.
 

@@ -337,6 +337,26 @@ private slots:
 
     // ---- Data
 
+    void settingsThatCannotBeSavedAreReportedUntilTheyCan() {
+        Rig r;
+        QVERIFY(!r.page->saveNotice()->isVisible());
+        const QString file = r.dir.filePath("config.json");
+        QVERIFY(!QFile::exists(file));
+        QVERIFY(QDir().mkpath(file + "/in the way"));              // a folder where the file should go
+        QAbstractButton* enable = withText<QAbstractButton>(r.page.get(), "Enable Overlay");
+        QTest::mouseClick(enable, Qt::LeftButton);
+        QVERIFY(!r.settings->settings().overlayEnabled);           // it works for now
+        QVERIFY(r.page->saveNotice()->isVisible());
+        QVERIFY(r.page->saveNotice()->isProblem());
+        const QString said = r.page->saveNotice()->text();
+        QVERIFY2(said.contains("config.json") && said.contains("until you close Ring Predictor"), qPrintable(said));
+
+        QVERIFY(QDir(file).removeRecursively());
+        QTest::mouseClick(enable, Qt::LeftButton);
+        QVERIFY(!r.page->saveNotice()->isVisible());
+        QVERIFY(r.config().contains("\"overlayEnabled\": true"));
+    }
+
     void importDataReadsTheChosenFilesAndSaysSo() {
         Rig r;
         const QString file = r.dir.filePath("my-maps.json");

@@ -22,12 +22,12 @@ A list of maps. Only `name` and `pois` are required.
 | `pois[].outline` | Optional list of `[x, y]` corners: the ground that counts as this location. Without it the location is a 110 m disc around its point. |
 | `image` | Picture file. Looked up in this folder first, then among the built-in pictures. Without one the map is drawn as a plain panel. |
 | `matchImage` | The map as the game draws it, which screenshots are compared with. Same lookup as `image`, which is used when this is left out. Without either, screenshots of this map are not recognized. |
-| `sizeMeters` | Width of the map picture. |
-| `ringRadiiMeters` | Radius of Rings 1 to 5. |
+| `sizeMeters` | Width of the map picture, from 100 to 5,000. |
+| `ringRadiiMeters` | Radius of Rings 1 to 5, each smaller than the one before. Ring 1 cannot be wider than the map. |
 | `otherRingRadiiMeters` | Other ring sizes that can show up in screenshots (older seasons). |
 | `pullCenter` | The point the rings are pulled toward. |
 | `pull` | `innerMeters`: reach at which the pull starts. `outerMeters`: reach at which it is total. `angleDegrees`: half-width of the allowed directions at full pull. |
-| `view` | Center and `spanMeters` of the zoomed-out view. |
+| `view` | Center and `spanMeters` (100 to 5,000) of the zoomed-out view. |
 | `exampleRing` | Where Ring 2 sits before the first tap. |
 | `accuracy` | Per ring: `top1`, `top3` and `ringCenter` are shares of tested games (0 to 1), `gamesTested` how many, `rareEvidence` the evidence below which a ring placement is flagged as rare. Without an entry the app shows `N/A (PLACEHOLDER)`. |
 | `note` | A sentence shown under the accuracy figures. |
