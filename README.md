@@ -5,7 +5,7 @@ Apex Legends ring placement
 
 Upload a photo or drag the zone to the correct spot; you can see the zone with 95% accuracy
 
-
+not a cheat, it just makes already existing information easier to obtain. You will not be banned for this 
 
 
 Apex Legends works its rings backward. It picks the point at which the match will end and then draws each larger ring around the smaller one so the first ring you see is in fact the last one it's chosen. Right near the edge of the playable area each of the larger rings is also being pushed back towards a fixed point on the map which I refer to as O.
