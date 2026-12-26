@@ -1,0 +1,15 @@
+find_package(Qt6 REQUIRED COMPONENTS Test)
+
+# One executable per test file. Tests read the shipped data straight from the source tree.
+function(rp_test name)
+  add_executable(${name} ${name}.cpp)
+  target_link_libraries(${name} PRIVATE ringcore Qt6::Test ${ARGN})
+  target_compile_definitions(${name} PRIVATE
+    RP_DATA_DIR="${PROJECT_SOURCE_DIR}/data"
+    RP_IMAGES_DIR="${PROJECT_SOURCE_DIR}/resources/images"
+    RP_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+  add_test(NAME ${name} COMMAND ${name})
+  set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endfunction()
+
+rp_test(tst_datamodels)
