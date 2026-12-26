@@ -1,4 +1,4 @@
-# Ring-PredictV1-Apex
+# Ring-PredictV1-Apex(Open Scorce)
 This is my first iteration of Ring Predict; this is an extremely basic build, but the basics of what it does are to grab publicly known ring data and detect the top 3 most likely ring locations; this build was made in a couple of hours, and I am planning on making a more complex build. I go into more detail on how it works in the README.
 Apex Legends ring placement
 
