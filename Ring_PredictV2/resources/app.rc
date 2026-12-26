@@ -1,0 +1,2 @@
+// The icon Windows shows for Ring_PredictV2.exe. tools/make_icon.py writes app.ico.
+IDI_ICON1 ICON "app.ico"

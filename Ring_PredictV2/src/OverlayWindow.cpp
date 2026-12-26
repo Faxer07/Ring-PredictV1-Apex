@@ -26,6 +26,9 @@ namespace rp {
 namespace {
 
 const double kAdjustOpacity = 0.9;                 // while it is being moved it has to be easy to see
+// 100% is drawn a hair under 1. On Windows only a layered window lets clicks through to the game, and a window
+// that is not fully opaque is a layered one in every Qt version and in both of the overlay's modes.
+const double kSolid = 0.998;
 
 // What the overlay says, worked out from the session
 struct View {
@@ -121,7 +124,8 @@ void OverlayWindow::applyNative() {
 
 void OverlayWindow::applyOpacity() {
     const double chosen = std::clamp(settings_->settings().overlayOpacity, 0, 100) / 100.0;
-    setWindowOpacity(concealed_ ? 0.0 : adjusting_ ? std::max(kAdjustOpacity, chosen) : chosen);
+    const double level = concealed_ ? 0.0 : adjusting_ ? std::max(kAdjustOpacity, chosen) : chosen;
+    setWindowOpacity(std::min(level, kSolid));
 }
 
 // Where it was left, as far as that is still on a screen; the first time, the upper middle of the main screen

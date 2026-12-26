@@ -4,6 +4,8 @@
 #include <QApplication>
 #include <QDirIterator>
 #include <QFontInfo>
+#include <QIcon>
+#include <QImageReader>
 #include <QRegularExpression>
 
 #include "Theme.h"
@@ -16,6 +18,49 @@ private slots:
     void theBuiltInStyleSheetIsSound() {
         const Theme theme;
         QVERIFY2(theme.problems().isEmpty(), qPrintable(theme.problems().join(' ')));
+    }
+
+    // The logo is a small black square (build specification, section 8). The icon is that square on the red.
+    static void isTheLogo(const QImage& picture) {
+        const QImage image = picture.convertToFormat(QImage::Format_ARGB32);
+        const int side = image.width();
+        QCOMPARE(image.height(), side);
+        const int inset = qRound(side * 5 / 16.0);
+        for (const QPoint& red : {QPoint(0, 0), QPoint(side - 1, side - 1), QPoint(inset - 1, inset - 1), QPoint(side - inset, side - inset)})
+            QVERIFY2(image.pixelColor(red) == QColor("#FF0000"), qPrintable(QString("%1 px, at %2,%3").arg(side).arg(red.x()).arg(red.y())));
+        for (const QPoint& black : {QPoint(inset, inset), QPoint(side / 2, side / 2), QPoint(side - inset - 1, side - inset - 1)})
+            QVERIFY2(image.pixelColor(black) == QColor("#000000"), qPrintable(QString("%1 px, at %2,%3").arg(side).arg(black.x()).arg(black.y())));
+    }
+
+    void theAppIconIsTheLogoOnRed() {
+        const QIcon icon = Theme::appIcon();
+        QVERIFY(!icon.isNull());
+        for (int side : {16, 24, 32, 48, 64, 256}) {
+            const QImage image = icon.pixmap(QSize(side, side), 1.0).toImage();
+            QCOMPARE(image.size(), QSize(side, side));
+            isTheLogo(image);
+        }
+    }
+
+    void theIconFileOfTheProgramShowsTheSameLogo() {
+        // resources/app.ico is what Windows shows for the .exe in Explorer; tools/make_icon.py writes it
+        QImageReader file(QStringLiteral(RP_SOURCE_DIR "/resources/app.ico"));
+        QVERIFY2(file.canRead(), qPrintable(file.errorString()));
+        QList<int> sides;
+        for (int i = 0; i < file.imageCount(); i++) {
+            QVERIFY(file.jumpToImage(i));
+            const QImage image = file.read();
+            QVERIFY2(!image.isNull(), qPrintable(file.errorString()));
+            sides << image.width();
+            isTheLogo(image);
+        }
+        QCOMPARE(sides, QList<int>({16, 24, 32, 48, 64, 256}));
+    }
+
+    void installingTheThemeGivesTheWindowsTheIcon() {
+        Theme::install(*qobject_cast<QApplication*>(QCoreApplication::instance()));
+        QVERIFY(!QApplication::windowIcon().isNull());
+        isTheLogo(QApplication::windowIcon().pixmap(QSize(32, 32), 1.0).toImage());
     }
 
     void theColorsAreTheSpecifiedOnes() {

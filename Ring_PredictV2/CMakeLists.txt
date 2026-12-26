@@ -25,10 +25,16 @@ if(NOT nlohmann_json_FOUND)
 endif()
 
 if(MSVC)
-  add_compile_options(/W4 /utf-8 /permissive-)
-  add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _USE_MATH_DEFINES)
+  add_compile_options(/W4 /utf-8 /permissive- /bigobj)
+  add_compile_definitions(_USE_MATH_DEFINES)
 else()
   add_compile_options(-Wall -Wextra -Wpedantic)
+  if(MINGW)
+    add_compile_options(-Wa,-mbig-obj)
+  endif()
+endif()
+if(WIN32)
+  add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 endif()
 
 # ---- ringcore: everything that is not a window. The tests link against this.
@@ -84,19 +90,42 @@ qt_add_resources(ringui "assets" PREFIX "/" BASE resources OPTIONS -no-compress
 qt_add_executable(Ring_PredictV2 WIN32 src/main.cpp)
 target_link_libraries(Ring_PredictV2 PRIVATE ringui)
 target_compile_definitions(Ring_PredictV2 PRIVATE RP_VERSION="${PROJECT_VERSION}")
+if(WIN32)
+  target_sources(Ring_PredictV2 PRIVATE resources/app.rc)    # the icon of the .exe
+endif()
 
 # ---- cmake --install <build> --prefix <folder>: the program with what it reads beside it
 #   <folder>/bin/Ring_PredictV2(.exe)
 #   <folder>/bin/data/                         maps.json, zoneStats.json, recordedGames.json and how to edit them
 #   <folder>/bin/resources/stylesheets/        theme.qss: the colors, for those who want others
-# On Windows the Qt libraries and plugins are copied beside the program as well (windeployqt).
+# On Windows the Qt and OpenCV libraries and Qt's plugins are copied beside the program as well (see below).
 include(GNUInstallDirs)
 install(TARGETS Ring_PredictV2 RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES data/maps.json data/zoneStats.json data/recordedGames.json data/README.md DESTINATION ${CMAKE_INSTALL_BINDIR}/data)
 install(FILES resources/stylesheets/theme.qss DESTINATION ${CMAKE_INSTALL_BINDIR}/resources/stylesheets)
+
+# ---- Windows: the program starts from Explorer straight out of the build folder
+# After each build, and again after an install, cmake/DeployWindows.cmake copies beside the program the libraries
+# it links to (OpenCV, Qt) and runs Qt's windeployqt for the plugins. -DRP_DEPLOY=OFF leaves the build folder alone.
 if(WIN32)
-  qt_generate_deploy_app_script(TARGET Ring_PredictV2 OUTPUT_SCRIPT RP_DEPLOY_SCRIPT NO_UNSUPPORTED_PLATFORM_ERROR)
-  install(SCRIPT ${RP_DEPLOY_SCRIPT})
+  option(RP_DEPLOY "Copy the Qt and OpenCV libraries beside the program after each build" ON)
+  if(NOT RP_WINDEPLOYQT AND TARGET Qt6::qmake)
+    get_target_property(rp_qmake Qt6::qmake IMPORTED_LOCATION)
+    get_filename_component(rp_qt_bin "${rp_qmake}" DIRECTORY)
+    find_program(RP_WINDEPLOYQT NAMES windeployqt windeployqt6 HINTS "${rp_qt_bin}")
+  endif()
+  set(rp_dll_list "${CMAKE_BINARY_DIR}/runtime-dlls-$<CONFIG>.txt")
+  file(GENERATE OUTPUT "${rp_dll_list}" CONTENT "$<JOIN:$<TARGET_RUNTIME_DLLS:Ring_PredictV2>,\n>\n")
+  set(rp_deploy "${CMAKE_COMMAND}" "-DRP_WINDEPLOYQT=${RP_WINDEPLOYQT}" "-DRP_DLL_LIST=${rp_dll_list}")
+  if(RP_DEPLOY)
+    add_custom_command(TARGET Ring_PredictV2 POST_BUILD
+      COMMAND ${rp_deploy} "-DRP_EXE=$<TARGET_FILE:Ring_PredictV2>" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/DeployWindows.cmake"
+      COMMENT "Copying the Qt and OpenCV libraries beside the program"
+      VERBATIM)
+  endif()
+  install(CODE "execute_process(COMMAND \"${CMAKE_COMMAND}\" \"-DRP_WINDEPLOYQT=${RP_WINDEPLOYQT}\" \"-DRP_DLL_LIST=${rp_dll_list}\"
+    \"-DRP_EXE=\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/$<TARGET_FILE_NAME:Ring_PredictV2>\"
+    -P \"${CMAKE_CURRENT_SOURCE_DIR}/cmake/DeployWindows.cmake\")")
 endif()
 
 if(RP_BUILD_TESTS)

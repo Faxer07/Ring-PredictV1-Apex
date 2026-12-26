@@ -183,6 +183,22 @@ private slots:
     }
 
     // ---- DataStore: the files on disk
+    void theDataFolderIsTheFirstOneThatCanReallyBeWrittenTo() {
+        // Beside the program when that works; under C:\Program Files it does not, and asking the folder whether
+        // it is writable is not answered truthfully there. So the folders are tried.
+        QTemporaryDir dir;
+        writeFile(dir.filePath("taken"), "a file, not a folder");
+        const QString blocked = dir.filePath("taken/data");          // cannot be made: its parent is a file
+        const QString fine = dir.filePath("mine/data");
+        const QString other = dir.filePath("other/data");
+        QCOMPARE(DataStore::firstWritable({blocked, fine, other}), fine);
+        QVERIFY(QDir(fine).exists());
+        QVERIFY(QDir(fine).entryList(QDir::Files | QDir::Hidden).isEmpty());     // trying it left nothing behind
+        QVERIFY(!QDir(other).exists());                                          // and stopped at the first that works
+        QCOMPARE(DataStore::firstWritable({fine, other}), fine);
+        QCOMPARE(DataStore::firstWritable({blocked}), blocked);      // none works: the last one, and loading says why
+    }
+
     void aNoteOnHowToEditTheFilesIsPutBesideThem() {
         QTemporaryDir dir;
         DataStore store(dir.filePath("data"));

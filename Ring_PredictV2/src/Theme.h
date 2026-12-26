@@ -5,6 +5,7 @@
 
 #include <QColor>
 #include <QFont>
+#include <QIcon>
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -56,7 +57,11 @@ public:
     // Cousine at a size in pixels. From 24 pixels up the letters are set a little closer, as headlines want.
     static QFont font(double pixels, bool bold = false);
 
-    // Fonts, palette and style sheet for the whole app. Afterwards colors() below gives this theme's colors.
+    // The logo, a black square, on the red: what the title bar and the taskbar show. resources/app.ico is the
+    // same picture as a file, for the program in Explorer.
+    static QIcon appIcon();
+
+    // Fonts, palette, style sheet and icon for the whole app. Afterwards colors() below gives this theme's colors.
     static void install(QApplication& app);
     static void install(QApplication& app, const Theme& theme);
     static const Theme& current();

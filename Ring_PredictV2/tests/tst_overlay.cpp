@@ -162,6 +162,19 @@ private slots:
         QVERIFY(!all.contains(QString::fromUtf8(" — ")));
     }
 
+    void atFullOpacityItStaysALayeredWindow() {
+        // On Windows a window is click-through only while it is a layered one, and Qt keeps a window layered only
+        // while its opacity is below 1. So 100% is drawn a hair under 1: it looks solid and the clicks still pass.
+        Rig r(data_);
+        r.settings.setOverlayOpacity(100);
+        r.show();
+        QVERIFY(r.overlay->windowOpacity() < 1.0);
+        QVERIFY(r.overlay->windowOpacity() > .99);
+        r.overlay->setAdjusting(true);                               // while it is moved too: nothing flickers in between
+        QVERIFY(r.overlay->windowOpacity() < 1.0);
+        QVERIFY(r.overlay->windowOpacity() > .99);
+    }
+
     void opacityIs70PercentAndFollowsTheSetting() {
         Rig r(data_);
         r.show();

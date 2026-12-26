@@ -7,7 +7,9 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QFontDatabase>
+#include <QPainter>
 #include <QPalette>
+#include <QPixmap>
 #include <QRegularExpression>
 
 namespace rp {
@@ -151,6 +153,21 @@ QFont Theme::font(double pixels, bool bold) {
     return f;
 }
 
+QIcon Theme::appIcon() {
+    const ThemeColors colors;                      // the built-in ones: the icon is the same under every style sheet
+    QIcon icon;
+    for (int side : {16, 24, 32, 48, 64, 128, 256}) {
+        QPixmap tile(side, side);
+        tile.fill(colors.accent);
+        const int inset = qRound(side * 5 / 16.0);  // the square is 3/8 as wide as the tile; tools/make_icon.py does the same
+        QPainter painter(&tile);
+        painter.fillRect(inset, inset, side - 2 * inset, side - 2 * inset, colors.onAccent);
+        painter.end();
+        icon.addPixmap(tile);
+    }
+    return icon;
+}
+
 void Theme::install(QApplication& app) { install(app, load()); }
 
 void Theme::install(QApplication& app, const Theme& theme) {
@@ -173,6 +190,7 @@ void Theme::install(QApplication& app, const Theme& theme) {
     app.setPalette(p);
     app.setFont(font(15));
     app.setStyleSheet(theme.styleSheet());
+    app.setWindowIcon(appIcon());
 }
 
 const Theme& Theme::current() { return installed(); }

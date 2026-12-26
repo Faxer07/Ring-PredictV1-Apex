@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QTemporaryFile>
 
 #include <nlohmann/json.hpp>
 
@@ -393,11 +394,19 @@ DataStore::DataStore(const QString& dataDir, QObject* parent) : QObject(parent),
 
 QStringList DataStore::fileNames() { return {kMapsFile, kStatsFile, kGamesFile}; }
 
+// Tried, not asked: under C:\Program Files a folder says it is writable and then refuses the file
+QString DataStore::firstWritable(const QStringList& folders) {
+    for (const QString& folder : folders) {
+        if (!QDir().mkpath(folder)) continue;
+        QTemporaryFile probe(QDir(folder).filePath(QStringLiteral("write-test-XXXXXX")));
+        if (probe.open()) return folder;           // the probe file is removed again as it goes out of scope
+    }
+    return folders.isEmpty() ? QString() : folders.last();
+}
+
 QString DataStore::defaultDataDir() {
-    const QString beside = QDir(QCoreApplication::applicationDirPath()).filePath("data");
-    const QFileInfo info(beside);
-    if (info.exists() ? info.isWritable() : QFileInfo(QCoreApplication::applicationDirPath()).isWritable()) return beside;
-    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath("data");
+    return firstWritable({QDir(QCoreApplication::applicationDirPath()).filePath("data"),
+                          QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath("data")});
 }
 
 QString DataStore::path(const QString& name) const { return QDir(dir_).filePath(name); }

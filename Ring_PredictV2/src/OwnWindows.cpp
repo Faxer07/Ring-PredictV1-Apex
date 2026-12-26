@@ -6,7 +6,7 @@
 #include <QWidget>
 
 #ifdef Q_OS_WIN
-#include <windows.h>
+#include <qt_windows.h>   // windows.h without its min and max macros
 #include <dwmapi.h>
 #endif
 

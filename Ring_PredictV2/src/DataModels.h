@@ -134,6 +134,8 @@ public:
 
     // <folder of the program>/data when that can be written to, else the user's application-data folder
     static QString defaultDataDir();
+    // The first of these folders that can be made and written to; the last one when none can
+    static QString firstWritable(const QStringList& folders);
     static QStringList fileNames();    // maps.json, zoneStats.json, recordedGames.json
 
     QString dataDir() const { return dir_; }

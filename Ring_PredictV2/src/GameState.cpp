@@ -11,7 +11,6 @@ namespace rp {
 
 namespace {
 
-const double kPi = 3.14159265358979323846;
 // A ring may poke this far out of a bigger one before it counts as an overlap: taps are not that exact,
 // and rings that touch the edge of the one before are common
 const double kClashTolerance = 25.0;
