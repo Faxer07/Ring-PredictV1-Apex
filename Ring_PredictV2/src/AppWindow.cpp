@@ -34,30 +34,11 @@ protected:
     }
 };
 
-// The window's icon: Ring Predictor's ring, red on black
-QIcon ringIcon() {
-    QIcon icon;
-    for (int side : {16, 24, 32, 48, 64, 128, 256}) {
-        QPixmap pixmap(side, side);
-        pixmap.fill(colors().background);
-        QPainter p(&pixmap);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(QPen(colors().accent, std::max(1.5, side * .11)));
-        p.drawEllipse(QRectF(side * .16, side * .16, side * .68, side * .68));
-        p.setPen(Qt::NoPen);
-        p.setBrush(colors().text);
-        p.drawRect(QRectF(side * .43, side * .43, side * .14, side * .14));
-        p.end();
-        icon.addPixmap(pixmap);
-    }
-    return icon;
-}
-
 } // namespace
 
 AppWindow::AppWindow(GameState* state, MapPictures* pictures, QWidget* parent) : QWidget(parent) {
     setWindowTitle(QStringLiteral("Ring Predictor V2"));
-    setWindowIcon(ringIcon());
+    setWindowIcon(Theme::appIcon());                   // the logo: the same picture as the program's icon file
     setMinimumSize(760, 560);
 
     NavigationBar* bar = new NavigationBar;

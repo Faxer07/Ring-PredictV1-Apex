@@ -153,6 +153,11 @@ private slots:
         Main m = main();
         QCOMPARE(m.window->windowTitle(), QString("Ring Predictor V2"));
         QVERIFY(!m.window->windowIcon().isNull());
+        // one picture for the title bar, the taskbar and the .exe: the logo, a black square on the red
+        const QImage icon = m.window->windowIcon().pixmap(QSize(32, 32), 1.0).toImage();
+        QCOMPARE(icon.pixelColor(0, 0), QColor("#FF0000"));
+        QCOMPARE(icon.pixelColor(16, 16), QColor("#000000"));
+        QCOMPARE(icon.pixelColor(31, 31), QColor("#FF0000"));
         QVERIFY(m.window->minimumWidth() <= 800);
         QVERIFY(m.window->sizeHint().width() >= 1200);
         QVERIFY(m.window->sizeHint().height() >= 760);
