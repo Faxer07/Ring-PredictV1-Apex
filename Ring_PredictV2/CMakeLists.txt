@@ -35,6 +35,7 @@ endif()
 add_library(ringcore STATIC
   src/DataModels.cpp src/DataModels.h
   src/PredictionEngine.cpp src/PredictionEngine.h
+  src/GameState.cpp src/GameState.h
 )
 target_include_directories(ringcore PUBLIC src)
 target_link_libraries(ringcore PUBLIC Qt6::Core nlohmann_json::nlohmann_json)

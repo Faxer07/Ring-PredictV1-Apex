@@ -14,3 +14,4 @@ endfunction()
 
 rp_test(tst_datamodels)
 rp_test(tst_engine)
+rp_test(tst_gamestate)
