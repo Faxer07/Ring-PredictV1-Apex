@@ -40,6 +40,9 @@ public:
     explicit App(const Options& options = Options(), QObject* parent = nullptr);
     ~App() override;
 
+    // What a second copy of the program says instead of starting. Returns when the message has been read.
+    static void sayAlreadyRunning();
+
     // The main window, and the overlay when it is enabled in Settings
     void show();
 

@@ -58,7 +58,7 @@ BOOL CALLBACK collect(HWND other, LPARAM parameter) {
     if (!IsWindowVisible(other) || IsIconic(other)) return TRUE;
     DWORD owner = 0;
     GetWindowThreadProcessId(other, &owner);
-    if (owner == above->process) return TRUE;      // this app's windows are painted over in their own right
+    if (owner == above->process) return TRUE;      // this app's windows are cut out in their own right
     const LONG_PTR style = GetWindowLongPtrW(other, GWL_EXSTYLE);
     if ((style & WS_EX_LAYERED) && (style & WS_EX_TRANSPARENT)) return TRUE;   // a click-through overlay: what is under it shows
     BOOL cloaked = FALSE;                          // on another virtual desktop, or an app that is put to sleep

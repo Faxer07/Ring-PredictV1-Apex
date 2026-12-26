@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include <QApplication>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -268,13 +269,23 @@ void MapsPage::setThumbnailsShown(bool on) {
 }
 
 void MapsPage::rebuild() {
+    const QList<MapCard*> old = cards_;
     QStringList open;
-    for (MapCard* c : cards_) {
-        if (c->isExpanded()) open << c->mapName();
-        list_->removeWidget(c);
-        c->hide();
-        c->deleteLater();
+    for (MapCard* c : old) if (c->isExpanded()) open << c->mapName();
+    // The keyboard stays on the line it is on. It is taken off the old cards before they go: each of them would hand
+    // it on to the next one, and the page would scroll along to the last.
+    QString onMap, onPoi;
+    for (MapCard* c : old) {
+        QWidget* focused = QApplication::focusWidget();
+        if (!focused || !c->isAncestorOf(focused)) continue;
+        onMap = c->mapName();
+        if (const PoiRow* row = qobject_cast<PoiRow*>(focused)) onPoi = row->text();
+        focused->clearFocus();
     }
+    // The old cards leave the layout first, so that the new ones take their final places, and are hidden after that.
+    // Hidden earlier, the page would be short for a moment and lose its place, and Qt would light the wrong line under
+    // the mouse.
+    for (MapCard* c : old) list_->removeWidget(c);
     cards_.clear();
     for (int i = 0; data_ && i < int(data_->maps.size()); i++) {
         MapCard* c = new MapCard(*data_, i, pictures_);
@@ -282,9 +293,19 @@ void MapsPage::rebuild() {
         c->setExpanded(open.contains(c->mapName()));
         connect(c, &MapCard::poiChosen, this, [this, c](const QString& poi) { emit poiChosen(c->mapName(), poi); });
         list_->addWidget(c);
+        c->show();
         cards_ << c;
     }
+    for (MapCard* c : old) {
+        c->hide();
+        c->deleteLater();
+    }
     empty_->setVisible(cards_.isEmpty());
+    if (MapCard* c = card(onMap)) {
+        QWidget* line = c->header();
+        for (PoiRow* row : c->rows()) if (row->text() == onPoi) line = row;
+        line->setFocus(Qt::OtherFocusReason);
+    }
 }
 
 } // namespace rp

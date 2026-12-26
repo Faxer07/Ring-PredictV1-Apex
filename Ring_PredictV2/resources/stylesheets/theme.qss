@@ -27,6 +27,9 @@ QLabel { background: transparent; }
 QLabel[tone="secondary"] { color: @text-secondary; }
 QLabel[tone="on-accent"] { color: @on-accent; }
 
+/* the system has fonts of its own for these and hands them out again whenever its settings change */
+QMenu, QToolTip, QMessageBox { font-family: "Cousine"; font-size: 15px; }
+
 QToolTip {
     background-color: @background;
     color: @text;

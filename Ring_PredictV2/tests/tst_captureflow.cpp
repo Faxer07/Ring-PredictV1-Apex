@@ -406,6 +406,32 @@ private slots:
         for (const QRect& own : r.covered) QVERIFY(own != r.overlay.frameGeometry() || !r.overlay.isVisible());
     }
 
+    // ---- The app's own window in front of the game's map
+    void aRingReadAroundTheAppsWindowComesWithAWarning() {
+        Rig r(*kit_);
+        r.capture(blankOut(kit_->screen("E-DISTRICT", 1, .455, .550, 2, .495, .563), QRect(0, 0, 1920, 1080), 1.0, {QRect(204, 574, 1288, 754)}));
+        QCOMPARE(r.state.mapName(), QString("E-DISTRICT"));
+        QVERIFY(r.state.ring(2));
+        QCOMPARE(r.home.status(), QString("E-DISTRICT, RING 2 READ OFF YOUR SCREEN. RING PREDICTOR'S WINDOW HID PART OF THE MAP: CHECK THE RING, THEN CONFIRM."));
+        QCOMPARE(r.card()->ringNote(), QString("CONFIDENCE: MEDIUM"));       // never HIGH when part of the map is unknown
+        QVERIFY2(r.overlay.note().endsWith("PART OF THE MAP WAS HIDDEN. NOT CONFIRMED YET."), qPrintable(r.overlay.note()));
+    }
+    void whenTheAppsWindowIsInTheWayItSaysWhatToDo() {
+        Rig r(*kit_);
+        r.capture(blankOut(kit_->screen("BROKEN MOON", 1, .573, .437, 2, .516, .549), QRect(0, 0, 1920, 1080), 1.0, {QRect(705, 58, 1288, 754)}));
+        const QString text = "BROKEN MOON, BUT NO RING FOUND. MOVE RING PREDICTOR'S WINDOW OFF THE MAP AND READ IT AGAIN.";
+        QCOMPARE(r.state.mapName(), QString("BROKEN MOON"));
+        QVERIFY(!r.state.hasPlacedRings());
+        QCOMPARE(r.home.status(), text);
+        QVERIFY2(r.overlay.lines().join(' ').contains(text), qPrintable(r.overlay.lines().join(" | ")));     // whole, on the overlay too
+    }
+
+    void ring1InFullViewBesideTheAppsWindowIsNoReasonToMoveIt() {
+        Rig r(*kit_);
+        r.capture(blankOut(kit_->screen("STORM POINT", 0, 0, 0, 1, .36, .5), QRect(0, 0, 1920, 1080), 1.0, {QRect(1210, 200, 1288, 754)}));
+        QCOMPARE(r.home.status(), QString("STORM POINT, RING 1 ONLY. THE ODDS START AT RING 2: READ THE MAP AGAIN ONCE RING 2 SHOWS."));
+    }
+
     void aNewGameDropsAReadingThatWasNotConfirmed() {
         Rig r(*kit_);
         r.capture(ring2_);

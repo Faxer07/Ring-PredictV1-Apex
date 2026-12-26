@@ -21,6 +21,8 @@ const double kFarFloor = 10;           // rough fits weaker than this are not wo
 const double kEvidence = 40;           // least agreement times the square root of the map pixels it was measured on
 const double kDetail = 6;              // local contrast (variance of fine detail, in gray levels squared) that counts as detail
 const double kDetailShare = 0.12;      // share of the matched area that must have it
+const double kLeastPart = .35;         // share of a circle that has to show when some of it is hidden (V1: .22, cut off by the frame)
+const double kLeastScore = 1.5;        // how clear a ring has to be when something of it is hidden
 const double kPi = 3.14159265358979323846;
 
 using Plane = cv::Mat;                 // one channel of 32-bit floats
@@ -163,6 +165,8 @@ struct Circle {
     bool closed = false;
     int n = 0;
     double r0 = 0;                     // the radius this ring should have
+    double shown = 0;                  // length of the part of it that can be seen, in pixels
+    bool whole = true;                 // nothing of it is hidden, neither its line nor what lies inside
 };
 
 // How cleanly the tint steps across a circle: 0 for nothing, 1 and up for a painted edge
@@ -172,6 +176,7 @@ void stepAt(const Plane D[3], int w, int h, double x, double y, double r, Circle
     const double signs[4] = {1, 1, -1, -1}, by[4] = {gap, gap * 2, gap, gap * 2};
     std::vector<std::array<double, 3>> v;
     v.reserve(size_t(n));
+    bool hidden = false;
     for (int i = 0; i < n; ++i) {
         const double c = std::cos(2 * kPi * i / n), s = std::sin(2 * kPi * i / n);
         std::array<double, 3> d{0, 0, 0};
@@ -181,12 +186,15 @@ void stepAt(const Plane D[3], int w, int h, double x, double y, double r, Circle
             if (a < 1 || b < 1 || a >= w - 1 || b >= h - 1) { fine = false; break; }
             for (int k = 0; k < 3; ++k) d[size_t(k)] += signs[q] * double(D[k].ptr<float>(b)[a]) / 2;
         }
-        if (fine) v.push_back(d);
+        if (!fine) continue;
+        if (std::isnan(d[0])) hidden = true;
+        else v.push_back(d);
     }
     const int seen = int(v.size());
+    out.shown = 2 * kPi * r * seen / n;
     out.score = 0;
     out.tone[0] = out.tone[1] = out.tone[2] = 0;
-    if (seen < n * .22 || seen < 12) return;
+    if (seen < n * (hidden ? kLeastPart : .22) || seen < 12) return;
     // the middle value of each color resists names and icons on the line
     std::vector<double> sorted(static_cast<size_t>(seen));
     for (int k = 0; k < 3; ++k) {
@@ -219,7 +227,7 @@ std::vector<cv::Point2d> centers(const Plane D[3], int w, int h, double r, size_
             const float* down = D[k].ptr<float>(y + 2);
             for (int x = 2; x < w - 2; x += step) {
                 const double gx = double(row[x + 2]) - double(row[x - 2]), gy = double(down[x]) - double(up[x]), g = std::hypot(gx, gy);
-                if (g < 3) continue;
+                if (!(g >= 3)) continue;                    // too faint an edge, or something unknown next to it
                 const double u = g * (std::min(g, 25.0) / g);
                 for (const double sign : {r, -r}) {
                     const double a = (x + gx / g * sign + r) / cell, b = (y + gy / g * sign + r) / cell;
@@ -244,7 +252,7 @@ std::vector<cv::Point2d> centers(const Plane D[3], int w, int h, double r, size_
             int n = 0;
             for (int k = 0; k < 24; ++k) {
                 const double x = i * cell - r + r * std::cos(k * kPi / 12), y = j * cell - r + r * std::sin(k * kPi / 12);
-                n += x > 0 && y > 0 && x < w && y < h;
+                n += x > 0 && y > 0 && x < w && y < h && !std::isnan(D[0].at<float>(int(y), int(x)));
             }
             v[i] = float(v[i] * (n < 5 ? 0.0 : 1 / std::sqrt(n / 24.0)));
             top = std::max(top, double(v[i]));
@@ -290,9 +298,21 @@ Circle polish(const Plane D[3], int w, int h, const cv::Point2d& c, double r0, d
     return best;
 }
 
+// Whether nothing is hidden on a circle and inside it
+bool allShows(const Plane& plane, const Circle& c) {
+    const double reach = c.r + 3;                           // the line has a width
+    for (int y = std::max(0, int(c.y - reach)); y <= std::min(plane.rows - 1, int(c.y + reach)); ++y) {
+        const float* row = plane.ptr<float>(y);
+        for (int x = std::max(0, int(c.x - reach)); x <= std::min(plane.cols - 1, int(c.x + reach)); ++x)
+            if (std::isnan(row[x]) && std::hypot(x - c.x, y - c.y) <= reach) return false;
+    }
+    return true;
+}
+
 // Which circles to believe. The game draws the closed ring with the next one inside it, or only the next one;
-// a survey scan can add one more.
-std::vector<Circle> choose(const std::vector<Circle> list[5], double storm) {
+// a survey scan can add one more. With `partly` hidden, a short arc fits circles of several sizes, so what counts then
+// is the length of the edges a choice accounts for.
+std::vector<Circle> choose(const std::vector<Circle> list[5], double storm, bool partly) {
     struct Set { double worth; std::vector<Circle> rings; };
     std::vector<Set> sets;
     std::vector<Circle> all;
@@ -311,9 +331,46 @@ std::vector<Circle> choose(const std::vector<Circle> list[5], double storm) {
         else if (a.n == 1) { if (a.score > 1.9 && storm < .25) sets.push_back({a.score * 1.6, {a}}); }
         else if (a.score > (a.r < 45 ? 4 : 3.2) && storm > .04) sets.push_back({a.score * .8, {a}});
     }
+    if (partly)
+        for (Set& s : sets) {
+            s.worth = 0;
+            for (const Circle& c : s.rings) s.worth += c.score * c.shown;
+        }
     const Set* best = nullptr;
     for (const Set& s : sets) if (!best || s.worth > best->worth) best = &s;
-    return best ? best->rings : std::vector<Circle>{};
+    if (!best) return {};
+    // Something of it is hidden: one ring is not enough then, for the next one may lie in the part that does not show,
+    // and neither is a faint one. No other choice takes the place of the best: it would only explain the picture worse.
+    for (const Circle& c : best->rings) if (!c.whole && (best->rings.size() == 1 || c.score < kLeastScore)) return {};
+    return best->rings;
+}
+
+// Where nothing is known of a picture: its fully transparent pixels. 255 there and 0 elsewhere; empty when it has none.
+cv::Mat holesOf(const cv::Mat& image) {
+    if (image.empty() || image.type() != CV_8UC4) return {};
+    cv::Mat alpha;
+    cv::extractChannel(image, alpha, 3);
+    const cv::Mat holes = alpha == 0;
+    return cv::countNonZero(holes) ? holes : cv::Mat();
+}
+
+// Paints the holes with the average color of what surrounds them, so that no edge is left where they begin
+void fillHoles(cv::Mat& bgr, const cv::Mat& holes) {
+    const cv::Scalar everywhere = cv::mean(bgr, holes == 0);
+    Plane known;
+    cv::Mat(holes == 0).convertTo(known, CV_32F, 1 / 255.0);
+    const Plane weight = blur(known, 8);
+    for (int k = 0; k < 3; ++k) {
+        const Plane near = blur(channel(bgr, k).mul(known), 8);
+        for (int y = 0; y < bgr.rows; ++y) {
+            const uchar* hole = holes.ptr<uchar>(y);
+            const float* sum = near.ptr<float>(y);
+            const float* of = weight.ptr<float>(y);
+            cv::Vec3b* to = bgr.ptr<cv::Vec3b>(y);
+            for (int x = 0; x < bgr.cols; ++x)              // far from anything known: the average of the whole picture
+                if (hole[x]) to[x][2 - k] = cv::saturate_cast<uchar>((double(sum[x]) + everywhere[2 - k] * .001) / (double(of[x]) + .001));
+        }
+    }
 }
 
 cv::Mat asBgr(const cv::Mat& image) {
@@ -531,9 +588,12 @@ struct MapDetector::Impl {
         return out;
     }
 
-    // The screenshot minus the map: three planes that hold only what the game painted on top
-    void tints(const cv::Mat& shot, const Fit& fit, Plane D[3]) const {
+    // The screenshot minus the map: three planes that hold only what the game painted on top; NaN where the
+    // screenshot has a hole, and right next to one, where the smoothing mixes in what fills it
+    void tints(const cv::Mat& shot, const cv::Mat& holes, const Fit& fit, Plane D[3]) const {
         const int w = shot.cols, h = shot.rows;
+        cv::Mat unknown = cv::Mat::zeros(h, w, CV_8U);
+        if (!holes.empty()) cv::dilate(holes, unknown, cv::Mat::ones(7, 7, CV_8U));
         const cv::Mat& pic = pictures[size_t(fit.map)];
         for (int k = 0; k < 3; ++k) {
             const Plane mine = blur(channel(shot, k), 1.6);
@@ -550,7 +610,9 @@ struct MapDetector::Impl {
                 const float* pa = a.ptr<float>(j);
                 const float* pm = mine.ptr<float>(j);
                 const float* pb = b.ptr<float>(j);
+                const uchar* skip = unknown.ptr<uchar>(j);
                 for (int i = 0; i < w; ++i) {
+                    if (skip[i]) continue;
                     const double p = double(ps[i]) - double(pa[i]), q = double(pm[i]) - double(pb[i]);
                     if (std::abs(q) < 40) { ab += p * q; aa += p * p; }
                 }
@@ -560,18 +622,23 @@ struct MapDetector::Impl {
             for (int j = 0; j < h; ++j) {
                 const float* ps = side.ptr<float>(j);
                 const float* pm = mine.ptr<float>(j);
+                const uchar* skip = unknown.ptr<uchar>(j);
                 float* to = D[k].ptr<float>(j);
-                for (int i = 0; i < w; ++i) to[i] = float(double(pm[i]) - gain * double(ps[i]));
+                for (int i = 0; i < w; ++i) to[i] = skip[i] ? std::numeric_limits<float>::quiet_NaN() : float(double(pm[i]) - gain * double(ps[i]));
             }
         }
     }
 
     // The rings on a screenshot whose place on the map is known
-    void readRings(const cv::Mat& shot, const Fit& fit, ShotReading& out) const {
+    void readRings(const cv::Mat& shot, const cv::Mat& holes, const Fit& fit, ShotReading& out) const {
         const int w = shot.cols, h = shot.rows;
         const double per = w / fit.size;                    // pixels to one map width
         Plane D[3];
-        tints(shot, fit, D);
+        tints(shot, holes, fit, D);
+        const auto onMap = [&](const Circle& c) {               // the middle of a ring always is
+            const double u = fit.x + (c.x + .5) / per, v = fit.y + (c.y + .5) / per;
+            return u >= 0 && v >= 0 && u <= 1 && v <= 1;
+        };
         const auto& sets = radii[size_t(fit.map)];
         std::vector<Circle> list[5];
         for (int n = 1; n <= 4; ++n) {
@@ -589,24 +656,29 @@ struct MapDetector::Impl {
                     b.closed = b.tone[0] < -8 && b.tone[0] < std::min(b.tone[1], b.tone[2]) - 8;     // red only outside: the storm starts here
                     b.n = n;
                     b.r0 = r;
-                    if (!(b.score > .5)) continue;
+                    if (!(b.score > .5) || !onMap(b)) continue;
                     if (old < 0) seen.push_back(b);
                     else if (b.score > seen[size_t(old)].score) seen[size_t(old)] = b;
                 }
             std::stable_sort(seen.begin(), seen.end(), [](const Circle& a, const Circle& b) { return a.score > b.score; });
             if (seen.size() > 6) seen.resize(6);
+            if (!holes.empty()) for (Circle& c : seen) c.whole = allShows(D[0], c);
             list[n] = seen;
         }
-        long red = 0;
+        long red = 0, known = 0;
         for (int j = 0; j < h; ++j) {
             const float* r = D[0].ptr<float>(j);
             const float* g = D[1].ptr<float>(j);
             const float* b = D[2].ptr<float>(j);
-            for (int i = 0; i < w; ++i) red += double(r[i]) - (double(g[i]) + double(b[i])) / 2 > 22;
+            for (int i = 0; i < w; ++i) {
+                if (std::isnan(r[i])) continue;
+                ++known;
+                red += double(r[i]) - (double(g[i]) + double(b[i])) / 2 > 22;
+            }
         }
-        out.stormShare = double(red) / (double(w) * h);
+        out.stormShare = known ? double(red) / double(known) : 0;
         // circles are found in pixel numbers, and the middle of pixel 0 is at .5
-        for (const Circle& b : choose(list, out.stormShare)) {
+        for (const Circle& b : choose(list, out.stormShare, !holes.empty())) {
             DetectedRing ring;
             ring.n = b.n;
             ring.u = fit.x + (b.x + .5) / per;
@@ -620,8 +692,9 @@ struct MapDetector::Impl {
         }
     }
 
-    // readShot(), also handing back the brightness plane for a wider search
-    ShotReading read(const cv::Mat& shot, Fit* placed, Plane* toneOut) const {
+    // readShot(), also handing back the brightness plane for a wider search. `holes`: see holesOf(); they have been
+    // filled in `shot` already.
+    ShotReading read(const cv::Mat& shot, const cv::Mat& holes, Fit* placed, Plane* toneOut) const {
         ShotReading out;
         if (index.empty() || shot.cols < 32 || shot.rows < 32) return out;
         const Plane tone = gray(shot);
@@ -634,7 +707,7 @@ struct MapDetector::Impl {
         if (fit.sure < kAccept || evidence(tone, fit) < kEvidence || detailShare(tone, fit) < kDetailShare) return out;
         out.map = index[size_t(fit.map)];
         if (placed) *placed = fit;
-        readRings(shot, fit, out);
+        readRings(shot, holes, fit, out);
         return out;
     }
 };
@@ -671,13 +744,14 @@ MapDetector::~MapDetector() = default;
 ShotReading MapDetector::readShot(const cv::Mat& bgr) const {
     const cv::Mat shot = asBgr(bgr);
     if (shot.empty()) return {};
-    return d_->read(shot, nullptr, nullptr);
+    return d_->read(shot, {}, nullptr, nullptr);
 }
 
 Detection MapDetector::detect(const cv::Mat& image) const {
     Detection out;
     const cv::Mat bgr = asBgr(image);
     if (bgr.empty() || d_->index.empty()) return out;
+    const cv::Mat holes = holesOf(image);
     const cv::Rect whole(0, 0, bgr.cols, bgr.rows);
 
     // One part of the picture, read at the size V1 reads screenshots
@@ -690,9 +764,16 @@ Detection MapDetector::detect(const cv::Mat& image) const {
         cv::Mat shot;
         if (tw == rect.width && th == rect.height) shot = bgr(rect);
         else cv::resize(bgr(rect), shot, cv::Size(tw, th), 0, 0, cv::INTER_AREA);
+        cv::Mat hidden;
+        if (!holes.empty()) {
+            cv::resize(holes(rect), hidden, shot.size(), 0, 0, cv::INTER_AREA);
+            hidden = hidden > 0;                           // a pixel that is a hole in part tells nothing either
+            if (cv::countNonZero(hidden)) { shot = shot.clone(); fillHoles(shot, hidden); }
+            else hidden.release();
+        }
         v.per = double(rect.width) / tw;                   // pixels of the picture to one of the shot
         v.shotWidth = tw;
-        v.reading = d_->read(shot, &v.fit, &v.tone);
+        v.reading = d_->read(shot, hidden, &v.fit, &v.tone);
         return v;
     };
     const auto finish = [&](const View& v) {
@@ -703,6 +784,7 @@ Detection MapDetector::detect(const cv::Mat& image) const {
         const double left = v.rect.x - v.fit.x * side, top = v.rect.y - v.fit.y * side;
         const cv::Rect square(cv::Point(int(std::lround(left)), int(std::lround(top))), cv::Point(int(std::lround(left + side)), int(std::lround(top + side))));
         out.panel = square & whole;
+        if (!holes.empty() && out.panel.area()) out.hidden = double(cv::countNonZero(holes(out.panel))) / out.panel.area();
         for (DetectedRing r : v.reading.rings) {
             r.x = v.rect.x + r.x * v.per;
             r.y = v.rect.y + r.y * v.per;

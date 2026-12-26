@@ -23,6 +23,7 @@ namespace rp {
 namespace {
 
 const int kPictureSide = 168;
+const double kPartHidden = 0.1;            // the app's own window hid this much of the map: worth a word
 const QString kNoMapDetected = QString::fromUtf8("No map detected — open the map and try again.");
 
 // The cut-out map with the circles that were found: the newest in red, the others white
@@ -344,14 +345,18 @@ void CaptureFlow::finished(const ScreenRead& read) {
     QList<int> usable;
     bool ring1 = false;
     for (const DetectedRing& ring : read.rings) { if (ring.n >= 2 && ring.n <= 4) usable << ring.n; else if (ring.n == 1) ring1 = true; }
+    const bool partHidden = read.hidden >= kPartHidden;
     if (!usable.isEmpty()) {
-        home_->setStatus(QStringLiteral("%1, %2 READ %3. CHECK IT, THEN CONFIRM.").arg(map, ringsText(usable), from));
-        if (overlay_) overlay_->setNote(matchText(read.strength) + QStringLiteral(". NOT CONFIRMED YET."));
+        home_->setStatus((partHidden ? QStringLiteral("%1, %2 READ %3. RING PREDICTOR'S WINDOW HID PART OF THE MAP: CHECK THE RING, THEN CONFIRM.")
+                                     : QStringLiteral("%1, %2 READ %3. CHECK IT, THEN CONFIRM.")).arg(map, ringsText(usable), from));
+        if (overlay_) overlay_->setNote(matchText(read.strength) + (partHidden ? QStringLiteral(". PART OF THE MAP WAS HIDDEN. NOT CONFIRMED YET.") : QStringLiteral(". NOT CONFIRMED YET.")));
         emit answered(true);
         return;
     }
-    const QString text = ring1 ? QStringLiteral("%1, RING 1 ONLY. THE ODDS START AT RING 2: READ THE MAP AGAIN ONCE RING 2 SHOWS.").arg(map)
-                               : QStringLiteral("%1, BUT NO RING FOUND. TAP THE MAP TO PLACE YOUR NEWEST RING.").arg(map);
+    // Ring 1 by itself is only ever read when all of it shows, and Ring 2 would lie inside it: nothing is in the way then
+    const QString text = (ring1        ? QStringLiteral("%1, RING 1 ONLY. THE ODDS START AT RING 2: READ THE MAP AGAIN ONCE RING 2 SHOWS.")
+                          : partHidden ? QStringLiteral("%1, BUT NO RING FOUND. MOVE RING PREDICTOR'S WINDOW OFF THE MAP AND READ IT AGAIN.")
+                                       : QStringLiteral("%1, BUT NO RING FOUND. TAP THE MAP TO PLACE YOUR NEWEST RING.")).arg(map);
     home_->setStatus(text);
     if (overlay_) {
         overlay_->setNote(QString());
@@ -390,7 +395,9 @@ void CaptureFlow::showCard() {
     if (shown.ring) {
         double score = 0;
         for (const DetectedRing& ring : read_.rings) if (ring.n + shift_ == shown.ring) score = ring.score;
-        shown.ringNote = QStringLiteral("CONFIDENCE: %1").arg(confidenceWord(ringConfidence(score)));
+        Confidence sure = ringConfidence(score);
+        if (read_.hidden >= kPartHidden && sure == Confidence::High) sure = Confidence::Medium;      // a part of a circle fits more than one ring
+        shown.ringNote = QStringLiteral("CONFIDENCE: %1").arg(confidenceWord(sure));
     } else {
         bool ring1 = false;
         for (const DetectedRing& ring : read_.rings) ring1 = ring1 || ring.n + shift_ == 1;

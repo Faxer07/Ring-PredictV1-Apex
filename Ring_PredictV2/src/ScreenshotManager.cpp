@@ -20,16 +20,21 @@ namespace {
 const int kPanelSide = 640;
 const qint64 kLargestFile = 256ll * 1024 * 1024;   // no screenshot is bigger than this
 
-cv::Mat toBgr(const QImage& image) {
+// What the reader is given. `holes`: transparent places are where nothing is known of the screen, see blankOut().
+// In a picture from a file or the clipboard transparency means nothing, and is left out.
+cv::Mat toMat(const QImage& image, bool holes) {
     if (image.isNull()) return {};
-    const QImage bgr = image.convertToFormat(QImage::Format_BGR888);
-    return cv::Mat(bgr.height(), bgr.width(), CV_8UC3, const_cast<uchar*>(bgr.constBits()), size_t(bgr.bytesPerLine())).clone();
+    const QImage same = image.convertToFormat(holes ? QImage::Format_ARGB32 : QImage::Format_BGR888);       // in memory: blue, green, red (, alpha)
+    return cv::Mat(same.height(), same.width(), holes ? CV_8UC4 : CV_8UC3, const_cast<uchar*>(same.constBits()), size_t(same.bytesPerLine())).clone();
 }
 
 // Every screen as it looks now, in the screen's own pixels. Nothing but the picture on the screen is read.
 QList<QImage> grabEveryScreen(const QList<QRect>& covered) {
     QList<QImage> out;
-    for (QScreen* screen : QGuiApplication::screens()) out << blankOut(screen->grabWindow(0).toImage(), screen->geometry(), screen->devicePixelRatio(), covered);
+    for (QScreen* screen : QGuiApplication::screens()) {
+        const QImage picture = screen->grabWindow(0).toImage().convertToFormat(QImage::Format_RGB32);        // no transparency but our own
+        out << blankOut(picture, screen->geometry(), screen->devicePixelRatio(), covered);
+    }
     return out;
 }
 
@@ -37,13 +42,14 @@ QList<QImage> grabEveryScreen(const QList<QRect>& covered) {
 
 QImage blankOut(const QImage& picture, const QRect& screen, double ratio, const QList<QRect>& covered) {
     if (picture.isNull() || covered.isEmpty()) return picture;
-    QImage out = picture;
+    QImage out = picture.convertToFormat(QImage::Format_ARGB32);
     QPainter painter(&out);
+    painter.setCompositionMode(QPainter::CompositionMode_Source);
     for (const QRect& window : covered) {
         const QRect shared = window.intersected(screen);
         if (!shared.isValid()) continue;
         const QRectF pixels((shared.x() - screen.x()) * ratio, (shared.y() - screen.y()) * ratio, shared.width() * ratio, shared.height() * ratio);
-        painter.fillRect(pixels, Qt::black);
+        painter.fillRect(pixels, Qt::transparent);
     }
     return out;
 }
@@ -95,9 +101,10 @@ struct ScreenshotManager::Job {
             if (picture.isNull()) continue;
             out.opened = true;
             Detection d;
-            if (onlyMap < 0) d = reader->detector().detect(toBgr(picture));
+            const cv::Mat shot = toMat(picture, source == ScreenRead::Source::Screen);
+            if (onlyMap < 0) d = reader->detector().detect(shot);
             else if (oneMap) {
-                d = oneMap->detect(toBgr(picture));
+                d = oneMap->detect(shot);
                 if (d.found()) d.mapIndex = onlyMap;
             }
             // a picture with the map beats one without; between two of a kind, the stronger match
@@ -113,6 +120,7 @@ struct ScreenshotManager::Job {
 
         out.mapIndex = found.mapIndex;
         out.rings = found.rings;
+        out.hidden = found.hidden;
         const cv::Rect p = found.panel;
         if (p.width > 0 && p.height > 0) {
             const double k = std::min(1.0, double(kPanelSide) / std::max(p.width, p.height));

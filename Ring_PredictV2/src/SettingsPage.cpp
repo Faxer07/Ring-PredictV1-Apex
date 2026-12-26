@@ -233,6 +233,16 @@ SettingsPage::SettingsPage(SettingsManager* settings, HotkeyManager* hotkeys, Da
     showOverlay();
 }
 
+// A field that still waits for its keys stops now, while the page that hears about it is whole
+SettingsPage::~SettingsPage() {
+    for (HotkeyField* field : {capture_, overlay_}) field->cancelRecording();
+}
+
+void SettingsPage::showEvent(QShowEvent* e) {
+    if (!e->spontaneous()) forgetRefusal();                          // opened anew, not brought back from the taskbar
+    QWidget::showEvent(e);
+}
+
 // ---- Hotkeys
 
 QWidget* SettingsPage::buildHotkeys() {
@@ -278,15 +288,22 @@ QWidget* SettingsPage::buildHotkeys() {
 }
 
 void SettingsPage::wire(HotkeyField* field, HotkeyAction action) {
-    // while a field waits, both hotkeys are let go so that their keys reach it
-    connect(field, &HotkeyField::recordingStarted, this, [this] { hotkeys_->suspend(); });
-    connect(field, &HotkeyField::recordingEnded, this, [this] { hotkeys_->resume(); });
+    // While a field waits, both hotkeys are let go so that their keys reach it. The manager itself is the receiver:
+    // when the app closes it goes before the page does, and nobody may call it after that.
+    connect(field, &HotkeyField::recordingStarted, hotkeys_, &HotkeyManager::suspend);
+    connect(field, &HotkeyField::recordingEnded, hotkeys_, &HotkeyManager::resume);
+    connect(field, &HotkeyField::recordingStarted, this, &SettingsPage::forgetRefusal);
     connect(field, &HotkeyField::recorded, this, [this, action](const Hotkey& key) {
         refused_ = hotkeys_->rebind(action, key);
         if (refused_.isEmpty())
             settings_->setHotkeys(hotkeys_->binding(HotkeyAction::Capture).toString(), hotkeys_->binding(HotkeyAction::Overlay).toString());
         showHotkeys();
     });
+}
+
+void SettingsPage::forgetRefusal() {
+    refused_.clear();
+    showHotkeys();
 }
 
 void SettingsPage::showHotkeys() {

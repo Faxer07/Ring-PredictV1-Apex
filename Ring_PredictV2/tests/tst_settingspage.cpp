@@ -187,6 +187,37 @@ private slots:
         QCOMPARE(r.capture()->text(), QString("ALT+K"));
     }
 
+    void aNewAttemptTakesTheLastErrorAway() {
+        Rig r;
+        r.record(r.capture(), Qt::Key_C, Qt::ControlModifier);
+        QVERIFY(r.page->hotkeyNotice()->isVisible());
+        QTest::mouseClick(r.capture(), Qt::LeftButton);
+        QVERIFY(r.capture()->isRecording());
+        QVERIFY(!r.page->hotkeyNotice()->isVisible());
+        QTest::keyClick(r.capture(), Qt::Key_Escape);                    // given up: still nothing is wrong
+        QVERIFY(!r.page->hotkeyNotice()->isVisible());
+    }
+
+    void leavingThePageTakesTheLastErrorAway() {
+        Rig r;
+        r.record(r.capture(), Qt::Key_C, Qt::ControlModifier);
+        QVERIFY(r.page->hotkeyNotice()->isVisible());
+        r.page->hide();
+        r.page->show();
+        QVERIFY(!r.page->hotkeyNotice()->isVisible());
+    }
+
+    void aHotkeyThatIsNotRegisteredStaysReportedThroughAnAttempt() {
+        Rig r({"ALT+Z"});
+        const QString message = r.page->hotkeyNotice()->text();
+        QVERIFY(message.startsWith("ALT+Z could not be registered"));
+        QTest::mouseClick(r.capture(), Qt::LeftButton);
+        QCOMPARE(r.page->hotkeyNotice()->text(), message);
+        QTest::keyClick(r.capture(), Qt::Key_Escape);
+        QVERIFY(r.page->hotkeyNotice()->isVisible());
+        QCOMPARE(r.page->hotkeyNotice()->text(), message);
+    }
+
     void escapeKeepsTheOldCombination() {
         Rig r;
         QTest::mouseClick(r.capture(), Qt::LeftButton);
@@ -207,6 +238,15 @@ private slots:
         QVERIFY(r.system->registered.isEmpty());
         r.overlay()->clearFocus();
         QVERIFY(!r.overlay()->isRecording());
+        QCOMPARE(int(r.system->registered.size()), 2);
+    }
+
+    void aPageThatGoesWhileAFieldWaitsGivesTheHotkeysBack() {
+        Rig r;
+        QTest::mouseClick(r.capture(), Qt::LeftButton);
+        QVERIFY(r.capture()->isRecording());
+        QVERIFY(r.system->registered.isEmpty());
+        r.page.reset();
         QCOMPARE(int(r.system->registered.size()), 2);
     }
 

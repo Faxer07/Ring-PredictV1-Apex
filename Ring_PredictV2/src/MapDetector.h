@@ -6,7 +6,8 @@
 //   2. The rings: the map picture is taken away from the screenshot, which leaves what the game painted on top.
 //      The ring the storm has reached and the next ring are circles where that tint steps.
 // On top of V1, a map that is small in the picture (a windowed game, an ultrawide or two-screen capture) is found
-// by a wider search and then read again from a closer cut, and a picture with no real detail is never taken for a map.
+// by a wider search and then read again from a closer cut, a picture with no real detail is never taken for a map,
+// the middle of a ring has to lie on the map, and parts of a picture can be marked as hidden.
 #pragma once
 
 #include <array>
@@ -54,6 +55,7 @@ struct Detection {
     double strength = 0;
     cv::Rect panel;                    // the part of the picture that shows the map
     double stormShare = 0;
+    double hidden = 0;                 // share of the panel that is transparent in the picture, so nothing is known of it
     std::vector<DetectedRing> rings;   // smallest number first; the last one is the newest ring
     bool found() const { return mapIndex >= 0; }
 };
@@ -75,6 +77,8 @@ public:
     MapDetector& operator=(const MapDetector&) = delete;
 
     // A screenshot of any size: 8-bit BGR, BGRA or gray. Safe to call from several threads at once.
+    // Fully transparent pixels (alpha 0) are holes: nothing is known there, so they are neither map nor ring. When a
+    // hole hides something of a ring, the ring is only given together with the one around it or inside it.
     Detection detect(const cv::Mat& image) const;
     // The V1 reading of a picture that is already small (8-bit BGR, at most 640 pixels wide or tall)
     ShotReading readShot(const cv::Mat& bgr) const;

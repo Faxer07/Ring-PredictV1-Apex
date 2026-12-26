@@ -6,6 +6,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QDropEvent>
+#include <QFontInfo>
 #include <QLabel>
 #include <QMimeData>
 #include <QRegularExpression>
@@ -143,6 +144,32 @@ private slots:
         QVERIFY(r.app->overlay()->isVisible());
         QCOMPARE(r.app->window()->currentPage(), AppWindow::Home);
         QVERIFY(r.app->window()->windowTitle().contains("Ring Predictor"));
+    }
+
+    void aSecondCopySaysSoInTheLookOfTheApp() {
+        // the font Windows keeps for message boxes, which the font of the app does not replace
+        QApplication::setFont(QFont(QStringLiteral("DejaVu Serif"), 9), "QMessageBox");
+        QStringList said, typefaces;
+        int otherColors = 0;
+        QTimer::singleShot(0, this, [&] {
+            QWidget* box = QApplication::activeModalWidget();
+            if (!box) return;
+            for (QLabel* l : box->findChildren<QLabel*>()) if (l->isVisible() && !l->text().isEmpty()) { said << l->text(); typefaces << QFontInfo(l->font()).family(); }
+            for (QAbstractButton* b : box->findChildren<QAbstractButton*>()) if (b->isVisible()) typefaces << QFontInfo(b->font()).family();
+            const QImage shot = box->grab().toImage();
+            // black, red, white and what lies between them have as much green as blue, and never more than red
+            for (int y = 0; y < shot.height(); y++)
+                for (int x = 0; x < shot.width(); x++) {
+                    const QColor c = shot.pixelColor(x, y);
+                    if (qAbs(c.green() - c.blue()) > 8 || c.green() > c.red() + 8) otherColors++;
+                }
+            QCOMPARE(shot.pixelColor(2, 2), QColor("#000000"));
+            box->close();
+        });
+        App::sayAlreadyRunning();
+        QCOMPARE(said, QStringList{"Ring Predictor is already running."});
+        QCOMPARE(typefaces, (QStringList{"Cousine", "Cousine"}));
+        QCOMPARE(otherColors, 0);
     }
 
     void theDefaultsAreTheOnesTheSpecificationNames() {
@@ -704,6 +731,19 @@ private slots:
         QVERIFY(!r.app->window()->isVisible());
         QVERIFY(!r.app->overlay()->isVisible());
         QVERIFY(r.system->registered.isEmpty());                     // the combinations are free for other programs again
+    }
+
+    void closingWhileAHotkeyFieldWaitsIsSafe() {
+        Rig r;
+        r.app->window()->showPage(AppWindow::Settings);
+        QApplication::processEvents();
+        HotkeyField* field = r.app->settingsPage()->field(HotkeyAction::Capture);
+        r.app->window()->activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(r.app->window()));
+        QTest::mouseClick(field, Qt::LeftButton);
+        QVERIFY(field->isRecording());
+        QVERIFY(field->hasFocus());
+        r.app.reset();                                               // with the window still open
     }
 
     void closingWhileAPictureIsBeingReadIsSafe() {

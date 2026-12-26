@@ -110,8 +110,8 @@ What is needed:
 
 - Visual Studio 2022 (or the Build Tools) with the "Desktop development with C++" workload.
 - CMake 3.21 or newer, and Ninja (both come with Visual Studio).
-- Qt 6.4 or newer for MSVC 64-bit, with the **Qt Image Formats** component (for WebP), from the Qt installer.
-  Example location: `C:\Qt\6.7.3\msvc2019_64`.
+- Qt 6.4 or newer for MSVC 64-bit, from the Qt installer. Example location: `C:\Qt\6.7.3\msvc2019_64`. The
+  Qt Image Formats component is not needed: where Qt cannot read WebP, OpenCV does.
 - OpenCV 4 for Windows, from opencv.org (the self-extracting pack). Example location: `C:\opencv`, which
   contains `build\OpenCVConfig.cmake`.
 - nlohmann/json needs no installation: CMake downloads it when it is not found.
@@ -198,6 +198,11 @@ confidence in it (`CONFIDENCE: HIGH`, `MEDIUM` or `LOW`). The map and the ring c
 and a circle that is off can be dragged on the map. `CONFIRM` keeps the reading, `DISCARD` puts back what
 was there before. When no map is found the page and the overlay say
 `No map detected — open the map and try again.` and nothing changes.
+
+**When the app's own window is in front of the game's map**, that part of the picture is left out and the rest
+is read. The page and the overlay say that part of the map was hidden, and the ring's confidence is then
+never rated `HIGH`. If too little of the rings shows, they ask to move the window off the map and read it
+again.
 
 **The overlay.** Shows the ring and map, the predicted closing location with its probability, how far it is
 from the ring's center, and the next two alternatives. It appears at launch when it is enabled, and ALT+Y
@@ -313,8 +318,8 @@ entry and the reason, and the last good data stays in use. `Import Data...` copi
 ## Acceptance criteria
 
 How each criterion of the build specification is covered. "Tests" are the automated tests in `tests/`
-(19 programs, 496 test cases), which run on Linux without a display; "Windows" marks what only a run on
-Windows can show, and the manual checklist covers it.
+(19 programs, 548 test cases), which run on Linux without a display; "Windows" marks what depends on Windows
+itself. That part was tried under Wine (see [Limits](#limits)), and the manual checklist covers it.
 
 | Criterion | Covered by |
 | --- | --- |
@@ -334,10 +339,13 @@ happen is what the program does.
 
 ## Limits
 
-- **Not run on Windows by its author.** The program was built and tested on Linux. The Windows-only code
-  (hotkey registration, the layered click-through window, leaving the overlay out of captures, the z-order
-  of other windows) was compiled as Windows code with the MinGW cross-compiler but has not been run. The
-  manual checklist is the test for it.
+- **Not run on a Windows PC by its author.** The program was built and tested on Linux. The Windows version
+  was compiled with the MinGW cross-compiler and run under Wine 9.0, which runs Windows programs on Linux.
+  All 19 test programs pass there, and the program itself was used beside a stand-in for the game: both
+  hotkeys while the stand-in had the keyboard, clicks through the overlay, moving and resizing it, reading
+  the map off the screen, upload, paste, rebinding, and the data files. Still open is what only a Windows PC
+  can show: the build with Visual Studio and `windeployqt`, the overlay staying out of captures, display
+  scaling, several monitors, and the game itself. The manual checklist is the test for those.
 - **The game must run in Borderless Window or Windowed mode.** No ordinary window can be shown over an
   exclusive-fullscreen game, and a picture of the desktop taken while one runs can be black.
 - **A game running as administrator** only passes ALT+Z and ALT+Y on when Ring_PredictV2 runs as
@@ -348,6 +356,10 @@ happen is what the program does.
 - **The screenshot reader is verified on generated screenshots**, built from the real map pictures the way
   the game draws them, and by agreement with V1's reader. It has not been run against a live game by its
   author.
+- **A window in front of the map costs accuracy.** On 1,800 generated screens with 20% to 70% of the map
+  behind the app's window, the reader found the newest ring on 964, asked to move the window on most of the
+  others, and was wrong on 17. Check the ring before confirming when the app says that part of the map was
+  hidden.
 - **Confidence is a rating, not a probability.** `MATCH nn%` is how well the picture matched the map
   (25% and up is MEDIUM, 40% and up is HIGH); the ring confidence comes from how clearly the circle stood
   out.

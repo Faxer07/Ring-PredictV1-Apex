@@ -280,6 +280,7 @@ protected:
     void mousePressEvent(QMouseEvent*) override;
 };
 
+// Like the drop-down below it leaves the mouse wheel to the page: scrolling past a control must not change it
 class Slider : public QSlider {
     Q_OBJECT
 public:
@@ -291,6 +292,7 @@ protected:
     void paintEvent(QPaintEvent*) override;
     void mousePressEvent(QMouseEvent*) override;
     void mouseMoveEvent(QMouseEvent*) override;
+    void wheelEvent(QWheelEvent*) override;
 
 private:
     void follow(const QPoint& point);
@@ -307,6 +309,7 @@ public:
 protected:
     void paintEvent(QPaintEvent*) override;
     void mousePressEvent(QMouseEvent*) override;
+    void wheelEvent(QWheelEvent*) override;
 };
 
 } // namespace rp

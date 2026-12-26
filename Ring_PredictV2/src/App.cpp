@@ -6,6 +6,7 @@
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QShortcut>
 #include <QStandardPaths>
@@ -92,6 +93,11 @@ App::~App() {
     delete overlay_;
     delete window_;                    // with its pages
     delete shots_;                     // waits for a picture that is still being read
+}
+
+void App::sayAlreadyRunning() {
+    // without the usual icon: it is blue
+    QMessageBox(QMessageBox::NoIcon, QStringLiteral("Ring Predictor V2"), QStringLiteral("Ring Predictor is already running."), QMessageBox::Ok).exec();
 }
 
 HomePage* App::home() const { return window_->home(); }

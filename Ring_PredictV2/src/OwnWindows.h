@@ -1,4 +1,4 @@
-// Which parts of this app's windows are on the screen right now. A screen capture paints them over, so that the
+// Which parts of this app's windows are on the screen right now. A screen capture cuts them out, so that the
 // map in the app's own window is never read as the game's. What another program's window covers is left alone:
 // there the capture shows that program, which is the game whenever the game is in front.
 #pragma once

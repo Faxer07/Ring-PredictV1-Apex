@@ -59,6 +59,7 @@ class SettingsPage : public QWidget {
     Q_OBJECT
 public:
     SettingsPage(SettingsManager* settings, HotkeyManager* hotkeys, DataStore* store, QWidget* parent = nullptr);
+    ~SettingsPage() override;
 
     HotkeyField* field(HotkeyAction action) const { return action == HotkeyAction::Capture ? capture_ : overlay_; }
     Notice* saveNotice() const { return saveNotice_; }
@@ -74,11 +75,15 @@ public:
 signals:
     void adjustOverlayRequested(bool on);
 
+protected:
+    void showEvent(QShowEvent*) override;
+
 private:
     QWidget* buildHotkeys();
     QWidget* buildOverlay();
     QWidget* buildData();
     void wire(HotkeyField* field, HotkeyAction action);
+    void forgetRefusal();
     void showHotkeys();
     void showOverlay();
     void importData();
@@ -91,7 +96,7 @@ private:
 
     HotkeyField *capture_ = nullptr, *overlay_ = nullptr;
     Notice *saveNotice_ = nullptr, *hotkeyNotice_ = nullptr, *dataNotice_ = nullptr;
-    QString refused_;                  // why the last combination was not taken
+    QString refused_;                  // why the last combination was not taken, until the next one is tried
     CheckBox* enabled_ = nullptr;
     Slider* opacity_ = nullptr;
     QLabel *percent_ = nullptr, *faint_ = nullptr;

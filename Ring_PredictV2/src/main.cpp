@@ -7,7 +7,6 @@
 #include <QCommandLineParser>
 #include <QDir>
 #include <QLockFile>
-#include <QMessageBox>
 #include <QTimer>
 
 #include "App.h"
@@ -28,15 +27,16 @@ int main(int argc, char** argv) {
     arguments.addOptions({dataDir, settingsFile, quitAfter});
     arguments.process(application);
 
+    rp::Theme::install(application);
+
     // One at a time: a second copy could not register the hotkeys and would put a second overlay on the screen
     QLockFile running(QDir::temp().filePath(QStringLiteral("Ring_PredictV2.lock")));
     running.setStaleLockTime(0);
     if (!running.tryLock(200)) {
-        QMessageBox::information(nullptr, QStringLiteral("Ring Predictor V2"), QStringLiteral("Ring Predictor is already running."));
+        rp::App::sayAlreadyRunning();
         return 0;
     }
 
-    rp::Theme::install(application);
     rp::App::Options options;
     options.dataDir = arguments.value(dataDir);
     options.settingsFile = arguments.value(settingsFile);

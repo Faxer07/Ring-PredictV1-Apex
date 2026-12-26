@@ -430,6 +430,45 @@ private slots:
         QCOMPARE(slider.value(), 100);
     }
 
+    void theWheelScrollsThePageAndChangesNoSetting() {
+        // what the controls sit on: it counts the turns of the wheel that reach it
+        class Page : public QWidget {
+        public:
+            int turns = 0;
+        protected:
+            void wheelEvent(QWheelEvent* e) override { turns++; e->accept(); }
+        } page;
+        QVBoxLayout column(&page);
+        ComboBox box;
+        box.addItems({"E-DISTRICT", "OLYMPUS", "BROKEN MOON"});
+        box.setCurrentIndex(1);
+        Slider slider;
+        slider.setRange(0, 100);
+        slider.setValue(70);
+        column.addWidget(&box);
+        column.addWidget(&slider);
+        picture(page);
+        for (QWidget* control : QList<QWidget*>{&box, &slider}) {
+            const QPoint middle = control->rect().center();
+            for (int turn : {-120, 120}) {
+                QWheelEvent wheel(middle, control->mapToGlobal(middle), QPoint(), QPoint(0, turn), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+                QSpontaneKeyEvent::setSpontaneous(&wheel);   // as if from the mouse: only then does Qt pass it on to the page
+                page.turns = 0;
+                control->clearFocus();
+                qApp->notify(control, &wheel);
+                QCOMPARE(box.currentIndex(), 1);
+                QCOMPARE(slider.value(), 70);
+                QCOMPARE(page.turns, 1);
+                QVERIFY(!control->hasFocus());
+            }
+        }
+        // the keyboard still works on both
+        QTest::keyClick(&box, Qt::Key_Down);
+        QCOMPARE(box.currentIndex(), 2);
+        QTest::keyClick(&slider, Qt::Key_Right);
+        QCOMPARE(slider.value(), 71);
+    }
+
     void nothingIsYellow() {
         Button filled("UPLOAD SCREENSHOT", Button::Filled), outlined("TAP THE MAP", Button::Outlined), choice("OLYMPUS", Button::Choice);
         RingCard card(2);

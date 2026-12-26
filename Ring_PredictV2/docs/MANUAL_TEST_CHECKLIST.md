@@ -109,6 +109,9 @@ With the game's full map open (or a sample picture shown full screen), press ALT
       and the card `READ OFF YOUR SCREEN` shows the map, the ring and their confidence.
 - [ ] The map and the ring can be changed on the card before `CONFIRM`.
 - [ ] Pressing ALT+Z several times quickly reads the screen once.
+- [ ] With the app's own window in front of a part of the map, the rest is still read. The status then ends with
+      `RING PREDICTOR'S WINDOW HID PART OF THE MAP: CHECK THE RING, THEN CONFIRM.`, or, when too little of the
+      rings shows, with `MOVE RING PREDICTOR'S WINDOW OFF THE MAP AND READ IT AGAIN.`
 
 Close the map (show the desktop or the game without its map) and press ALT+Z.
 

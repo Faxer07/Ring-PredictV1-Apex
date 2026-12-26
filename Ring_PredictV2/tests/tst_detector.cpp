@@ -56,6 +56,19 @@ class TestDetector : public QObject {
         s.W = W; s.H = H; s.x0 = x0; s.y0 = y0; s.side = side;
         return s;
     }
+    // The picture with a part that is known to be hidden
+    static cv::Mat withHole(const cv::Mat& bgr, const cv::Rect& hole) {
+        cv::Mat out;
+        cv::cvtColor(bgr, out, cv::COLOR_BGR2BGRA);
+        const cv::Rect inside = hole & cv::Rect(0, 0, out.cols, out.rows);
+        if (inside.area()) out(inside).setTo(cv::Scalar(0, 0, 0, 0));
+        return out;
+    }
+    static QString listed(const Detection& d) {
+        QStringList out;
+        for (const DetectedRing& r : d.rings) out << QString("Ring %1 at %2, %3 (score %4)").arg(r.n).arg(r.u, 0, 'f', 2).arg(r.v, 0, 'f', 2).arg(r.score, 0, 'f', 1);
+        return out.isEmpty() ? QString("no rings") : out.join("; ");
+    }
     static const DetectedRing* ringNumber(const Detection& d, int n) {
         for (const DetectedRing& r : d.rings) if (r.n == n) return &r;
         return nullptr;
@@ -251,6 +264,128 @@ private slots:
         const Detection d = detector_->detect(synthetic::paint(s, tile(m)));
         QCOMPARE(d.mapIndex, m);
         checkRing(d, m, s, {3, .47, .47}, false, 40);
+    }
+
+    // ---- Parts of a picture that are known to be hidden: this app's own window in front of the game's map.
+    //      They are transparent in the picture.
+    void hiddenColumns() {
+        QTest::addColumn<QString>("map");
+        QTest::addColumn<int>("closed"); QTest::addColumn<double>("cu"); QTest::addColumn<double>("cv");
+        QTest::addColumn<int>("next"); QTest::addColumn<double>("nu"); QTest::addColumn<double>("nv");
+        QTest::addColumn<QPoint>("window");
+    }
+    // The screen of the row, with a window of 1288 by 754 pixels in front of it
+    void readBehindAWindow(Detection& d, synthetic::Shot& s, int& m, double& hidden) {
+        QFETCH(QString, map); QFETCH(int, closed); QFETCH(double, cu); QFETCH(double, cv); QFETCH(int, next); QFETCH(double, nu); QFETCH(double, nv); QFETCH(QPoint, window);
+        m = mapIndex(map.toUtf8().constData());
+        s = frame(1920, 1080, 420, 0, 1080);
+        s.furniture = true;
+        s.storm = ring(s, m, {closed, cu, cv});
+        s.next = ring(s, m, {next, nu, nv});
+        const cv::Rect hole(window.x(), window.y(), 1288, 754), square(420, 0, 1080, 1080);
+        hidden = double((hole & square).area()) / square.area();
+        d = detector_->detect(withHole(synthetic::paint(s, tile(m)), hole));
+    }
+    void ringsAreReadAroundAHiddenPart_data() {
+        hiddenColumns();
+        QTest::newRow("e-district, the lower left") << "E-DISTRICT" << 1 << .455 << .550 << 2 << .495 << .563 << QPoint(204, 574);
+        QTest::newRow("olympus, the right side") << "OLYMPUS" << 3 << .454 << .578 << 4 << .452 << .587 << QPoint(904, 356);
+        QTest::newRow("broken moon, the lower left") << "BROKEN MOON" << 1 << .591 << .598 << 2 << .557 << .611 << QPoint(-96, 620);
+        QTest::newRow("storm point, the bottom") << "STORM POINT" << 3 << .484 << .515 << 4 << .515 << .527 << QPoint(37, 574);
+        QTest::newRow("world's edge, the left side") << "WORLD'S EDGE" << 2 << .443 << .505 << 3 << .458 << .467 << QPoint(-420, 266);
+    }
+    void ringsAreReadAroundAHiddenPart() {
+        Detection d; synthetic::Shot s; int m = -1; double hidden = 0;
+        readBehindAWindow(d, s, m, hidden);
+        QFETCH(int, closed); QFETCH(double, cu); QFETCH(double, cv); QFETCH(int, next); QFETCH(double, nu); QFETCH(double, nv);
+        QCOMPARE(d.mapIndex, m);
+        QVERIFY2(std::abs(d.hidden - hidden) < .03, qPrintable(QString("%1 of the map is hidden, not %2").arg(hidden).arg(d.hidden)));
+        QVERIFY2(d.rings.size() == 2, qPrintable(listed(d)));
+        checkRing(d, m, s, {closed, cu, cv}, true, 40);
+        checkRing(d, m, s, {next, nu, nv}, false, 40);
+    }
+    void noRingIsMadeUpWhereTheMapIsHidden_data() {
+        hiddenColumns();
+        QTest::newRow("e-district, the upper left") << "E-DISTRICT" << 2 << .407 << .454 << 3 << .396 << .445 << QPoint(-163, -122);
+        QTest::newRow("e-district, most of it") << "E-DISTRICT" << 3 << .529 << .437 << 4 << .529 << .395 << QPoint(578, 202);
+        QTest::newRow("olympus, the right half") << "OLYMPUS" << 2 << .510 << .421 << 3 << .503 << .419 << QPoint(681, 38);
+        QTest::newRow("broken moon, the right half") << "BROKEN MOON" << 1 << .573 << .437 << 2 << .516 << .549 << QPoint(705, 58);
+        QTest::newRow("broken moon, so that Rings 2 and 3 look like 3 and 4") << "BROKEN MOON" << 2 << .550 << .550 << 3 << .560 << .530 << QPoint(-200, 480);
+        QTest::newRow("storm point, the lower half") << "STORM POINT" << 2 << .467 << .474 << 3 << .411 << .455 << QPoint(-68, 275);
+        QTest::newRow("world's edge, all but its edges") << "WORLD'S EDGE" << 3 << .445 << .502 << 4 << .443 << .494 << QPoint(54, 74);
+        // an arc of one ring taken for another ring
+        QTest::newRow("e-district, an arc of Ring 2 as Ring 3") << "E-DISTRICT" << 2 << .442 << .548 << 3 << .416 << .554 << QPoint(657, 508);
+        QTest::newRow("storm point, an arc of Ring 1 as Ring 3") << "STORM POINT" << 1 << .402 << .529 << 2 << .447 << .618 << QPoint(-174, 286);
+        QTest::newRow("olympus, an arc of Ring 1 as Ring 2") << "OLYMPUS" << 1 << .580 << .418 << 2 << .601 << .334 << QPoint(902, 195);
+        QTest::newRow("storm point, a faint arc as Ring 2") << "STORM POINT" << 1 << .479 << .541 << 2 << .481 << .621 << QPoint(150, 519);
+    }
+    void noRingIsMadeUpWhereTheMapIsHidden() {
+        Detection d; synthetic::Shot s; int m = -1; double hidden = 0;
+        readBehindAWindow(d, s, m, hidden);
+        QFETCH(int, closed); QFETCH(double, cu); QFETCH(double, cv); QFETCH(int, next); QFETCH(double, nu); QFETCH(double, nv);
+        QVERIFY2(!d.found() || d.mapIndex == m, qPrintable(QString("took it for map %1").arg(d.mapIndex)));   // too little of it may be left to know it by
+        for (const DetectedRing& r : d.rings) {                             // whatever is read is a ring that was painted
+            const bool painted = (r.n == closed && meters(m, r.u - cu, r.v - cv) < 60) || (r.n == next && meters(m, r.u - nu, r.v - nv) < 60);
+            QVERIFY2(painted, qPrintable(listed(d)));
+        }
+    }
+    void aRingWithAHiddenPartIsNotTheNewestByItself_data() {
+        hiddenColumns();
+        QTest::newRow("storm point") << "STORM POINT" << 3 << .407 << .525 << 4 << .435 << .544 << QPoint(865, 4);
+        QTest::newRow("broken moon") << "BROKEN MOON" << 2 << .573 << .513 << 3 << .567 << .560 << QPoint(987, 436);
+        QTest::newRow("world's edge") << "WORLD'S EDGE" << 2 << .584 << .431 << 3 << .582 << .433 << QPoint(583, 428);
+    }
+    void aRingWithAHiddenPartIsNotTheNewestByItself() {
+        // the closed ring can be made out, but the one drawn inside it is behind the window: both are read, or none
+        Detection d; synthetic::Shot s; int m = -1; double hidden = 0;
+        readBehindAWindow(d, s, m, hidden);
+        QFETCH(int, next);
+        QCOMPARE(d.mapIndex, m);
+        QVERIFY2(d.rings.empty() || ringNumber(d, next), qPrintable(listed(d)));
+    }
+    void aSingleRingThatShowsInFullIsRead() {
+        // the window is in front of another part of the map
+        const int m = mapIndex("E-DISTRICT");
+        const cv::Rect window(1130, 300, 1288, 754);
+        synthetic::Shot s = frame(1920, 1080, 420, 0, 1080);
+        s.furniture = true;
+        s.storm = ring(s, m, {3, .36, .47});                                // closed, and no other ring yet
+        const Detection closed = detector_->detect(withHole(synthetic::paint(s, tile(m)), window));
+        QVERIFY2(closed.rings.size() == 1, qPrintable(listed(closed)));
+        checkRing(closed, m, s, {3, .36, .47}, true, 40);
+        s.next = ring(s, m, {2, .35, .48});
+        s.storm = ring(s, m, {1, .36, .47});                                // closing in on Ring 2: the size of no ring
+        s.storm.r2 = (s.storm.r2 + 2 * s.next.r2) / 3;
+        const Detection closing = detector_->detect(withHole(synthetic::paint(s, tile(m)), window));
+        QVERIFY2(closing.rings.size() == 1, qPrintable(listed(closing)));
+        checkRing(closing, m, s, {2, .35, .48}, false, 40);
+        QVERIFY(closed.hidden > .2 && closing.hidden > .2);
+    }
+    void withoutTransparentPartsNothingIsHidden() {
+        const int m = mapIndex("E-DISTRICT");
+        const cv::Mat bgr = synthetic::paint(frame(1280, 720, 280, 0, 720), tile(m));
+        QCOMPARE(detector_->detect(bgr).hidden, 0.0);
+        QCOMPARE(detector_->detect(withHole(bgr, cv::Rect())).hidden, 0.0);
+    }
+    void aPictureThatIsAllHiddenGivesNoMap() {
+        const cv::Mat bgr = synthetic::paint(frame(1280, 720, 280, 0, 720), tile(mapIndex("E-DISTRICT")));
+        QVERIFY(!detector_->detect(withHole(bgr, cv::Rect(0, 0, 1280, 720))).found());
+    }
+    void theMiddleOfARingLiesOnTheMap_data() {
+        QTest::addColumn<QString>("map");
+        for (const char* name : {"E-DISTRICT", "OLYMPUS", "STORM POINT", "WORLD'S EDGE"}) QTest::newRow(name) << name;
+    }
+    void theMiddleOfARingLiesOnTheMap() {
+        // the storm covers the whole map, which ends short of the edges of the screen: no ring is to be seen
+        QFETCH(QString, map);
+        const int m = mapIndex(map.toUtf8().constData());
+        synthetic::Shot s = frame(1920, 1080, 460, 40, 1000);
+        s.furniture = true;
+        s.storm.on = true;
+        s.storm.cx2 = s.storm.cy2 = -20000;
+        const Detection d = detector_->detect(synthetic::paint(s, tile(m)));
+        QCOMPARE(d.mapIndex, m);
+        for (const DetectedRing& r : d.rings) QVERIFY2(r.u >= 0 && r.u <= 1 && r.v >= 0 && r.v <= 1, qPrintable(listed(d)));
     }
 
     // ---- Pictures without a map

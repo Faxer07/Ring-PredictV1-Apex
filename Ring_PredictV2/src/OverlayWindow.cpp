@@ -120,8 +120,14 @@ void OverlayWindow::applyNative() {
     else if (style & WS_EX_LAYERED) style |= WS_EX_TRANSPARENT;
     if (style != before) SetWindowLongPtrW(window, GWL_EXSTYLE, style);
     SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    excluded_ = SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE) != 0;
+    DWORD affinity = 0;                            // read back: what counts is what the system made of it
+    excluded_ = canExcludeFromCapture(QOperatingSystemVersion::current()) && SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE)
+             && GetWindowDisplayAffinity(window, &affinity) && affinity == WDA_EXCLUDEFROMCAPTURE;
 #endif
+}
+
+bool OverlayWindow::canExcludeFromCapture(const QOperatingSystemVersion& system) {
+    return system.type() == QOperatingSystemVersion::Windows && system >= QOperatingSystemVersion(QOperatingSystemVersion::Windows, 10, 0, 19041);
 }
 
 void OverlayWindow::applyOpacity() {
@@ -356,7 +362,14 @@ void OverlayWindow::paintEvent(QPaintEvent*) {
     }
     y += 26 * s;
 
-    const double footHeight = v.foot.isEmpty() ? 0 : 30 * s, bottom = H - 8 * s;
+    // Two lines are kept for a message; a longer one takes the room it needs, and the lower spots make way
+    const double bottom = H - 8 * s, footIndent = v.footIsProblem ? 9 * s : 0;
+    double footHeight = 0;
+    if (!v.foot.isEmpty()) {
+        const QRectF room(0, 0, inner - footIndent, bottom - y);
+        const double needs = QFontMetricsF(Theme::font(small)).boundingRect(room, Qt::AlignLeft | Qt::TextWordWrap, v.foot).height();
+        footHeight = std::min(std::max(30 * s, needs), room.height());
+    }
     if (v.hasSpot) {
         // The best spot: how likely, and where
         rank(QRectF(pad, y + 11 * s, 22 * s, 22 * s), 1);
@@ -395,12 +408,8 @@ void OverlayWindow::paintEvent(QPaintEvent*) {
     // A message about a capture, or how sure the last reading is
     if (!v.foot.isEmpty()) {
         const QRectF box(pad, bottom - footHeight, inner, footHeight);
-        double left = 0;
-        if (v.footIsProblem) {
-            p.fillRect(QRectF(box.left(), box.top() + 2 * s, 3 * s, box.height() - 2 * s), t.accent);
-            left = 9 * s;
-        }
-        words(box.adjusted(left, 0, 0, 0), v.foot, small, false, v.footIsProblem ? t.text : t.textSecondary, Qt::AlignLeft | Qt::AlignBottom | Qt::TextWordWrap);
+        if (v.footIsProblem) p.fillRect(QRectF(box.left(), box.top() + 2 * s, 3 * s, box.height() - 2 * s), t.accent);
+        words(box.adjusted(footIndent, 0, 0, 0), v.foot, small, false, v.footIsProblem ? t.text : t.textSecondary, Qt::AlignLeft | Qt::AlignBottom | Qt::TextWordWrap);
     }
 
     // The corner to resize by

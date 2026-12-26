@@ -3,8 +3,11 @@
 
 #include <QAbstractButton>
 #include <QApplication>
+#include <QCursor>
 #include <QLabel>
 #include <QRegularExpression>
+#include <QScrollArea>
+#include <QScrollBar>
 
 #include "GameState.h"
 #include "MapPictures.h"
@@ -215,6 +218,56 @@ private slots:
         QSignalSpy chosen(page.get(), &MapsPage::poiChosen);            // the new cards are wired like the first ones
         QTest::mouseClick(page->card("OLYMPUS")->rows()[0], Qt::LeftButton);
         QCOMPARE(chosen.count(), 1);
+    }
+
+    void newDataLeavesThePageAndTheKeyboardWhereTheyWere() {
+        auto page = maps({1000, 500});
+        page->activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(page.get()));
+        QTest::mouseClick(page->card("OLYMPUS")->header(), Qt::LeftButton);                   // open, and with the keyboard
+        QScrollBar* bar = page->findChild<QScrollArea*>()->verticalScrollBar();
+        QTRY_VERIFY(bar->maximum() > 200);
+        bar->setValue(80);
+        page->setData(withPlaceholders());                                                    // the file was edited while the page shows
+        QTest::qWait(50);
+        QCOMPARE(bar->value(), 80);
+        QCOMPARE(QApplication::focusWidget(), page->card("OLYMPUS")->header());
+        page->card("E-DISTRICT")->setExpanded(true);
+        page->card("E-DISTRICT")->rows()[3]->setFocus(Qt::TabFocusReason);
+        page->setData(data_);
+        QTest::qWait(50);
+        QCOMPARE(QApplication::focusWidget(), page->card("E-DISTRICT")->rows()[3]);
+        QCOMPARE(bar->value(), 80);
+    }
+    void newDataLightsOnlyWhatIsUnderTheMouse() {
+        auto page = maps({1000, 500});
+        page->card("E-DISTRICT")->setExpanded(true);
+        QTest::qWait(20);
+        QScrollBar* bar = page->findChild<QScrollArea*>()->verticalScrollBar();
+        bar->setValue(120);
+        for (const int down : {60, 170, 290, 440}) {
+            const QPoint mouse(300, down);
+            const auto inPlace = [&] { return (QCursor::pos() - page->mapToGlobal(mouse)).manhattanLength() <= 2; };
+            QStringList wrong;
+            bool undisturbed = false;                                    // on a desktop, something else may move the mouse meanwhile: then once more
+            for (int attempt = 0; attempt < 20 && !undisturbed; attempt++) {
+                QTest::mouseMove(page.get(), mouse);
+                QTest::qWait(20);
+                undisturbed = inPlace();
+                page->setData(down % 20 ? withPlaceholders() : data_);
+                QTest::qWait(50);
+                wrong.clear();
+                for (MapCard* c : page->cards()) {
+                    QList<QAbstractButton*> lines{c->header()};
+                    for (PoiRow* row : c->rows()) lines << row;
+                    for (QAbstractButton* line : lines)
+                        if (line->underMouse() != (line->isVisible() && line->rect().contains(line->mapFrom(page.get(), mouse)))) wrong << line->text();
+                }
+                undisturbed = undisturbed && inPlace();
+            }
+            QVERIFY2(undisturbed, "Something else keeps moving the mouse pointer.");
+            QVERIFY2(wrong.isEmpty(), qPrintable(QString("%1, with the mouse at %2").arg(wrong.join(", ")).arg(down)));
+        }
     }
 
     void withoutMapsThePageSaysHowToGetThemBack() {

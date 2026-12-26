@@ -11,6 +11,7 @@
 #include <QPalette>
 #include <QPixmap>
 #include <QRegularExpression>
+#include <QStyleFactory>
 
 namespace rp {
 
@@ -173,6 +174,8 @@ void Theme::install(QApplication& app) { install(app, load()); }
 void Theme::install(QApplication& app, const Theme& theme) {
     installed() = theme;
     loadFonts();
+    // One style on every system. Windows' own paints the chosen row of a list in a blue of its own, whatever the palette says.
+    app.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
     const ThemeColors& c = theme.colors();
     QPalette p;
     p.setColor(QPalette::Window, c.background);

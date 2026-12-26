@@ -669,6 +669,7 @@ void Slider::mouseMoveEvent(QMouseEvent* e) {
     if (e->buttons().testFlag(Qt::LeftButton) && isSliderDown()) { follow(e->position().toPoint()); e->accept(); return; }
     QSlider::mouseMoveEvent(e);
 }
+void Slider::wheelEvent(QWheelEvent* e) { e->ignore(); }
 
 void Slider::paintEvent(QPaintEvent*) {
     QPainter p(this);
@@ -688,6 +689,7 @@ ComboBox::ComboBox(QWidget* parent) : QComboBox(parent) {
     setFont(Theme::font(15, true));
     view()->setFont(Theme::font(15));
     setAttribute(Qt::WA_Hover);
+    setFocusPolicy(Qt::StrongFocus);                                 // by default the wheel would give it the keyboard
     setCursor(Qt::PointingHandCursor);
     setSizeAdjustPolicy(QComboBox::AdjustToContents);
 }
@@ -699,6 +701,7 @@ QSize ComboBox::sizeHint() const {
 }
 QSize ComboBox::minimumSizeHint() const { return {std::min(sizeHint().width(), 120), 40}; }
 void ComboBox::mousePressEvent(QMouseEvent* e) { forgetKeyboardFocus(this); QComboBox::mousePressEvent(e); }
+void ComboBox::wheelEvent(QWheelEvent* e) { e->ignore(); }
 void ComboBox::paintEvent(QPaintEvent*) {
     QPainter p(this);
     const ThemeColors& t = colors();

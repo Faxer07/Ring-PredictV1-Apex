@@ -6,6 +6,7 @@
 // is not read, hooked or written to.
 #pragma once
 
+#include <QOperatingSystemVersion>
 #include <QStringList>
 #include <QTimer>
 #include <QWidget>
@@ -43,6 +44,9 @@ public:
     void setConcealed(bool on);
     // True when the system leaves this window out of screen captures by itself (Windows 10 2004 and later)
     bool isExcludedFromCapture() const { return excluded_; }
+    // Whether a system can do that. Windows 10 before version 2004 accepts the request too, but then shows the window
+    // as a black box in every capture.
+    static bool canExcludeFromCapture(const QOperatingSystemVersion& system);
 
     QStringList lines() const;         // everything it says, top to bottom
     double scale() const;              // 1 at the first size; the text grows and shrinks with the window

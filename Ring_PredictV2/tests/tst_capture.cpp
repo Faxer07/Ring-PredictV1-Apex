@@ -145,20 +145,56 @@ private slots:
         QCOMPARE(read.source, ScreenRead::Source::Screen);
     }
 
-    void theAppsOwnWindowsAreBlankedOutOfACapture() {
+    void theAppsOwnWindowsAreCutOutOfACapture() {
         // a screen 400 by 200 points at 2 pixels a point, standing right of another screen
         QImage screen(800, 400, QImage::Format_RGB32);
         screen.fill(Qt::white);
         const QImage out = blankOut(screen, QRect(1000, 0, 400, 200), 2.0, {QRect(1100, 50, 100, 60), QRect(0, 0, 500, 500)});
         QCOMPARE(out.size(), screen.size());
-        QCOMPARE(out.pixelColor(200 + 5, 100 + 5), QColor(Qt::black));        // inside the window: (1100-1000)*2, 50*2
-        QCOMPARE(out.pixelColor(399, 219), QColor(Qt::black));
+        QCOMPARE(out.pixelColor(200 + 5, 100 + 5).alpha(), 0);                // inside the window: (1100-1000)*2, 50*2
+        QCOMPARE(out.pixelColor(399, 219).alpha(), 0);
         QCOMPARE(out.pixelColor(190, 110), QColor(Qt::white));                // left of it
         QCOMPARE(out.pixelColor(410, 110), QColor(Qt::white));                // right of it
         QCOMPARE(out.pixelColor(300, 90), QColor(Qt::white));                 // above it
         QCOMPARE(out.pixelColor(300, 230), QColor(Qt::white));                // below it
         QCOMPARE(out.pixelColor(2, 2), QColor(Qt::white));                    // the window on the other screen is not here
         QCOMPARE(blankOut(screen, QRect(1000, 0, 400, 200), 2.0, {}), screen);
+    }
+
+    void aRingIsReadAroundTheAppsOwnWindow() {
+        Rig r(*kit_);
+        const QRect screen(0, 0, 1920, 1080), window(204, 574, 1288, 754);    // the window hides 47% of the map, and part of both rings
+        const QImage game = kit_->screen("E-DISTRICT", 1, .455, .550, 2, .495, .563);
+        r.shots.grabScreens = [&](const QList<QRect>& covered) { return QList<QImage>{blankOut(game, screen, 1.0, covered)}; };
+        QVERIFY(r.shots.captureScreens({window}));
+        ScreenRead read = r.wait();
+        for (const bool again : {false, true}) {                              // the second time as the map the user names
+            QCOMPARE(read.again, again);
+            QCOMPARE(read.mapIndex, kit_->map("E-DISTRICT"));
+            const DetectedRing* ring2 = ringNumber(read, 2);
+            QVERIFY(ring2);
+            QVERIFY2(std::abs(ring2->u - .495) < .02 && std::abs(ring2->v - .563) < .02, qPrintable(QString("%1, %2").arg(ring2->u).arg(ring2->v)));
+            QVERIFY2(std::abs(read.hidden - .465) < .03, qPrintable(QString::number(read.hidden)));
+            QCOMPARE(read.panel.pixelColor(read.panel.width() / 2, read.panel.height() - 20), QColor(Qt::black));      // shown as it is: hidden
+            if (again) break;
+            QVERIFY(r.shots.rereadAs(kit_->map("E-DISTRICT")));
+            read = r.wait();
+        }
+    }
+
+    void inAPictureFileTransparencyMeansNothing() {
+        // some programs leave the alpha channel of a screenshot at 0 all over
+        Rig r(*kit_);
+        QImage ghost = ring2_.convertToFormat(QImage::Format_ARGB32);
+        for (int y = 0; y < ghost.height(); y++) {
+            QRgb* line = reinterpret_cast<QRgb*>(ghost.scanLine(y));
+            for (int x = 0; x < ghost.width(); x++) line[x] &= 0x00ffffff;
+        }
+        QVERIFY(r.shots.readImage(ghost));
+        const ScreenRead read = r.wait();
+        QCOMPARE(read.mapIndex, kit_->map("E-DISTRICT"));
+        QVERIFY(ringNumber(read, 2));
+        QCOMPARE(read.hidden, 0.0);
     }
 
     // ---- Which parts of this app's windows are on the screen

@@ -6,11 +6,38 @@
 #include <QFontInfo>
 #include <QIcon>
 #include <QImageReader>
+#include <QLabel>
+#include <QListView>
+#include <QMenu>
+#include <QPainter>
+#include <QProxyStyle>
 #include <QRegularExpression>
+#include <QToolTip>
 
 #include "Theme.h"
+#include "Widgets.h"
 
 using namespace rp;
+
+namespace {
+
+// Stands in for what Windows brings along: a style that paints the chosen row of a list in the system's blue, no
+// matter what color the app asked for
+class SystemStyle : public QProxyStyle {
+public:
+    SystemStyle() : QProxyStyle(QStringLiteral("Windows")) {}
+    void drawPrimitive(PrimitiveElement element, const QStyleOption* option, QPainter* painter, const QWidget* widget) const override {
+        if (element == PE_PanelItemViewItem && (option->state & State_Selected)) painter->fillRect(option->rect, QColor("#0F2F4E"));
+        else QProxyStyle::drawPrimitive(element, option, painter, widget);
+    }
+};
+
+// ... and fonts of its own for menus and tips, which the font of the app does not replace
+void bringSystemFonts() {
+    for (const char* widget : {"QMenu", "QTipLabel"}) QApplication::setFont(QFont(QStringLiteral("DejaVu Serif"), 9), widget);
+}
+
+} // namespace
 
 class TestTheme : public QObject {
     Q_OBJECT
@@ -205,6 +232,54 @@ private slots:
         }
         QVERIFY(files > 10);
         QVERIFY(colors > 10);
+    }
+
+    void theChosenRowOfAListIsRedOnEverySystem() {
+        QApplication::setStyle(new SystemStyle);
+        Theme::install(*qApp);
+        ComboBox box;
+        box.addItems({"E-DISTRICT", "OLYMPUS", "BROKEN MOON"});
+        box.setCurrentIndex(1);
+        box.move(300, 200);
+        box.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&box));
+        box.showPopup();
+        QAbstractItemView* list = box.view();
+        QVERIFY(QTest::qWaitForWindowExposed(list->window()));
+        const QImage shot = list->viewport()->grab().toImage();
+        const auto color = [&](int row) {                    // in the free part of the row, right of the name
+            return shot.pixelColor(shot.width() - 9, list->visualRect(box.model()->index(row, 0)).center().y());
+        };
+        QCOMPARE(color(1), colors().accent);
+        QCOMPARE(color(0), colors().background);
+        box.hidePopup();
+    }
+
+    void menusAndTipsAreSetInTheAppsTypefaceOnEverySystem() {
+        const auto check = [] {
+            QWidget page;
+            page.move(300, 200);
+            page.resize(200, 100);
+            page.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&page));
+            QMenu menu(&page);
+            menu.addAction("Done");
+            menu.ensurePolished();
+            QCOMPARE(QFontInfo(menu.font()).family(), QString("Cousine"));
+            QCOMPARE(QFontInfo(menu.font()).pixelSize(), 15);
+            QToolTip::showText(QPoint(350, 250), "ENERGY BANK: 48% OF THE ODDS", &page);
+            QWidget* tip = nullptr;
+            for (QWidget* w : QApplication::topLevelWidgets()) if (w->inherits("QTipLabel") && w->isVisible()) tip = w;
+            QVERIFY(tip);
+            QCOMPARE(QFontInfo(tip->font()).family(), QString("Cousine"));
+            QCOMPARE(QFontInfo(tip->font()).pixelSize(), 15);
+            QToolTip::hideText();
+        };
+        bringSystemFonts();
+        Theme::install(*qApp);
+        check();
+        bringSystemFonts();                        // Windows hands them out again when its light or dark mode changes
+        check();
     }
 
     void theAppWearsTheTheme() {

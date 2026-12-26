@@ -13,6 +13,10 @@
 #include "SettingsManager.h"
 #include "Theme.h"
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
 using namespace rp;
 
 namespace {
@@ -333,6 +337,26 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!r.overlay->lines().contains(message), 3000);
     }
 
+    void aLongMessageIsShownWithItsBeginning_data() {
+        QTest::addColumn<bool>("odds"); QTest::addColumn<QSize>("size");
+        QTest::newRow("under the odds") << true << kOverlaySize;
+        QTest::newRow("before a ring is placed") << false << kOverlaySize;
+        QTest::newRow("at the smallest size") << true << kOverlayMinimum;
+    }
+    void aLongMessageIsShownWithItsBeginning() {
+        // the name of a map the user added can make a message three lines long
+        QFETCH(bool, odds); QFETCH(QSize, size);
+        Rig r(data_);
+        if (odds) r.state.placeRing(2, 1534.6, 947.1);
+        r.show();
+        r.overlay->resize(size);
+        const QString rest = " AFTER DARK, BUT NO RING FOUND. MOVE RING PREDICTOR'S WINDOW OFF THE MAP AND READ IT AGAIN, OR TAP THE MAP TO PLACE IT.";
+        r.overlay->say("KINGS CANYON" + rest, true);
+        const QImage one = r.overlay->grab().toImage();
+        r.overlay->say("KINGS GARDEN" + rest, true);
+        QVERIFY(r.overlay->grab().toImage() != one);                 // two names, two pictures: the first words can be read
+    }
+
     void aNoteStaysUntilItIsTakenAway() {
         Rig r(data_);
         r.state.placeRing(2, 1534.6, 947.1);
@@ -354,9 +378,34 @@ private slots:
         QVERIFY(r.overlay->isVisible());
         r.overlay->setConcealed(false);
         QVERIFY(qAbs(r.overlay->windowOpacity() - .70) < .01);
-#ifndef Q_OS_WIN
-        QVERIFY(!r.overlay->isExcludedFromCapture());                 // only Windows can leave a window out of a capture
+    }
+
+    void onlyNewerWindowsLeavesItOutOfCaptures_data() {
+        QTest::addColumn<int>("major"); QTest::addColumn<int>("minor"); QTest::addColumn<int>("build"); QTest::addColumn<bool>("can");
+        QTest::newRow("Windows 8.1") << 6 << 3 << 9600 << false;
+        QTest::newRow("Windows 10, version 1809") << 10 << 0 << 17763 << false;
+        QTest::newRow("Windows 10, version 1909") << 10 << 0 << 18363 << false;
+        QTest::newRow("Windows 10, version 2004") << 10 << 0 << 19041 << true;
+        QTest::newRow("Windows 11") << 10 << 0 << 22000 << true;
+    }
+    void onlyNewerWindowsLeavesItOutOfCaptures() {
+        QFETCH(int, major); QFETCH(int, minor); QFETCH(int, build);
+        QTEST(OverlayWindow::canExcludeFromCapture(QOperatingSystemVersion(QOperatingSystemVersion::Windows, major, minor, build)), "can");
+    }
+
+    void itCountsAsLeftOutOfCapturesOnlyWhenTheSystemConfirmsIt() {
+        // otherwise nobody makes it step aside, and it ends up in the picture that is read
+        Rig r(data_);
+        r.show();
+        bool confirmed = false;
+#ifdef Q_OS_WIN
+        if (QGuiApplication::platformName() == QLatin1String("windows")) {
+            DWORD affinity = 0;
+            QVERIFY(GetWindowDisplayAffinity(HWND(r.overlay->winId()), &affinity));
+            confirmed = affinity == 0x11;                             // WDA_EXCLUDEFROMCAPTURE
+        }
 #endif
+        QCOMPARE(r.overlay->isExcludedFromCapture(), confirmed);
     }
 
     void itIsBlackWithARedFrameWhiteWordsAndNoYellow() {
