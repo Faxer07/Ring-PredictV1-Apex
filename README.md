@@ -2,6 +2,12 @@
 This is my first iteration of Ring Predict; this is an extremely basic build, but the basics of what it does are to grab publicly known ring data and detect the top 3 most likely ring locations; this build was made in a couple of hours, and I am planning on making a more complex build. I go into more detail on how it works in the README.
 Apex Legends ring placement
 
+
+Ring_predictV1\dist\Ring_predict-win32-x64\Ring_Predict.exe
+
+
+
+
 Apex Legends works its rings backward. It picks the point at which the match will end and then draws each larger ring around the smaller one so the first ring you see is in fact the last one it's chosen. Right near the edge of the playable area each of the larger rings is also being pushed back towards a fixed point on the map which I refer to as O.
 
 Respawn haven't published this rule. I worked it out from 942 pro matches played between April and November 2026 and then verified it on games it hadn't seen.
