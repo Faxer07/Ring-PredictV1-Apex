@@ -87,6 +87,19 @@ private slots:
         QCOMPARE(d.stat("TEST MAP", 2, "Alpha")->sampleSize, 4022);
         QVERIFY(d.gamesFor("TEST MAP") == nullptr);
     }
+    void everyShippedMapNamesItsPicturesAndTheFilesExist() {
+        const DataSet d = shippedData();
+        for (const MapInfo& m : d.maps) {
+            QVERIFY2(QFile::exists(QStringLiteral(RP_IMAGES_DIR "/") + QString::fromStdString(m.image)), m.image.c_str());
+            QVERIFY2(m.matchImage != m.image, m.name.c_str());   // the picture screenshots are compared with is its own file
+            QVERIFY2(QFile::exists(QStringLiteral(RP_IMAGES_DIR "/") + QString::fromStdString(m.matchImage)), m.matchImage.c_str());
+        }
+    }
+    void withoutAMatchPictureScreenshotsAreComparedWithTheMapPicture() {
+        const DataSet d = parseDataSet(R"([{"name": "A", "image": "a.png", "pois": []}, {"name": "B", "pois": []}])", "[]", "");
+        QCOMPARE(d.maps[0].matchImage, std::string("a.png"));
+        QCOMPARE(d.maps[1].matchImage, std::string());
+    }
     void mapWithoutMetadataGetsMarkedPlaceholderGeometry() {
         const DataSet d = parseDataSet(kMaps, kStats, "");
         const MapInfo& m = d.maps[0];

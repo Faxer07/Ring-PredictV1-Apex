@@ -86,6 +86,7 @@ std::vector<MapInfo> readMaps(const json& root) {
         if (!seen.insert(m.name).second) throw DataError(kMapsFile, "the map " + inQuotes(m.name) + " is listed twice");
 
         if (j.contains("image")) m.image = text(j, "image", kMapsFile, where);
+        m.matchImage = j.contains("matchImage") ? text(j, "matchImage", kMapsFile, where) : m.image;
         if (j.contains("background")) m.background = text(j, "background", kMapsFile, where);
         if (j.contains("note") && j["note"].is_string()) m.note = j["note"].get<std::string>();
 

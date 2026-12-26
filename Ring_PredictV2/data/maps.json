@@ -2,6 +2,7 @@
   {
     "name": "E-DISTRICT",
     "image": "map-e-district.webp",
+    "matchImage": "match-e-district.webp",
     "background": "#1f2143",
     "sizeMeters": 2192.274,
     "ringRadiiMeters": [673.1, 330.2, 203.2, 101.6, 50.8],
@@ -140,6 +141,7 @@
   {
     "name": "OLYMPUS",
     "image": "map-olympus.webp",
+    "matchImage": "match-olympus.webp",
     "background": "#456b90",
     "sizeMeters": 2289.2,
     "ringRadiiMeters": [558.8, 330.2, 203.2, 101.6, 50.8],
@@ -290,6 +292,7 @@
   {
     "name": "BROKEN MOON",
     "image": "map-broken-moon.webp",
+    "matchImage": "match-broken-moon.webp",
     "background": "#33596a",
     "sizeMeters": 2191.41,
     "ringRadiiMeters": [673.1, 304.8, 190.5, 88.9, 50.8],
@@ -430,6 +433,7 @@
   {
     "name": "STORM POINT",
     "image": "map-storm-point.webp",
+    "matchImage": "match-storm-point.webp",
     "background": "#182f41",
     "sizeMeters": 2590.8,
     "ringRadiiMeters": [787.4, 381, 203.2, 101.6, 50.8],
@@ -586,6 +590,7 @@
   {
     "name": "WORLD'S EDGE",
     "image": "map-worlds-edge.webp",
+    "matchImage": "match-worlds-edge.webp",
     "background": "#2e3843",
     "sizeMeters": 2286,
     "ringRadiiMeters": [673.1, 330.2, 203.2, 101.6, 50.8],

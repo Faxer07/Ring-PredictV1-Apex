@@ -46,6 +46,10 @@ target_link_libraries(ringcore PUBLIC Qt6::Core nlohmann_json::nlohmann_json)
 qt_add_resources(ringcore "defaults" PREFIX "/defaults" BASE data
   FILES data/maps.json data/zoneStats.json data/recordedGames.json)
 
+# ---- ringvision: reading screenshots. Kept apart so the data and the math build without OpenCV.
+add_library(ringvision STATIC src/MapDetector.cpp src/MapDetector.h)
+target_link_libraries(ringvision PUBLIC ringcore ${OpenCV_LIBS})
+
 if(RP_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)

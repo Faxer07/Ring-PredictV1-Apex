@@ -21,6 +21,7 @@ A list of maps. Only `name` and `pois` are required.
 | `pois[].x`, `pois[].y` | Where the name is written on the map. **Placeholder: `0` and `0`** (with no outline) means "not known yet"; the app lists the location but leaves it off the map. |
 | `pois[].outline` | Optional list of `[x, y]` corners: the ground that counts as this location. Without it the location is a 110 m disc around its point. |
 | `image` | Picture file. Looked up in this folder first, then among the built-in pictures. Without one the map is drawn as a plain panel. |
+| `matchImage` | The map as the game draws it, which screenshots are compared with. Same lookup as `image`, which is used when this is left out. Without either, screenshots of this map are not recognized. |
 | `sizeMeters` | Width of the map picture. |
 | `ringRadiiMeters` | Radius of Rings 1 to 5. |
 | `otherRingRadiiMeters` | Other ring sizes that can show up in screenshots (older seasons). |

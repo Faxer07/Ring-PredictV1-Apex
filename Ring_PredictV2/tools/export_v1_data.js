@@ -73,6 +73,7 @@ for (const m of MAPS) {
   maps.push({
     name,
     image: `map-${fileId(m.name)}.webp`,
+    matchImage: `match-${fileId(m.name)}.webp`,
     background: m.look.sea,
     sizeMeters: round(size, 3),
     ringRadiiMeters: r,
