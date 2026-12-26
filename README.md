@@ -3,7 +3,7 @@ This is my first iteration of Ring Predict; this is an extremely basic build, bu
 Apex Legends ring placement
 
 
-Ring_predictV1\dist\Ring_predict-win32-x64\Ring_Predict.exe
+Upload a photo or drag the zone to the correct spot; you can see the zone with 95% accuracy
 
 
 
