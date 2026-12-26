@@ -5,6 +5,8 @@
 
 #include <QLocale>
 
+#include "PoiStats.h"
+
 namespace rp {
 
 namespace {
@@ -16,12 +18,7 @@ const double kClashTolerance = 25.0;
 const int kUndoSteps = 40;
 const int kHistogramBars = 6;
 
-const char* const kSides[8] = {"EAST", "SOUTH-EAST", "SOUTH", "SOUTH-WEST", "WEST", "NORTH-WEST", "NORTH", "NORTH-EAST"};
-// The compass point from one place toward another (y grows downward on the map)
-QString sideOf(double fromX, double fromY, double toX, double toY) {
-    const int turn = int(std::lround(std::atan2(toY - fromY, toX - fromX) / (kPi / 4)));
-    return QString::fromLatin1(kSides[(turn + 8) % 8]);
-}
+QString sideOf(double fromX, double fromY, double toX, double toY) { return QString::fromStdString(compassSide(fromX, fromY, toX, toY)); }
 QString upper(const std::string& s) { return QString::fromStdString(s).toUpper(); }
 
 // A point in words, for use inside a sentence: "AT BEAN", "BESIDE BEAN" or "BETWEEN BEAN AND THE PYLON"

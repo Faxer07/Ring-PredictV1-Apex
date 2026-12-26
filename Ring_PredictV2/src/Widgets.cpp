@@ -1,12 +1,14 @@
 #include "Widgets.h"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 
 #include <QAbstractItemView>
 #include <QAccessible>
 #include <QFontMetricsF>
 #include <QHelpEvent>
+#include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -119,6 +121,68 @@ int FlowLayout::place(const QRect& rect, bool move) const {
         row = std::max(row, size.height());
     }
     return y + row - rect.top() + m.bottom();
+}
+
+// ---- ColumnsLayout
+
+ColumnsLayout::ColumnsLayout(QWidget* parent, int leastColumn, int across, int down) : QLayout(parent), least_(leastColumn), across_(across), down_(down) {
+    setContentsMargins(0, 0, 0, 0);
+}
+ColumnsLayout::~ColumnsLayout() { while (QLayoutItem* item = takeAt(0)) delete item; }
+void ColumnsLayout::addItem(QLayoutItem* item) { items_.append(item); }
+QLayoutItem* ColumnsLayout::takeAt(int index) { return index >= 0 && index < items_.size() ? items_.takeAt(index) : nullptr; }
+void ColumnsLayout::setGeometry(const QRect& rect) { QLayout::setGeometry(rect); place(rect, true); }
+int ColumnsLayout::columnsFor(int width) const {
+    int shown = 0;
+    for (const QLayoutItem* item : items_) shown += !item->isEmpty();
+    const QMargins m = contentsMargins();
+    const int fit = (width - m.left() - m.right() + across_) / std::max(1, least_ + across_);
+    return std::max(1, std::min({fit, std::max(1, shown), most_ > 0 ? most_ : INT_MAX}));
+}
+QSize ColumnsLayout::sizeHint() const {
+    const QMargins m = contentsMargins();
+    const int width = least_ + m.left() + m.right();
+    return {width, heightForWidth(width)};
+}
+QSize ColumnsLayout::minimumSize() const {
+    int wide = 0, tall = 0;
+    for (const QLayoutItem* item : items_) {
+        if (item->isEmpty()) continue;
+        wide = std::max(wide, item->minimumSize().width());
+        tall = std::max(tall, item->minimumSize().height());
+    }
+    const QMargins m = contentsMargins();
+    return {wide + m.left() + m.right(), tall + m.top() + m.bottom()};
+}
+int ColumnsLayout::place(const QRect& rect, bool move) const {
+    const QMargins m = contentsMargins();
+    const QRect inside = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom());
+    QList<QLayoutItem*> shown;
+    for (QLayoutItem* item : items_) if (!item->isEmpty()) shown << item;
+    if (shown.isEmpty()) return m.top() + m.bottom();
+    const int columns = columnsFor(rect.width());
+    const int rows = (int(shown.size()) + columns - 1) / columns;
+    const int width = std::max(1, (inside.width() - (columns - 1) * across_) / columns);
+    const auto cell = [&](int index) { return downwards_ ? QPoint(index / rows, index % rows) : QPoint(index % columns, index / columns); };
+    QList<int> tall(rows, 0);
+    for (int i = 0; i < shown.size(); i++) {
+        const QLayoutItem* item = shown[i];
+        const int h = item->hasHeightForWidth() ? item->heightForWidth(width) : item->sizeHint().height();
+        tall[cell(i).y()] = std::max(tall[cell(i).y()], std::max(h, item->minimumSize().height()));
+    }
+    QList<int> top(rows, inside.top());
+    for (int r = 1; r < rows; r++) top[r] = top[r - 1] + tall[r - 1] + down_;
+    if (move) {
+        for (int i = 0; i < shown.size(); i++) {
+            const QPoint at = cell(i);
+            QLayoutItem* item = shown[i];
+            const int h = item->hasHeightForWidth() ? item->heightForWidth(width) : item->sizeHint().height();
+            // an item that cannot stretch keeps its own height at the top of its row
+            const bool stretches = item->expandingDirections() & Qt::Vertical;
+            item->setGeometry(QRect(inside.left() + at.x() * (width + across_), top[at.y()], width, stretches ? tall[at.y()] : std::min(tall[at.y()], std::max(h, item->minimumSize().height()))));
+        }
+    }
+    return top[rows - 1] + tall[rows - 1] - rect.top() + m.bottom();
 }
 
 // ---- Button
@@ -321,8 +385,9 @@ BarChart::BarChart(QWidget* parent) : QWidget(parent) {
     setAccessibleName(QStringLiteral("Odds by location"));
 }
 
-void BarChart::setBars(const QList<Bar>& bars) {
+void BarChart::setBars(const QList<Bar>& bars, int comparison) {
     bars_ = bars;
+    comparison_ = comparison;
     hover_ = -1;
     QStringList said;
     for (int i = 0; i < rows(); i++) said << rowText(i);
@@ -350,6 +415,7 @@ QRectF BarChart::barRect(int row) const {
     return {c.label, row * kRow + (kRow - kBar) / 2.0, length, double(kBar)};
 }
 QString BarChart::rowText(int row) const { return row < 0 || row >= rows() ? QString() : bars_[row].label + ": " + bars_[row].percent; }
+QString BarChart::tipText(int row) const { return row < 0 || row >= rows() ? QString() : unit_.isEmpty() ? rowText(row) : rowText(row) + QLatin1Char(' ') + unit_; }
 int BarChart::rowAt(const QPoint& point) const {
     const int row = point.y() / kRow;
     return point.y() >= 0 && row < rows() && point.x() >= 0 && point.x() < width() ? row : -1;
@@ -368,7 +434,7 @@ bool BarChart::event(QEvent* e) {
         const QHelpEvent* help = static_cast<QHelpEvent*>(e);
         const int row = rowAt(help->pos());
         if (row < 0) { QToolTip::hideText(); e->ignore(); return true; }
-        QToolTip::showText(help->globalPos(), rowText(row) + QStringLiteral(" OF THE ODDS"), this, QRect(0, row * kRow, width(), kRow));
+        QToolTip::showText(help->globalPos(), tipText(row), this, QRect(0, row * kRow, width(), kRow));
         return true;
     }
     return QWidget::event(e);
@@ -384,9 +450,10 @@ void BarChart::paintEvent(QPaintEvent*) {
         const QRect row(0, i * kRow, width(), kRow);
         if (i == hover_) p.fillRect(row, t.raised);
         p.setFont(barLabelFont());
-        p.setPen(isRest(bar) ? t.textSecondary : t.text);
+        const bool quiet = isRest(bar) || i == comparison_;
+        p.setPen(quiet ? t.textSecondary : t.text);
         p.drawText(QRectF(0, row.top(), c.label - 12, kRow), Qt::AlignVCenter | Qt::AlignLeft, QFontMetricsF(barLabelFont()).elidedText(bar.label, Qt::ElideRight, c.label - 12));
-        p.fillRect(mark, isRest(bar) ? t.accentInactive : t.accent);
+        p.fillRect(mark, i == comparison_ ? t.textSecondary : isRest(bar) ? t.accentInactive : t.accent);
         p.setFont(barValueFont());
         p.setPen(t.text);
         p.drawText(QRectF(mark.right() + kValueGap, row.top(), width() - mark.right() - kValueGap, kRow), Qt::AlignVCenter | Qt::AlignLeft, bar.percent);
@@ -492,6 +559,24 @@ void Swatch::paintEvent(QPaintEvent*) {
     const QColor most = blend(t.accent, kMostShade, t.background), half = blend(t.accent, kHalfShade, most);
     if (kind_ == Half) box(p, rect(), half, t.accentHover, 2);
     else box(p, rect(), most, blend(t.accent, .85, t.background), 1);
+}
+
+QWidget* makeLegend() {
+    const auto entry = [](Swatch::Kind kind, const QString& text) {
+        QWidget* w = new QWidget;
+        QHBoxLayout* h = new QHBoxLayout(w);
+        h->setContentsMargins(0, 0, 0, 0);
+        h->setSpacing(7);
+        h->addWidget(new Swatch(kind));
+        h->addWidget(makeLabel(text, 13));
+        return w;
+    };
+    QWidget* legend = new QWidget;
+    FlowLayout* flow = new FlowLayout(legend, 18, 6);
+    flow->addWidget(makeLabel(QStringLiteral("WHERE IT SHOULD END"), 13, true));
+    flow->addWidget(entry(Swatch::Half, QStringLiteral("HALF OF GAMES END HERE")));
+    flow->addWidget(entry(Swatch::Most, QStringLiteral("8 IN 10 END IN HERE")));
+    return legend;
 }
 
 // ---- CheckBox

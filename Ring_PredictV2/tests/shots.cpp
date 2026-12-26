@@ -1,10 +1,14 @@
 // Paints the app's screens into PNG files, for looking at them without a display:
 //     QT_QPA_PLATFORM=offscreen rp_shots <folder>
+#include <tuple>
+
 #include <QApplication>
 #include <QDir>
 #include <QFile>
 
 #include "AppWindow.h"
+#include "MapsPage.h"
+#include "PoiDetailPage.h"
 #include "GameState.h"
 #include "HomePage.h"
 #include "MapPictures.h"
@@ -85,6 +89,36 @@ int main(int argc, char** argv) {
         session.placeRing(2, 1534.6, 947.1);
         app.processEvents();
         window.grab().save(out + "/window-home.png");
+    }
+    // the Maps page and a location's page
+    {
+        MapsPage maps(data, &pictures);
+        maps.resize(1360, 804);
+        maps.show();
+        app.processEvents();
+        maps.grab().save(out + "/maps-closed.png");
+        maps.card("E-DISTRICT")->setExpanded(true);
+        app.processEvents();
+        maps.grab().save(out + "/maps-open.png");
+        maps.resize(760, 1500);
+        app.processEvents();
+        maps.grab().save(out + "/maps-narrow.png");
+    }
+    for (const auto& [mapName, poiName, tag] : {std::tuple{"E-DISTRICT", "Vibe Isle", "vibe"}, std::tuple{"E-DISTRICT", "Energy Bank", "bank"}, std::tuple{"STORM POINT", "", "storm"}}) {
+        PoiDetailPage page(data, &pictures);
+        page.map()->setAnimated(false);
+        page.resize(1360, 804);
+        const MapInfo& m = data->maps[size_t(data->mapIndex(mapName))];
+        page.showPoi(mapName, *poiName ? QString(poiName) : QString::fromStdString(m.pois[3].name));
+        page.show();
+        app.processEvents();
+        page.grab().save(out + QString("/poi-%1-wide.png").arg(tag));
+        page.resize(760, 2700);
+        app.processEvents();
+        page.grab().save(out + QString("/poi-%1-narrow.png").arg(tag));
+        page.resize(1360, 2000);
+        app.processEvents();
+        page.grab().save(out + QString("/poi-%1-tall.png").arg(tag));
     }
     return 0;
 }

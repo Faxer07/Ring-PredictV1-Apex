@@ -54,6 +54,36 @@ private:
     int across_, down_;
 };
 
+// Lays widgets out in columns of equal width: as many as fit at the least column width, one under the other when
+// only one fits. A row is as tall as its tallest item.
+class ColumnsLayout : public QLayout {
+    Q_OBJECT
+public:
+    explicit ColumnsLayout(QWidget* parent = nullptr, int leastColumn = 280, int across = 16, int down = 8);
+    ~ColumnsLayout() override;
+
+    void setDownwards(bool on) { downwards_ = on; invalidate(); }      // fill each column before the next, like an index
+    void setMostColumns(int most) { most_ = most; invalidate(); }      // 0: as many as there are items
+    int columnsFor(int width) const;
+
+    void addItem(QLayoutItem* item) override;
+    int count() const override { return int(items_.size()); }
+    QLayoutItem* itemAt(int index) const override { return items_.value(index); }
+    QLayoutItem* takeAt(int index) override;
+    Qt::Orientations expandingDirections() const override { return Qt::Horizontal; }
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int width) const override { return place(QRect(0, 0, width, 0), false); }
+    void setGeometry(const QRect& rect) override;
+    QSize sizeHint() const override;
+    QSize minimumSize() const override;
+
+private:
+    int place(const QRect& rect, bool move) const;
+    QList<QLayoutItem*> items_;
+    int least_, across_, down_, most_ = 0;
+    bool downwards_ = false;
+};
+
 class Button : public QAbstractButton {
     Q_OBJECT
 public:
@@ -134,7 +164,10 @@ class BarChart : public QWidget {
     Q_OBJECT
 public:
     explicit BarChart(QWidget* parent = nullptr);
-    void setBars(const QList<Bar>& bars);
+    // One row can be marked as the figure the others are compared with; it is drawn in gray
+    void setBars(const QList<Bar>& bars, int comparison = -1);
+    void setUnit(const QString& unit) { unit_ = unit; }                // what a row's share is a share of: "OF THE ODDS"
+    QString tipText(int row) const;    // "ENERGY BANK: 48% OF THE ODDS"
     int rows() const { return int(bars_.size()); }
     QRectF barRect(int row) const;
     QString rowText(int row) const;    // "ENERGY BANK: 48%"
@@ -155,7 +188,8 @@ private:
     struct Columns { double label = 0, track = 0; };
     Columns columns() const;
     QList<Bar> bars_;
-    int hover_ = -1;
+    QString unit_ = QStringLiteral("OF THE ODDS");
+    int hover_ = -1, comparison_ = -1;
 };
 
 // A few figures side by side, each under a meter filled to its share. One of them can be marked as the figure
@@ -211,6 +245,9 @@ protected:
 private:
     Kind kind_;
 };
+
+// The map's legend: WHERE IT SHOULD END, then a box and a line for each of the two reds
+QWidget* makeLegend();
 
 class CheckBox : public QAbstractButton {
     Q_OBJECT

@@ -39,6 +39,8 @@ add_library(ringcore STATIC
   src/SettingsManager.cpp src/SettingsManager.h
   src/Hotkey.cpp src/Hotkey.h
   src/HotkeyManager.cpp src/HotkeyManager.h
+  src/PoiStats.cpp src/PoiStats.h
+  src/PoiCopy.cpp src/PoiCopy.h
 )
 target_include_directories(ringcore PUBLIC src)
 target_link_libraries(ringcore PUBLIC Qt6::Core nlohmann_json::nlohmann_json)
@@ -57,6 +59,8 @@ add_library(ringui STATIC
   src/MapRenderer.cpp src/MapRenderer.h
   src/Widgets.cpp src/Widgets.h
   src/HomePage.cpp src/HomePage.h
+  src/MapsPage.cpp src/MapsPage.h
+  src/PoiDetailPage.cpp src/PoiDetailPage.h
   src/AppWindow.cpp src/AppWindow.h
 )
 target_link_libraries(ringui PUBLIC ringvision Qt6::Widgets Qt6::Concurrent)

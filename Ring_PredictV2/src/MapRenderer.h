@@ -49,6 +49,8 @@ public:
     static int scaleUnit(double span);                 // meters the scale bar stands for at a view this wide
     static QStringList splitName(const QString& name); // a long place name on two lines
 
+    // Off: the panel is a picture. It takes no clicks, keys or keyboard focus, and the wheel scrolls the page behind it.
+    void setInteractive(bool on);
     void pulse();                                      // a short flash of the frame, to show where to tap
     void setAnimated(bool on) { animated_ = on; }      // off: views change at once
     void setPicturesShown(bool on);                    // off: the map is drawn from its locations' outlines alone
@@ -88,7 +90,7 @@ private:
     MapPictures* pictures_;
     View view_, from_, to_;
     QVariantAnimation glide_, pulse_;
-    bool near_ = false, announced_ = false, wasExample_ = true, animated_ = true, picturesShown_ = true, wheelZooms_ = true;
+    bool near_ = false, announced_ = false, wasExample_ = true, animated_ = true, picturesShown_ = true, wheelZooms_ = true, interactive_ = true;
     QString shownMap_;
 
     struct Grab {

@@ -255,6 +255,75 @@ private slots:
         QCOMPARE(chart.rows(), 0);
     }
 
+    void aBarChartCanMarkOneRowAsTheComparison() {
+        BarChart chart;
+        chart.setBars({{.167, "16.7%", "ENERGY BANK"}, {.05, "5.0%", "EVEN SPLIT"}}, 1);
+        chart.resize(520, chart.heightForWidth(520));
+        const QImage shot = picture(chart);
+        QVERIFY(reddish(shot.pixelColor(chart.barRect(0).center().toPoint())));
+        const QColor other = shot.pixelColor(chart.barRect(1).center().toPoint());
+        QVERIFY(!reddish(other));
+        QCOMPARE(other, colors().textSecondary);                         // gray: it is there to be compared with
+        chart.setUnit("OF THE GAMES");
+        QCOMPARE(chart.tipText(0), QString("ENERGY BANK: 16.7% OF THE GAMES"));
+    }
+
+    // ---- Columns
+
+    void columnsShareTheWidthEqually() {
+        QWidget box;
+        ColumnsLayout* layout = new ColumnsLayout(&box, 200, 12, 8);
+        QList<QWidget*> items;
+        for (int i = 0; i < 5; i++) { QWidget* w = new QWidget; w->setFixedHeight(40); items << w; layout->addWidget(w); }
+        box.resize(640, layout->heightForWidth(640));                    // room for three columns of 200
+        box.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&box));
+        QCOMPARE(items[0]->width(), items[1]->width());
+        QVERIFY(std::abs(items[0]->width() - (640 - 24) / 3) <= 1);
+        QCOMPARE(items[0]->y(), items[1]->y());
+        QCOMPARE(items[1]->y(), items[2]->y());
+        QVERIFY(items[3]->y() >= items[0]->y() + 40 + 8);                // the fourth starts a second row
+        QCOMPARE(items[3]->x(), items[0]->x());
+        QCOMPARE(layout->heightForWidth(640), 40 + 8 + 40);
+        QCOMPARE(layout->heightForWidth(300), 5 * 40 + 4 * 8);           // too narrow for two: one under the other
+        QCOMPARE(layout->columnsFor(640), 3);
+        QCOMPARE(layout->columnsFor(300), 1);
+        QCOMPARE(layout->columnsFor(5000), 5);                           // never more columns than items
+    }
+
+    void columnsCanRunDownwardsLikeAnIndex() {
+        QWidget box;
+        ColumnsLayout* layout = new ColumnsLayout(&box, 200, 12, 8);
+        layout->setDownwards(true);
+        QList<QWidget*> items;
+        for (int i = 0; i < 5; i++) { QWidget* w = new QWidget; w->setFixedHeight(40); items << w; layout->addWidget(w); }
+        box.resize(424, layout->heightForWidth(424));                    // two columns: three items, then two
+        box.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&box));
+        QCOMPARE(items[1]->x(), items[0]->x());
+        QVERIFY(items[1]->y() > items[0]->y());
+        QCOMPARE(items[2]->x(), items[0]->x());
+        QVERIFY(items[3]->x() > items[0]->x());
+        QCOMPARE(items[3]->y(), items[0]->y());
+        QCOMPARE(layout->heightForWidth(424), 3 * 40 + 2 * 8);
+    }
+
+    void columnsGrowWithWhatIsInThem() {
+        QWidget box;
+        ColumnsLayout* layout = new ColumnsLayout(&box, 300, 20, 16);
+        QLabel* text = makeLabel("A SENTENCE LONG ENOUGH THAT IT HAS TO BE BROKEN OVER SEVERAL LINES WHEN ITS COLUMN IS NARROW.", 15, false, Tone::Primary, true);
+        QWidget* block = new QWidget;
+        block->setFixedHeight(30);
+        layout->addWidget(text);
+        layout->addWidget(block);
+        const int beside = layout->heightForWidth(700), stacked = layout->heightForWidth(320);
+        QVERIFY(beside >= text->heightForWidth(340));                    // a row is as tall as its tallest item
+        QVERIFY(stacked > text->heightForWidth(320) + 30);
+        QCOMPARE(layout->columnsFor(700), 2);
+        layout->setMostColumns(1);
+        QCOMPARE(layout->columnsFor(700), 1);
+    }
+
     void metersFillToTheirShare() {
         MeterRow row;
         row.setMeters({{.60, "60%", "SPOT 1"}, {.92, "92%", "ANY OF THE THREE SPOTS"}, {.22, "22%", "JUST GUESSING THE MIDDLE OF RING 2"}}, 2);

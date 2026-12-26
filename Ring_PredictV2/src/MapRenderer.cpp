@@ -105,8 +105,7 @@ MapRenderer::MapRenderer(GameState* state, MapPictures* pictures, QWidget* paren
     QSizePolicy policy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     policy.setHeightForWidth(true);
     setSizePolicy(policy);
-    setAccessibleDescription(QStringLiteral("Click the map to place the ring. With the keyboard, arrow keys move the ring, further with Shift. "
-                                            "Enter zooms in and out, or puts a ring that is not on the map yet in the middle of it. Control+Z takes a step back."));
+    setInteractive(true);
 
     glide_.setDuration(kGlideMs);
     glide_.setStartValue(0.0);
@@ -235,13 +234,26 @@ void MapRenderer::describe() {
         where.startsWith("Beside ") || where.startsWith("Between ") ? where.left(1).toLower() + where.mid(1) : "at " + where));
 }
 
-void MapRenderer::pointer() { setCursor(grab_.active && grab_.moved && grab_.drags ? Qt::ClosedHandCursor : near_ ? Qt::OpenHandCursor : Qt::CrossCursor); }
+void MapRenderer::setInteractive(bool on) {
+    interactive_ = on;
+    setFocusPolicy(on ? Qt::StrongFocus : Qt::NoFocus);
+    setAttribute(Qt::WA_TransparentForMouseEvents, !on);
+    setAccessibleDescription(on ? QStringLiteral("Click the map to place the ring. With the keyboard, arrow keys move the ring, further with Shift. "
+                                                 "Enter zooms in and out, or puts a ring that is not on the map yet in the middle of it. Control+Z takes a step back.")
+                                : QStringLiteral("A picture of where the last ring is likely to close."));
+    if (!on) unsetCursor();
+}
+
+void MapRenderer::pointer() {
+    if (!interactive_) { unsetCursor(); return; }
+    setCursor(grab_.active && grab_.moved && grab_.drags ? Qt::ClosedHandCursor : near_ ? Qt::OpenHandCursor : Qt::CrossCursor);
+}
 
 // ---- Placing and moving rings
 
 void MapRenderer::mousePressEvent(QMouseEvent* e) {
     const MapInfo* m = state_->map();
-    if (e->button() != Qt::LeftButton || !m) { QWidget::mousePressEvent(e); return; }
+    if (e->button() != Qt::LeftButton || !m || !interactive_) { QWidget::mousePressEvent(e); return; }
     glide_.stop();                                     // a press cuts a running zoom short, so show where it ends
     view_ = home();
     update();
@@ -295,7 +307,7 @@ void MapRenderer::mouseReleaseEvent(QMouseEvent* e) {
 
 void MapRenderer::keyPressEvent(QKeyEvent* e) {
     const MapInfo* m = state_->map();
-    if (!m) { QWidget::keyPressEvent(e); return; }
+    if (!m || !interactive_) { QWidget::keyPressEvent(e); return; }
     const int stage = state_->stage();
     const std::optional<GameState::Ring> here = state_->adjustable();
     const int dx = e->key() == Qt::Key_Left ? -1 : e->key() == Qt::Key_Right ? 1 : 0, dy = e->key() == Qt::Key_Up ? -1 : e->key() == Qt::Key_Down ? 1 : 0;
@@ -324,7 +336,7 @@ void MapRenderer::keyPressEvent(QKeyEvent* e) {
 
 void MapRenderer::wheelEvent(QWheelEvent* e) {
     const int turn = e->angleDelta().y();
-    if (!wheelZooms_ || !turn || !canZoom() || (turn > 0) == near_) { e->ignore(); return; }
+    if (!interactive_ || !wheelZooms_ || !turn || !canZoom() || (turn > 0) == near_) { e->ignore(); return; }
     setZoomedIn(turn > 0);
     e->accept();
 }

@@ -469,6 +469,22 @@ private slots:
         QCOMPARE(map.scaleLabel(), QString());
     }
 
+    void aMapThatIsOnlyAPictureIgnoresClicksAndKeys() {
+        Panel p = panel(480);
+        p.state->placeRing(2, 1000, 1000);
+        p.map->setInteractive(false);
+        QCOMPARE(p.map->focusPolicy(), Qt::NoFocus);
+        QVERIFY(p.map->testAttribute(Qt::WA_TransparentForMouseEvents));
+        QTest::mouseClick(p.map.get(), Qt::LeftButton, Qt::NoModifier, QPoint(100, 100));
+        QTest::keyClick(p.map.get(), Qt::Key_Right);
+        QCOMPARE(p.state->ring(2)->x, 1000.0);
+        QCOMPARE(p.state->ring(2)->y, 1000.0);
+        QVERIFY(!p.map->accessibleDescription().contains("Click"));
+        p.map->setInteractive(true);
+        QCOMPARE(p.map->focusPolicy(), Qt::StrongFocus);
+        QVERIFY(p.map->accessibleDescription().contains("Click"));
+    }
+
     void theMapSaysWhatItIsToAScreenReader() {
         Panel p = panel();
         QVERIFY(p.map->accessibleName().contains("E-DISTRICT"));

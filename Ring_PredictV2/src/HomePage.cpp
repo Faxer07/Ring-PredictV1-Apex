@@ -41,15 +41,6 @@ QScrollArea* scroller(QWidget* content) {
     area->setWidget(content);
     return area;
 }
-QWidget* legendEntry(Swatch::Kind kind, const QString& text) {
-    QWidget* w = new QWidget;
-    QHBoxLayout* h = new QHBoxLayout(w);
-    h->setContentsMargins(0, 0, 0, 0);
-    h->setSpacing(7);
-    h->addWidget(new Swatch(kind));
-    h->addWidget(makeLabel(text, 13));
-    return w;
-}
 
 // A line about a screenshot. A problem gets a red bar in front of it.
 class StatusLine : public QWidget {
@@ -196,11 +187,7 @@ QWidget* HomePage::buildStageTop() {
     mapButtons_->setAccessibleName(QStringLiteral("Map"));
     stacked(mapButtons_, 8);
     mapGroup_ = new QButtonGroup(this);
-    legend_ = new QWidget;
-    FlowLayout* flow = new FlowLayout(legend_, 18, 6);
-    flow->addWidget(makeLabel(QStringLiteral("WHERE IT SHOULD END"), 13, true));
-    flow->addWidget(legendEntry(Swatch::Half, QStringLiteral("HALF OF GAMES END HERE")));
-    flow->addWidget(legendEntry(Swatch::Most, QStringLiteral("8 IN 10 END IN HERE")));
+    legend_ = makeLegend();
     v->addWidget(mapButtons_);
     v->addWidget(map_);
     v->addWidget(legend_);
