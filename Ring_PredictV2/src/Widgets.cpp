@@ -369,6 +369,34 @@ void WarningPanel::setText(const QString& text) {
 }
 void WarningPanel::paintEvent(QPaintEvent*) { QPainter(this).fillRect(rect(), colors().accent); }
 
+// ---- Notice
+
+Notice::Notice(double pixels, QWidget* parent) : QWidget(parent), label_(makeLabel(QString(), pixels, false, Tone::Primary, true)) {
+    QHBoxLayout* across = new QHBoxLayout(this);
+    across->setContentsMargins(0, 0, 0, 0);
+    across->addWidget(label_);
+    label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    hide();
+}
+QString Notice::text() const { return label_->text(); }
+void Notice::say(const QString& text, bool problem) {
+    const bool fresh = text != label_->text();
+    problem_ = problem && !text.isEmpty();
+    label_->setText(text);
+    label_->setContentsMargins(problem_ ? 14 : 0, 0, 0, 0);
+    setVisible(!text.isEmpty());
+    update();
+    if (fresh && !text.isEmpty()) {
+        QAccessibleEvent said(label_, QAccessible::Alert);
+        QAccessible::updateAccessibility(&said);
+    }
+}
+void Notice::paintEvent(QPaintEvent*) {
+    if (!problem_) return;
+    const QRect inside = contentsRect();
+    QPainter(this).fillRect(QRect(inside.left(), inside.top(), 4, inside.height()), colors().accent);
+}
+
 // ---- BarChart
 
 namespace {

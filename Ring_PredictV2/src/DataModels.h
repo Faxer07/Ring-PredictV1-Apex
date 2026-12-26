@@ -151,6 +151,7 @@ public:
 
 signals:
     void dataChanged();
+    void loaded();                     // the files were read without trouble, whether or not the data changed
     void loadFailed(const QString& message);
 
 private:

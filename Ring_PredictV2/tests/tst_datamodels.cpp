@@ -214,6 +214,21 @@ private slots:
         QVERIFY2(store.lastError().contains("zoneStats.json"), qPrintable(store.lastError()));
         QCOMPARE(failed.count(), 1);
     }
+    void aFileThatReadsAgainIsAnnouncedEvenWhenTheDataIsWhatItWas() {
+        QTemporaryDir dir;
+        DataStore store(dir.path());
+        QVERIFY(store.load());
+        const std::string good = readFile(dir.filePath("zoneStats.json"));
+        writeFile(dir.filePath("zoneStats.json"), "[{ this is not json");
+        QVERIFY(!store.load());
+        QSignalSpy changed(&store, &DataStore::dataChanged);
+        QSignalSpy loaded(&store, &DataStore::loaded);
+        writeFile(dir.filePath("zoneStats.json"), good);                   // the edit is taken back
+        QVERIFY(store.load());
+        QCOMPARE(changed.count(), 0);                                      // the same data as before the slip
+        QCOMPARE(loaded.count(), 1);                                       // but whoever showed the error can take it down
+        QVERIFY(store.lastError().isEmpty());
+    }
     void aBrokenFileOnFirstLoadFallsBackToTheDefaults() {
         QTemporaryDir dir;
         writeFile(dir.filePath("maps.json"), "nonsense");

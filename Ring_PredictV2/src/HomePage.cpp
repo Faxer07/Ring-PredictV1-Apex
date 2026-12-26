@@ -42,31 +42,6 @@ QScrollArea* scroller(QWidget* content) {
     return area;
 }
 
-// A line about a screenshot. A problem gets a red bar in front of it.
-class StatusLine : public QWidget {
-public:
-    StatusLine() : text(makeLabel(QString(), 15, false, Tone::Primary, true)) {
-        layout_ = new QHBoxLayout(this);
-        layout_->addWidget(text);
-        setProblem(false);
-    }
-    void setProblem(bool on) {
-        problem_ = on;
-        layout_->setContentsMargins(on ? 14 : 0, 16, 0, 0);
-        update();
-    }
-    QLabel* text;
-
-protected:
-    void paintEvent(QPaintEvent*) override {
-        if (problem_) QPainter(this).fillRect(QRect(0, 16, 4, height() - 16), colors().accent);
-    }
-
-private:
-    QHBoxLayout* layout_;
-    bool problem_ = false;
-};
-
 } // namespace
 
 HomePage::HomePage(GameState* state, MapPictures* pictures, QWidget* parent) : QWidget(parent), state_(state) {
@@ -143,10 +118,8 @@ QWidget* HomePage::buildHero() {
     row->addWidget(upload_);
     row->addWidget(tap_);
     row->addStretch(1);
-    StatusLine* line = new StatusLine;
-    status_ = line;
-    statusText_ = line->text;
-    status_->hide();
+    status_ = new Notice;
+    status_->setContentsMargins(0, 16, 0, 0);
     hint_ = makeLabel(QString(), 13, false, Tone::Secondary, true);
     hint_->setContentsMargins(0, 14, 0, 0);
     hint_->setMaximumWidth(640);
@@ -470,19 +443,9 @@ void HomePage::tapTheMap() {
 
 // ---- The line under the two buttons
 
-QString HomePage::status() const { return statusText_->text(); }
+QString HomePage::status() const { return status_->text(); }
 
-void HomePage::setStatus(const QString& text, bool problem) {
-    const bool differs = text != statusText_->text();
-    statusText_->setText(text);
-    static_cast<StatusLine*>(status_)->setProblem(problem);
-    status_->setVisible(!text.isEmpty());
-    statusProblem_ = problem;
-    if (differs && !text.isEmpty()) {
-        QAccessibleEvent said(statusText_, QAccessible::Alert);
-        QAccessible::updateAccessibility(&said);
-    }
-}
+void HomePage::setStatus(const QString& text, bool problem) { status_->say(text, problem); }
 
 void HomePage::setHotkeyHint(const QString& hint) {
     hint_->setText(hint);

@@ -61,6 +61,8 @@ add_library(ringui STATIC
   src/HomePage.cpp src/HomePage.h
   src/MapsPage.cpp src/MapsPage.h
   src/PoiDetailPage.cpp src/PoiDetailPage.h
+  src/SettingsPage.cpp src/SettingsPage.h
+  src/HotkeyBackends.cpp src/HotkeyBackends.h
   src/AppWindow.cpp src/AppWindow.h
 )
 target_link_libraries(ringui PUBLIC ringvision Qt6::Widgets Qt6::Concurrent)

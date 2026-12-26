@@ -1,0 +1,471 @@
+// The Settings page: hotkey fields that record a combination, the overlay options and the data buttons.
+#include <QtTest>
+
+#include <QAbstractButton>
+#include <QApplication>
+#include <QLabel>
+#include <QTemporaryDir>
+
+#include "DataModels.h"
+#include "HotkeyManager.h"
+#include "SettingsManager.h"
+#include "SettingsPage.h"
+#include "Theme.h"
+#include "Widgets.h"
+
+using namespace rp;
+
+namespace {
+
+// Plays the operating system: remembers what is registered and can be told that another program owns a combination
+class FakeSystem : public HotkeyBackend {
+public:
+    bool registerHotkey(int id, const Hotkey& key) override {
+        if (taken.contains(key.toString())) return false;
+        registered[id] = key.toString();
+        return true;
+    }
+    void unregisterHotkey(int id) override { registered.remove(id); }
+    bool isGlobal() const override { return global; }
+    QMap<int, QString> registered;
+    QStringList taken;
+    bool global = true;
+};
+
+template <typename T> T* withText(QWidget* root, const QString& text) {
+    for (T* w : root->findChildren<T*>()) if (w->text() == text) return w;
+    return nullptr;
+}
+QStringList shownLabels(QWidget* root) {
+    QStringList out;
+    for (QLabel* l : root->findChildren<QLabel*>()) if (l->isVisible()) out << l->text();
+    return out;
+}
+QString fileText(const QString& path) {
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+}
+int yellow(const QImage& image) {
+    int n = 0;
+    for (int y = 0; y < image.height(); y++) for (int x = 0; x < image.width(); x++) n += Theme::isYellow(image.pixelColor(x, y));
+    return n;
+}
+
+struct Rig {
+    QTemporaryDir dir;
+    FakeSystem* system = new FakeSystem;
+    std::unique_ptr<SettingsManager> settings;
+    std::unique_ptr<HotkeyManager> hotkeys;
+    std::unique_ptr<DataStore> store;
+    std::unique_ptr<SettingsPage> page;
+
+    explicit Rig(const QStringList& taken = {}, bool global = true) {
+        system->taken = taken;
+        system->global = global;
+        settings = std::make_unique<SettingsManager>(dir.filePath("config.json"));
+        settings->load();
+        hotkeys = std::make_unique<HotkeyManager>(std::unique_ptr<HotkeyBackend>(system));
+        hotkeys->start(Hotkey::parse(settings->settings().captureHotkey), Hotkey::parse(settings->settings().overlayHotkey));
+        store = std::make_unique<DataStore>(dir.filePath("data"));
+        store->load();
+        page = std::make_unique<SettingsPage>(settings.get(), hotkeys.get(), store.get());
+        page->resize(1100, 900);
+        page->move(300, 200);
+        page->show();
+        [&] { QVERIFY(QTest::qWaitForWindowExposed(page.get())); }();
+    }
+    HotkeyField* capture() const { return page->field(HotkeyAction::Capture); }
+    HotkeyField* overlay() const { return page->field(HotkeyAction::Overlay); }
+    QString config() const { return fileText(dir.filePath("config.json")); }
+    // Clicks a field and presses a combination
+    void record(HotkeyField* field, Qt::Key key, Qt::KeyboardModifiers modifiers) {
+        QTest::mouseClick(field, Qt::LeftButton);
+        QTest::keyClick(field, key, modifiers);
+    }
+};
+
+} // namespace
+
+class TestSettingsPage : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase() { Theme::install(*qApp); }
+
+    void everySpecifiedLabelIsThereLetterForLetter() {
+        Rig r;
+        for (const char* text : {"Capture Hotkey:", "Overlay Hotkey:", "Overlay Opacity"}) {
+            QLabel* label = withText<QLabel>(r.page.get(), text);
+            QVERIFY2(label && label->isVisible(), text);
+        }
+        for (const char* text : {"Reset to Defaults", "Enable Overlay", "Import Data...", "Export Data...", "Reset Data to Defaults"}) {
+            QAbstractButton* button = withText<QAbstractButton>(r.page.get(), text);
+            QVERIFY2(button && button->isVisible(), text);
+        }
+    }
+
+    void theFieldsShowTheCurrentCombinations() {
+        Rig r;
+        QCOMPARE(r.capture()->text(), QString("ALT+Z"));
+        QCOMPARE(r.overlay()->text(), QString("ALT+Y"));
+        QVERIFY(!r.capture()->isRecording());
+        // each field stands right of its label
+        QLabel* label = withText<QLabel>(r.page.get(), "Capture Hotkey:");
+        QVERIFY(r.capture()->mapTo(r.page.get(), QPoint()).x() > label->mapTo(r.page.get(), QPoint()).x());
+        QVERIFY(std::abs(r.capture()->mapTo(r.page.get(), QPoint()).y() + r.capture()->height() / 2 - label->mapTo(r.page.get(), QPoint()).y() - label->height() / 2) <= 6);
+    }
+
+    void clickingAFieldRecordsTheNextCombination() {
+        Rig r;
+        QCOMPARE(int(r.system->registered.size()), 2);
+        QTest::mouseClick(r.capture(), Qt::LeftButton);
+        QVERIFY(r.capture()->isRecording());
+        QVERIFY(r.capture()->text().startsWith("Press"));
+        QVERIFY(r.system->registered.isEmpty());                         // both hotkeys are let go, so the keys reach the field
+        QTest::keyClick(r.capture(), Qt::Key_X, Qt::AltModifier);
+        QVERIFY(!r.capture()->isRecording());
+        QCOMPARE(r.capture()->text(), QString("ALT+X"));
+        QCOMPARE(r.hotkeys->binding(HotkeyAction::Capture).toString(), QString("ALT+X"));
+        QCOMPARE(r.system->registered.value(int(HotkeyAction::Capture)), QString("ALT+X"));
+        QCOMPARE(r.system->registered.value(int(HotkeyAction::Overlay)), QString("ALT+Y"));
+        QCOMPARE(r.settings->settings().captureHotkey, QString("ALT+X"));
+        QVERIFY(r.config().contains("ALT+X"));                           // saved at once
+        QVERIFY(!r.page->hotkeyNotice()->isVisible());
+    }
+
+    void aCombinationOfSeveralModifiersIsRecordedWhole() {
+        Rig r;
+        r.record(r.overlay(), Qt::Key_F9, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(r.overlay()->text(), QString("CTRL+SHIFT+F9"));
+        QCOMPARE(r.settings->settings().overlayHotkey, QString("CTRL+SHIFT+F9"));
+    }
+
+    void theOtherActionsCombinationIsRefusedWithAnError() {
+        Rig r;
+        r.record(r.capture(), Qt::Key_Y, Qt::AltModifier);
+        QVERIFY(r.page->hotkeyNotice()->isVisible());
+        QVERIFY(r.page->hotkeyNotice()->isProblem());
+        QCOMPARE(r.page->hotkeyNotice()->text(), QString("ALT+Y is already the Overlay Hotkey. Choose a different combination."));
+        QCOMPARE(r.capture()->text(), QString("ALT+Z"));                 // ignored: the old one stays
+        QCOMPARE(r.system->registered.value(int(HotkeyAction::Capture)), QString("ALT+Z"));
+        QCOMPARE(r.settings->settings().captureHotkey, QString("ALT+Z"));
+        QVERIFY(!r.capture()->isRecording());
+    }
+
+    void aCommonWindowsShortcutIsRefused() {
+        Rig r;
+        r.record(r.overlay(), Qt::Key_F4, Qt::AltModifier);
+        QCOMPARE(r.page->hotkeyNotice()->text(), QString("ALT+F4 is a Windows shortcut. Choose a different combination."));
+        QCOMPARE(r.overlay()->text(), QString("ALT+Y"));
+        r.record(r.overlay(), Qt::Key_C, Qt::ControlModifier);
+        QVERIFY(r.page->hotkeyNotice()->text().startsWith("CTRL+C is a Windows shortcut"));
+    }
+
+    void aKeyWithoutCtrlOrAltIsRefused() {
+        Rig r;
+        r.record(r.capture(), Qt::Key_Q, Qt::NoModifier);
+        QVERIFY(r.page->hotkeyNotice()->text().contains("would fire during normal typing"));
+        QCOMPARE(r.capture()->text(), QString("ALT+Z"));
+    }
+
+    void aCombinationAnotherProgramHoldsIsRefusedAndTheOldOneKeepsWorking() {
+        Rig r;
+        r.system->taken << "ALT+X";
+        r.record(r.capture(), Qt::Key_X, Qt::AltModifier);
+        QVERIFY(r.page->hotkeyNotice()->text().startsWith("ALT+X could not be registered: another program is already using it."));
+        QCOMPARE(r.capture()->text(), QString("ALT+Z"));
+        QCOMPARE(r.system->registered.value(int(HotkeyAction::Capture)), QString("ALT+Z"));
+        QCOMPARE(r.settings->settings().captureHotkey, QString("ALT+Z"));
+    }
+
+    void anAcceptedCombinationClearsTheLastError() {
+        Rig r;
+        r.record(r.capture(), Qt::Key_Y, Qt::AltModifier);
+        QVERIFY(r.page->hotkeyNotice()->isVisible());
+        r.record(r.capture(), Qt::Key_K, Qt::AltModifier);
+        QVERIFY(!r.page->hotkeyNotice()->isVisible());
+        QCOMPARE(r.capture()->text(), QString("ALT+K"));
+    }
+
+    void escapeKeepsTheOldCombination() {
+        Rig r;
+        QTest::mouseClick(r.capture(), Qt::LeftButton);
+        QTest::keyClick(r.capture(), Qt::Key_Escape);
+        QVERIFY(!r.capture()->isRecording());
+        QCOMPARE(r.capture()->text(), QString("ALT+Z"));
+        QCOMPARE(int(r.system->registered.size()), 2);
+        QVERIFY(!r.page->hotkeyNotice()->isVisible());
+    }
+
+    void clickingElsewhereStopsRecording() {
+        Rig r;
+        QTest::mouseClick(r.capture(), Qt::LeftButton);
+        QVERIFY(r.capture()->isRecording());
+        QTest::mouseClick(r.overlay(), Qt::LeftButton);                  // the other field takes over
+        QVERIFY(!r.capture()->isRecording());
+        QVERIFY(r.overlay()->isRecording());
+        QVERIFY(r.system->registered.isEmpty());
+        r.overlay()->clearFocus();
+        QVERIFY(!r.overlay()->isRecording());
+        QCOMPARE(int(r.system->registered.size()), 2);
+    }
+
+    void aModifierOnItsOwnKeepsWaiting() {
+        Rig r;
+        QTest::mouseClick(r.capture(), Qt::LeftButton);
+        // the way the system reports a modifier: the key itself, with the modifiers that were held before it moved
+        const auto key = [&](QEvent::Type type, Qt::Key k, Qt::KeyboardModifiers before) {
+            QKeyEvent e(type, k, before);
+            QApplication::sendEvent(r.capture(), &e);
+        };
+        key(QEvent::KeyPress, Qt::Key_Alt, Qt::NoModifier);
+        QVERIFY(r.capture()->isRecording());
+        QCOMPARE(r.capture()->text(), QString("ALT+..."));
+        key(QEvent::KeyPress, Qt::Key_Shift, Qt::AltModifier);
+        QCOMPARE(r.capture()->text(), QString("ALT+SHIFT+..."));
+        key(QEvent::KeyRelease, Qt::Key_Shift, Qt::AltModifier | Qt::ShiftModifier);
+        QCOMPARE(r.capture()->text(), QString("ALT+..."));
+        key(QEvent::KeyRelease, Qt::Key_Alt, Qt::AltModifier);
+        QVERIFY(r.capture()->isRecording());
+        QVERIFY(r.capture()->text().startsWith("Press"));
+        QTest::keyClick(r.capture(), Qt::Key_Escape);
+    }
+
+    void theKeyboardStartsRecordingToo() {
+        Rig r;
+        QVERIFY(r.capture()->focusPolicy() & Qt::TabFocus);
+        r.capture()->setFocus(Qt::TabFocusReason);
+        QTest::keyClick(r.capture(), Qt::Key_Return);
+        QVERIFY(r.capture()->isRecording());
+        QTest::keyClick(r.capture(), Qt::Key_J, Qt::ControlModifier | Qt::AltModifier);
+        QCOMPARE(r.capture()->text(), QString("CTRL+ALT+J"));
+        QVERIFY(r.capture()->accessibleName().contains("Capture Hotkey"));
+        QVERIFY(r.capture()->accessibleDescription().contains("CTRL+ALT+J"));
+    }
+
+    void resetToDefaultsRestoresBothCombinations() {
+        Rig r;
+        r.record(r.capture(), Qt::Key_X, Qt::AltModifier);
+        r.record(r.overlay(), Qt::Key_F9, Qt::ControlModifier);
+        r.record(r.capture(), Qt::Key_F9, Qt::ControlModifier);          // leaves an error on screen
+        QVERIFY(r.page->hotkeyNotice()->isVisible());
+        QTest::mouseClick(withText<QAbstractButton>(r.page.get(), "Reset to Defaults"), Qt::LeftButton);
+        QCOMPARE(r.capture()->text(), QString("ALT+Z"));
+        QCOMPARE(r.overlay()->text(), QString("ALT+Y"));
+        QCOMPARE(r.settings->settings().captureHotkey, QString("ALT+Z"));
+        QCOMPARE(r.settings->settings().overlayHotkey, QString("ALT+Y"));
+        QCOMPARE(r.system->registered.value(int(HotkeyAction::Capture)), QString("ALT+Z"));
+        QVERIFY(!r.page->hotkeyNotice()->isVisible());
+    }
+
+    void aHotkeyWindowsRefusedAtStartIsReported() {
+        Rig r({"ALT+Z"});
+        QVERIFY(r.page->hotkeyNotice()->isVisible());
+        QVERIFY(r.page->hotkeyNotice()->isProblem());
+        QCOMPARE(r.page->hotkeyNotice()->text(), QString("ALT+Z could not be registered: another program is already using it. Choose a different combination."));
+        r.record(r.capture(), Qt::Key_X, Qt::AltModifier);               // choosing another one clears it
+        QVERIFY(!r.page->hotkeyNotice()->isVisible());
+    }
+
+    void hotkeysThatOnlyWorkInsideTheAppAreExplained() {
+        Rig global;
+        QVERIFY(!shownLabels(global.page.get()).join(' ').contains("only work while"));
+        Rig local({}, false);
+        QVERIFY(shownLabels(local.page.get()).join(' ').contains("only work while Ring Predictor has the keyboard"));
+    }
+
+    void enableOverlayIsCheckedByDefaultAndSaved() {
+        Rig r;
+        QAbstractButton* box = withText<QAbstractButton>(r.page.get(), "Enable Overlay");
+        QVERIFY(box->isCheckable() && box->isChecked());
+        QTest::mouseClick(box, Qt::LeftButton);
+        QVERIFY(!box->isChecked());
+        QVERIFY(!r.settings->settings().overlayEnabled);
+        SettingsManager again(r.dir.filePath("config.json"));
+        again.load();
+        QVERIFY(!again.settings().overlayEnabled);
+        QTest::keyClick(box, Qt::Key_Space);
+        QVERIFY(r.settings->settings().overlayEnabled);
+    }
+
+    void overlayOpacityRunsFrom0To100AndStartsAt70() {
+        Rig r;
+        Slider* slider = r.page->findChild<Slider*>();
+        QVERIFY(slider && slider->isVisible());
+        QCOMPARE(slider->minimum(), 0);
+        QCOMPARE(slider->maximum(), 100);
+        QCOMPARE(slider->value(), 70);
+        QVERIFY(withText<QLabel>(r.page.get(), "70%"));
+        slider->setValue(35);
+        QCOMPARE(r.settings->settings().overlayOpacity, 35);
+        QVERIFY(withText<QLabel>(r.page.get(), "35%"));
+        QVERIFY(r.config().contains("35"));
+        QTest::keyClick(slider, Qt::Key_Right);
+        QCOMPARE(r.settings->settings().overlayOpacity, 36);
+        slider->setValue(0);
+        QVERIFY(shownLabels(r.page.get()).join(' ').contains("cannot be seen"));
+        QVERIFY(slider->accessibleName().contains("Overlay Opacity"));
+    }
+
+    void moveOrResizeOverlayAsksForTheAdjustMode() {
+        Rig r;
+        QSignalSpy asked(r.page.get(), &SettingsPage::adjustOverlayRequested);
+        QAbstractButton* move = withText<QAbstractButton>(r.page.get(), "Move or Resize Overlay");
+        QVERIFY(move && move->isEnabled());
+        QTest::mouseClick(move, Qt::LeftButton);
+        QCOMPARE(asked.count(), 1);
+        QCOMPARE(asked[0][0].toBool(), true);
+        r.page->setOverlayAdjusting(true);                               // the overlay says it is being moved
+        QCOMPARE(move->text(), QString("Done Moving Overlay"));
+        QTest::mouseClick(move, Qt::LeftButton);
+        QCOMPARE(asked[1][0].toBool(), false);
+        r.page->setOverlayAdjusting(false);
+        QCOMPARE(move->text(), QString("Move or Resize Overlay"));
+        QTest::mouseClick(withText<QAbstractButton>(r.page.get(), "Enable Overlay"), Qt::LeftButton);
+        QVERIFY(!move->isEnabled());                                     // nothing to move while the overlay is off
+    }
+
+    void changesMadeElsewhereShowUp() {
+        Rig r;
+        r.settings->setOverlayOpacity(20);
+        QCOMPARE(r.page->findChild<Slider*>()->value(), 20);
+        r.settings->setOverlayEnabled(false);
+        QVERIFY(!withText<QAbstractButton>(r.page.get(), "Enable Overlay")->isChecked());
+        QVERIFY(r.hotkeys->rebind(HotkeyAction::Overlay, Hotkey::parse("ALT+O")).isEmpty());
+        QCOMPARE(r.overlay()->text(), QString("ALT+O"));
+    }
+
+    // ---- Data
+
+    void importDataReadsTheChosenFilesAndSaysSo() {
+        Rig r;
+        const QString file = r.dir.filePath("my-maps.json");
+        QString maps = fileText(r.store->dataDir() + "/maps.json");
+        QVERIFY(maps.contains("\"Resort\""));
+        maps.replace("\"Resort\"", "\"Grand Resort\"");
+        QFile out(file);
+        QVERIFY(out.open(QIODevice::WriteOnly));
+        out.write(maps.toUtf8());
+        out.close();
+        QString zones = fileText(r.store->dataDir() + "/zoneStats.json");
+        zones.replace("\"Resort\"", "\"Grand Resort\"");
+        const QString zoneFile = r.dir.filePath("my-zones.json");
+        QFile out2(zoneFile);
+        QVERIFY(out2.open(QIODevice::WriteOnly));
+        out2.write(zones.toUtf8());
+        out2.close();
+        r.page->chooseImportFiles = [&] { return QStringList{file, zoneFile}; };
+        QSignalSpy changed(r.store.get(), &DataStore::dataChanged);
+        QTest::mouseClick(withText<QAbstractButton>(r.page.get(), "Import Data..."), Qt::LeftButton);
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(r.store->data()->maps[0].poiIndex("Grand Resort") >= 0);
+        QVERIFY(r.page->dataNotice()->isVisible());
+        QVERIFY(!r.page->dataNotice()->isProblem());
+        QCOMPARE(r.page->dataNotice()->text(), QString("Imported my-maps.json and my-zones.json. The app is using the new data."));
+    }
+
+    void aFileThatCannotBeUsedIsRefusedWithTheReason() {
+        Rig r;
+        const QString file = r.dir.filePath("broken.json");
+        QFile out(file);
+        QVERIFY(out.open(QIODevice::WriteOnly));
+        out.write("[ { \"name\": \"E-DISTRICT\", \"pois\": \"none\" } ]");          // "pois" must be a list
+        out.close();
+        r.page->chooseImportFiles = [&] { return QStringList{file}; };
+        const auto before = r.store->data();
+        QTest::mouseClick(withText<QAbstractButton>(r.page.get(), "Import Data..."), Qt::LeftButton);
+        QVERIFY(r.page->dataNotice()->isProblem());
+        QVERIFY(r.page->dataNotice()->text().startsWith("Nothing was imported. broken.json"));
+        QVERIFY(*r.store->data() == *before);
+    }
+
+    void cancellingTheFileChooserChangesNothing() {
+        Rig r;
+        r.page->chooseImportFiles = [] { return QStringList(); };
+        r.page->chooseExportFolder = [] { return QString(); };
+        QTest::mouseClick(withText<QAbstractButton>(r.page.get(), "Import Data..."), Qt::LeftButton);
+        QTest::mouseClick(withText<QAbstractButton>(r.page.get(), "Export Data..."), Qt::LeftButton);
+        QVERIFY(!r.page->dataNotice()->isVisible());
+    }
+
+    void exportDataWritesTheThreeFiles() {
+        Rig r;
+        const QString folder = r.dir.filePath("backup");
+        r.page->chooseExportFolder = [&] { return folder; };
+        QTest::mouseClick(withText<QAbstractButton>(r.page.get(), "Export Data..."), Qt::LeftButton);
+        for (const QString& name : DataStore::fileNames()) QVERIFY2(QFile::exists(folder + "/" + name), qPrintable(name));
+        QVERIFY(r.page->dataNotice()->text().startsWith("Exported maps.json, zoneStats.json and recordedGames.json to "));
+        QVERIFY(r.page->dataNotice()->text().contains("backup"));
+        QVERIFY(!r.page->dataNotice()->isProblem());
+    }
+
+    void resetDataAsksFirstAndThenPutsTheBuiltInDataBack() {
+        Rig r;
+        // an edit by hand: one location renamed in both files
+        for (const char* name : {"maps.json", "zoneStats.json"}) {
+            const QString path = r.store->dataDir() + "/" + name;
+            QString text = fileText(path);
+            text.replace("\"Resort\"", "\"Grand Resort\"");
+            QFile out(path);
+            QVERIFY(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            out.write(text.toUtf8());
+        }
+        QVERIFY2(r.store->load(), qPrintable(r.store->lastError()));
+        const auto edited = [&] { return r.store->data()->maps[0].poiIndex("Grand Resort") >= 0; };
+        QVERIFY(edited());
+
+        QAbstractButton* reset = withText<QAbstractButton>(r.page.get(), "Reset Data to Defaults");
+        QVERIFY(!withText<QAbstractButton>(r.page.get(), "Yes, Reset")->isVisible());
+        QTest::mouseClick(reset, Qt::LeftButton);
+        QVERIFY(edited());                                               // nothing happens before the answer
+        QAbstractButton* yes = withText<QAbstractButton>(r.page.get(), "Yes, Reset");
+        QAbstractButton* no = withText<QAbstractButton>(r.page.get(), "Keep My Data");
+        QVERIFY(yes->isVisible() && no->isVisible());
+        QVERIFY(shownLabels(r.page.get()).join(' ').contains("your edits"));
+        QTest::mouseClick(no, Qt::LeftButton);
+        QVERIFY(!yes->isVisible());
+        QVERIFY(edited());
+
+        QTest::mouseClick(reset, Qt::LeftButton);
+        QTest::mouseClick(yes, Qt::LeftButton);
+        QVERIFY(!edited());
+        QVERIFY(r.store->data()->maps[0].poiIndex("Resort") >= 0);
+        QVERIFY(fileText(r.store->dataDir() + "/maps.json").contains("\"Resort\""));
+        QVERIFY(!yes->isVisible());
+        QCOMPARE(r.page->dataNotice()->text(), QString("The built-in data is back in use."));
+    }
+
+    void aDataFileBrokenByHandIsReportedUntilItIsFixed() {
+        Rig r;
+        QFile maps(r.store->dataDir() + "/maps.json");
+        QVERIFY(maps.open(QIODevice::WriteOnly));
+        maps.write("[ { \"name\": ");
+        maps.close();
+        QVERIFY(!r.store->load());
+        QVERIFY(r.page->dataNotice()->isProblem());
+        QVERIFY(r.page->dataNotice()->text().startsWith("maps.json"));
+        QVERIFY(r.page->dataNotice()->text().endsWith("The last good data stays in use."));
+        QVERIFY(r.store->resetToDefaults());
+        QVERIFY(!r.page->dataNotice()->isProblem());
+    }
+
+    void thePageSaysWhereTheFilesAre() {
+        Rig r;
+        const QString all = shownLabels(r.page.get()).join(' ');
+        QVERIFY(all.contains(QDir::toNativeSeparators(r.store->dataDir())));
+        QVERIFY(all.contains(QDir::toNativeSeparators(r.settings->file())));
+    }
+
+    void theSettingsPageIsBlackAndRedWithNoYellow() {
+        Rig r({"ALT+Z"});
+        const QImage shot = r.page->grab().toImage();
+        QCOMPARE(yellow(shot), 0);
+        QCOMPARE(shot.pixelColor(3, 3), colors().background);
+        int red = 0;
+        for (int y = 0; y < shot.height(); y++) for (int x = 0; x < shot.width(); x++) { const QColor c = shot.pixelColor(x, y); red += c.red() > 200 && c.green() < 110 && c.blue() < 110; }
+        QVERIFY(red > 400);
+    }
+};
+
+QTEST_MAIN(TestSettingsPage)
+#include "tst_settingspage.moc"

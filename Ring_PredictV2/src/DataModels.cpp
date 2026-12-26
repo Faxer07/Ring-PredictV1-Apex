@@ -436,6 +436,7 @@ bool DataStore::load() {
     const bool same = data_ && *data_ == *fresh;
     data_ = fresh;
     if (!same) emit dataChanged();
+    emit loaded();
     return true;
 }
 

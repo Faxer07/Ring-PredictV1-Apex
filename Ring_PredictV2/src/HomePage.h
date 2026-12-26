@@ -28,6 +28,7 @@ class GameState;
 class MapPictures;
 class MapRenderer;
 class MeterRow;
+class Notice;
 class RingCard;
 class WarningPanel;
 
@@ -88,10 +89,9 @@ private:
     QScrollArea *consoleScroll_ = nullptr, *columnScroll_ = nullptr;
 
     // hero
-    QLabel *headline_ = nullptr, *statusText_ = nullptr, *hint_ = nullptr;
-    QWidget* status_ = nullptr;
+    QLabel *headline_ = nullptr, *hint_ = nullptr;
+    Notice* status_ = nullptr;
     Button *upload_ = nullptr, *tap_ = nullptr;
-    bool statusProblem_ = false;
 
     // choices
     std::array<RingCard*, 3> ringCards_{};

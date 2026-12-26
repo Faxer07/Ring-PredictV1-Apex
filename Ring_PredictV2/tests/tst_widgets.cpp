@@ -223,6 +223,31 @@ private slots:
         QVERIFY(panel.heightForWidth(260) > panel.heightForWidth(700));  // the sentence wraps
     }
 
+    void aNoticeIsHiddenUntilItHasSomethingToSay() {
+        QWidget box;
+        QVBoxLayout* v = new QVBoxLayout(&box);
+        Notice* notice = new Notice;
+        v->addWidget(notice);
+        box.resize(500, 120);
+        box.move(400, 300);
+        box.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&box));
+        QVERIFY(!notice->isVisible());
+        notice->say("Imported maps.json.");
+        QVERIFY(notice->isVisible());
+        QCOMPARE(notice->text(), QString("Imported maps.json."));
+        QVERIFY(!notice->isProblem());
+        QCOMPARE(count(painted(*notice), reddish), 0);
+        notice->say("zoneStats.json: row 3 has no map.", true);
+        QVERIFY(notice->isProblem());
+        const QImage shot = painted(*notice);
+        QVERIFY(reddish(shot.pixelColor(1, shot.height() / 2)));          // a red bar in front of a problem
+        QVERIFY(count(shot, whitish) > 40);                              // and the words stay white
+        notice->say(QString());
+        QVERIFY(!notice->isVisible());
+        QVERIFY(!notice->isProblem());
+    }
+
     // ---- Charts
 
     void barsAreAsLongAsTheirShares() {

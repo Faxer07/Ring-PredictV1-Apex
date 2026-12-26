@@ -5,10 +5,16 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QAbstractButton>
+#include <QTemporaryDir>
 
 #include "AppWindow.h"
 #include "MapsPage.h"
 #include "PoiDetailPage.h"
+#include "SettingsManager.h"
+#include "SettingsPage.h"
+#include "DataModels.h"
+#include "HotkeyManager.h"
 #include "GameState.h"
 #include "HomePage.h"
 #include "MapPictures.h"
@@ -119,6 +125,38 @@ int main(int argc, char** argv) {
         page.resize(1360, 2000);
         app.processEvents();
         page.grab().save(out + QString("/poi-%1-tall.png").arg(tag));
+    }
+    // the Settings page: as it opens, while a field records, and with an error and the reset question showing
+    {
+        struct NoSystem : HotkeyBackend {
+            bool registerHotkey(int, const Hotkey& key) override { return key.toString() != "ALT+Y"; }
+            void unregisterHotkey(int) override {}
+            bool isGlobal() const override { return true; }
+        };
+        QTemporaryDir dir;
+        SettingsManager settings(dir.filePath("config.json"));
+        settings.load();
+        HotkeyManager hotkeys(std::make_unique<NoSystem>());
+        hotkeys.start(Hotkey::parse("ALT+Z"), Hotkey::parse("ALT+O"));
+        DataStore store(dir.filePath("data"));
+        store.load();
+        SettingsPage page(&settings, &hotkeys, &store);
+        page.resize(1360, 804);
+        page.show();
+        app.processEvents();
+        page.grab().save(out + "/settings.png");
+        page.field(HotkeyAction::Capture)->startRecording();
+        app.processEvents();
+        page.grab().save(out + "/settings-recording.png");
+        page.field(HotkeyAction::Capture)->cancelRecording();
+        emit page.field(HotkeyAction::Overlay)->recorded(Hotkey::parse("ALT+Y"));
+        for (QAbstractButton* b : page.findChildren<QAbstractButton*>()) if (b->text() == "Reset Data to Defaults") b->click();
+        settings.setOverlayOpacity(5);
+        app.processEvents();
+        page.grab().save(out + "/settings-error.png");
+        page.resize(760, 1000);
+        app.processEvents();
+        page.grab().save(out + "/settings-narrow.png");
     }
     return 0;
 }

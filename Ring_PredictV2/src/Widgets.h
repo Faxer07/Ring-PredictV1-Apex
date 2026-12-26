@@ -159,6 +159,25 @@ private:
     QLabel* label_;
 };
 
+// A line that reports back: what was done, or, with a red bar in front, what went wrong. Hidden while it has
+// nothing to say. Its top margin, if it is given one, lies above the bar.
+class Notice : public QWidget {
+    Q_OBJECT
+public:
+    explicit Notice(double pixels = 15, QWidget* parent = nullptr);
+    QString text() const;
+    bool isProblem() const { return problem_; }
+    void say(const QString& text, bool problem = false);       // nothing to say hides the line
+    QLabel* label() const { return label_; }
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+
+private:
+    QLabel* label_;
+    bool problem_ = false;
+};
+
 // Ranked horizontal bars: a name, a bar as long as its share, the figure at its tip
 class BarChart : public QWidget {
     Q_OBJECT
