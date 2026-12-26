@@ -1,0 +1,73 @@
+/* Ring_PredictV2 theme: black, red and white.
+
+   These eight colors are the only ones the app uses. Every screen, the map and the overlay read them from here,
+   so changing one changes it everywhere. Write each as #RRGGBB.
+
+   Red means "press this", "this is selected" or "it ends here". Text is white or gray, and black on red.
+   Keep text at least 4.5 to 1 against what it sits on: the app checks at startup and Settings says so if it is not.
+   To try other colors without rebuilding, edit resources/stylesheets/theme.qss beside the program.
+
+   @background:      #000000;    windows, pages, the overlay
+   @raised:          #1F0000;    a control under the pointer
+   @accent:          #FF0000;    filled buttons, the selected card and map, badges, legend swatches, charts
+   @accent-hover:    #FF4D4D;    a filled button under the pointer
+   @accent-inactive: #800000;    the same things at rest or switched off: outlines, tracks, disabled fills
+   @text:            #FFFFFF;    what you read
+   @text-secondary:  #A6A6A6;    small print
+   @on-accent:       #000000;    text on red
+*/
+
+QWidget {
+    background-color: @background;
+    color: @text;
+    selection-background-color: @accent;
+    selection-color: @on-accent;
+}
+QLabel { background: transparent; }
+QLabel[tone="secondary"] { color: @text-secondary; }
+QLabel[tone="on-accent"] { color: @on-accent; }
+
+QToolTip {
+    background-color: @background;
+    color: @text;
+    border: 1px solid @accent;
+    padding: 6px 8px;
+}
+
+QScrollArea { border: none; }
+QScrollBar:vertical { background: @background; width: 12px; margin: 0; border: none; }
+QScrollBar:horizontal { background: @background; height: 12px; margin: 0; border: none; }
+QScrollBar::handle:vertical { background: @accent-inactive; min-height: 40px; }
+QScrollBar::handle:horizontal { background: @accent-inactive; min-width: 40px; }
+QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { background: @accent; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: none; background: none; }
+QScrollBar::add-page, QScrollBar::sub-page { background: none; }
+
+/* the list a drop-down opens */
+QComboBox QAbstractItemView {
+    background-color: @background;
+    color: @text;
+    border: 1px solid @accent;
+    outline: none;
+    selection-background-color: @accent;
+    selection-color: @on-accent;
+}
+
+QMenu { background-color: @background; color: @text; border: 1px solid @accent; padding: 4px; }
+QMenu::item { padding: 8px 18px; background: transparent; }
+QMenu::item:selected { background-color: @accent; color: @on-accent; }
+QMenu::item:disabled { color: @text-secondary; }
+QMenu::separator { height: 1px; background: @accent-inactive; margin: 4px 0; }
+
+/* buttons the app does not draw itself (message boxes) */
+QPushButton {
+    background-color: @background;
+    color: @text;
+    border: 1px solid @accent;
+    padding: 9px 16px;
+    min-width: 72px;
+}
+QPushButton:hover { background-color: @raised; }
+QPushButton:default { background-color: @accent; color: @on-accent; }
+QPushButton:default:hover { background-color: @accent-hover; border-color: @accent-hover; }
+QPushButton:disabled { border-color: @accent-inactive; color: @text-secondary; }

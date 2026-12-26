@@ -1,0 +1,178 @@
+// The theme: black, red and white, legible everywhere, and no yellow left over from V1.
+#include <QtTest>
+
+#include <QApplication>
+#include <QDirIterator>
+#include <QFontInfo>
+#include <QRegularExpression>
+
+#include "Theme.h"
+
+using namespace rp;
+
+class TestTheme : public QObject {
+    Q_OBJECT
+private slots:
+    void theBuiltInStyleSheetIsSound() {
+        const Theme theme;
+        QVERIFY2(theme.problems().isEmpty(), qPrintable(theme.problems().join(' ')));
+    }
+
+    void theColorsAreTheSpecifiedOnes() {
+        const ThemeColors c = Theme().colors();
+        QCOMPARE(c.background, QColor("#000000"));
+        QCOMPARE(c.accent, QColor("#FF0000"));
+        QCOMPARE(c.accentInactive, QColor("#800000"));
+        QCOMPARE(c.text, QColor("#FFFFFF"));
+        QCOMPARE(c.onAccent, QColor("#000000"));
+        // secondary text is a gray: no hue of its own
+        QCOMPARE(c.textSecondary.red(), c.textSecondary.green());
+        QCOMPARE(c.textSecondary.green(), c.textSecondary.blue());
+    }
+
+    void contrastFollowsTheWcagFormula() {
+        QCOMPARE(Theme::contrast(QColor("#FFFFFF"), QColor("#000000")), 21.0);
+        QCOMPARE(Theme::contrast(QColor("#000000"), QColor("#FFFFFF")), 21.0);
+        QVERIFY(std::abs(Theme::contrast(QColor("#FF0000"), QColor("#000000")) - 5.25) < 0.01);
+        QVERIFY(std::abs(Theme::contrast(QColor("#FFFFFF"), QColor("#FF0000")) - 4.0) < 0.01);   // why text on red is black
+        QCOMPARE(Theme::contrast(QColor("#777777"), QColor("#777777")), 1.0);
+    }
+
+    void everyPairOfTextAndBackgroundIsLegible() {
+        const QList<TextPair> pairs = Theme().textPairs();
+        QVERIFY(pairs.size() >= 8);
+        for (const TextPair& p : pairs) {
+            const double ratio = Theme::contrast(p.text, p.background);
+            QVERIFY2(ratio >= 4.5, qPrintable(QString("%1: %2 on %3 is only %4 to 1")
+                .arg(p.what, p.text.name(), p.background.name()).arg(ratio, 0, 'f', 2)));
+        }
+    }
+
+    void yellowIsRecognized() {
+        for (const char* hex : {"#ffd801", "#bda21c", "#fff3a8", "#ffe75a", "#4a3f00", "#FFFF00", "#E6C200"})
+            QVERIFY2(Theme::isYellow(QColor(hex)), hex);
+        for (const char* hex : {"#FF0000", "#800000", "#FFFFFF", "#000000", "#A6A6A6", "#FF4D4D", "#1F0000", "#1f2143", "#456b90", "#FF8A80", "#130f00"})
+            QVERIFY2(!Theme::isYellow(QColor(hex)), hex);
+    }
+
+    void noColorOfTheThemeIsYellow() {
+        const Theme theme;
+        const ThemeColors c = theme.colors();
+        for (const QColor& color : {c.background, c.raised, c.accent, c.accentHover, c.accentInactive, c.text, c.textSecondary, c.onAccent})
+            QVERIFY2(!Theme::isYellow(color), qPrintable(color.name()));
+        for (const TextPair& p : theme.textPairs()) { QVERIFY(!Theme::isYellow(p.text)); QVERIFY(!Theme::isYellow(p.background)); }
+    }
+
+    // Colors are written once, at the top of the style sheet, and nowhere else
+    void theStyleSheetNamesNoColorOfItsOwn() {
+        const QString sheet = Theme().styleSheet();
+        QVERIFY(!sheet.isEmpty());
+        QVERIFY2(!sheet.contains('@'), "a color name was left unresolved");
+        QVERIFY(sheet.contains("#ff0000", Qt::CaseInsensitive));
+        QVERIFY(sheet.contains("#000000"));
+
+        QFile file(QStringLiteral(RP_SOURCE_DIR "/resources/stylesheets/theme.qss"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QString raw = QString::fromUtf8(file.readAll());
+        const qsizetype rules = raw.indexOf("*/");
+        QVERIFY(rules > 0);
+        const auto stray = QRegularExpression("#[0-9a-fA-F]{3,8}\\b|rgba?\\(").match(raw, rules);
+        QVERIFY2(!stray.hasMatch(), qPrintable("a rule names a color directly: " + stray.captured()));
+    }
+
+    void aThemeFileCanChangeAColor() {
+        QFile file(QStringLiteral(RP_SOURCE_DIR "/resources/stylesheets/theme.qss"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QString raw = QString::fromUtf8(file.readAll());
+        QVERIFY(raw.contains("#FF0000"));
+        raw.replace("#FF0000", "#FF1A1A");
+        const Theme theme(raw);
+        QVERIFY2(theme.problems().isEmpty(), qPrintable(theme.problems().join(' ')));
+        QCOMPARE(theme.colors().accent, QColor("#FF1A1A"));
+        QVERIFY(theme.styleSheet().contains("#ff1a1a", Qt::CaseInsensitive));
+        QVERIFY(!theme.styleSheet().contains("#ff0000", Qt::CaseInsensitive));
+    }
+
+    void aDamagedThemeFileKeepsTheBuiltInColors() {
+        const Theme theme(QStringLiteral("/* @accent: banana; @text: #FFFFFF; */ QWidget { color: @text; background: @background; }"));
+        QCOMPARE(theme.colors().accent, QColor("#FF0000"));
+        QCOMPARE(theme.colors().background, QColor("#000000"));
+        QVERIFY(!theme.problems().isEmpty());
+        QVERIFY(theme.problems().join(' ').contains("accent"));
+        QVERIFY(!theme.styleSheet().contains('@'));
+
+        const Theme empty{QString()};
+        QCOMPARE(empty.colors().accent, QColor("#FF0000"));
+    }
+
+    // A theme file that would make text unreadable is reported, so the app can say so
+    void aThemeFileWithUnreadableTextIsReported() {
+        const Theme theme(QStringLiteral("/* @text-secondary: #333333; */"));
+        QCOMPARE(theme.colors().textSecondary, QColor("#333333"));
+        QVERIFY(theme.problems().join(' ').contains("4.5"));
+    }
+
+    void theFontIsCousine() {
+        QVERIFY(Theme::loadFonts());
+        const QFont regular = Theme::font(15);
+        QCOMPARE(QFontInfo(regular).family(), QString("Cousine"));
+        QCOMPARE(regular.pixelSize(), 15);
+        QVERIFY(!regular.bold());
+        QVERIFY(Theme::font(15, true).bold());
+        QVERIFY(QFontInfo(regular).fixedPitch());
+    }
+
+    // Display sizes are tracked in, as in V1; body text is left alone
+    void bigTypeIsSetTight() {
+        QVERIFY(Theme::loadFonts());
+        QFont loose = Theme::font(44);
+        loose.setLetterSpacing(QFont::PercentageSpacing, 100);
+        QVERIFY(QFontMetricsF(Theme::font(44)).horizontalAdvance("CALL THE LAST RING") < QFontMetricsF(loose).horizontalAdvance("CALL THE LAST RING") - 5);
+        QCOMPARE(Theme::font(44).letterSpacingType(), QFont::PercentageSpacing);
+        QVERIFY(Theme::font(44).letterSpacing() < 100);
+        QVERIFY(Theme::font(15).letterSpacing() == 0 || Theme::font(15).letterSpacing() == 100);
+    }
+
+    // No source file, style sheet or data file carries one of V1's yellows
+    void noSourceFileHoldsAYellow() {
+        const QRegularExpression hex("#([0-9a-fA-F]{8}|[0-9a-fA-F]{6})\\b"), triple("(?:QColor|qRgba?|rgba?)\\(\\s*(\\d{1,3})\\s*,\\s*(\\d{1,3})\\s*,\\s*(\\d{1,3})");
+        int files = 0, colors = 0;
+        for (const char* folder : {"/src", "/resources/stylesheets", "/data"}) {
+            QDirIterator it(QStringLiteral(RP_SOURCE_DIR) + folder, {"*.h", "*.cpp", "*.qss", "*.json"}, QDir::Files, QDirIterator::Subdirectories);
+            while (it.hasNext()) {
+                QFile file(it.next());
+                QVERIFY(file.open(QIODevice::ReadOnly));
+                const QString text = QString::fromUtf8(file.readAll());
+                files++;
+                for (auto m = hex.globalMatch(text); m.hasNext();) {
+                    const QString found = m.next().captured(1);
+                    const QColor color("#" + found.left(6));             // written #RRGGBB or #RRGGBBAA here
+                    colors++;
+                    QVERIFY2(!Theme::isYellow(color), qPrintable(file.fileName() + " holds the yellow #" + found));
+                }
+                for (auto m = triple.globalMatch(text); m.hasNext();) {
+                    const auto found = m.next();
+                    colors++;
+                    QVERIFY2(!Theme::isYellow(QColor(found.captured(1).toInt(), found.captured(2).toInt(), found.captured(3).toInt())),
+                             qPrintable(file.fileName() + " holds the yellow " + found.captured()));
+                }
+            }
+        }
+        QVERIFY(files > 10);
+        QVERIFY(colors > 10);
+    }
+
+    void theAppWearsTheTheme() {
+        Theme::install(*qApp);
+        QCOMPARE(qApp->palette().color(QPalette::Window), QColor("#000000"));
+        QCOMPARE(qApp->palette().color(QPalette::WindowText), QColor("#FFFFFF"));
+        QCOMPARE(qApp->palette().color(QPalette::Highlight), QColor("#FF0000"));
+        QCOMPARE(qApp->palette().color(QPalette::HighlightedText), QColor("#000000"));
+        QCOMPARE(QFontInfo(qApp->font()).family(), QString("Cousine"));
+        QVERIFY(!qApp->styleSheet().isEmpty());
+        QCOMPARE(colors().accent, QColor("#FF0000"));
+    }
+};
+
+QTEST_MAIN(TestTheme)
+#include "tst_theme.moc"

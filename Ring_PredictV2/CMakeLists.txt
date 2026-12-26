@@ -50,6 +50,19 @@ qt_add_resources(ringcore "defaults" PREFIX "/defaults" BASE data
 add_library(ringvision STATIC src/MapDetector.cpp src/MapDetector.h)
 target_link_libraries(ringvision PUBLIC ringcore ${OpenCV_LIBS})
 
+# ---- ringui: the windows. A library, so the tests can drive the same widgets the program shows.
+add_library(ringui STATIC
+  src/Theme.cpp src/Theme.h
+  src/MapPictures.cpp src/MapPictures.h
+  src/MapRenderer.cpp src/MapRenderer.h
+)
+target_link_libraries(ringui PUBLIC ringvision Qt6::Widgets Qt6::Concurrent)
+# Fonts, the style sheet and the map pictures travel inside the program
+file(GLOB RP_IMAGES CONFIGURE_DEPENDS resources/images/*.webp)
+qt_add_resources(ringui "assets" PREFIX "/" BASE resources OPTIONS -no-compress
+  FILES resources/fonts/Cousine-Regular.ttf resources/fonts/Cousine-Bold.ttf
+        resources/stylesheets/theme.qss ${RP_IMAGES})
+
 if(RP_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)
