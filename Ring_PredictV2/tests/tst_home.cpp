@@ -402,6 +402,25 @@ private slots:
         QVERIFY(!shows(p, label(p, none)));
     }
 
+    void aCardCanBePutOnThePageTakenOffAndPutBack() {
+        Home h = home();
+        QLabel* card = new QLabel("CHECK THIS");
+        card->hide();                                                // as it is before there is anything to ask
+        h.page->setConfirmCard(card);
+        QApplication::processEvents();
+        QVERIFY(card->isVisible());
+        QVERIFY(h.page->isAncestorOf(card));
+        h.page->setConfirmCard(card);                                // again: nothing changes
+        QVERIFY(card->isVisible());
+        h.page->setConfirmCard(nullptr);
+        QVERIFY(!card->isVisible());
+        QVERIFY(!h.page->isAncestorOf(card));                        // the page gave it back
+        h.page->setConfirmCard(card);
+        QApplication::processEvents();
+        QVERIFY(card->isVisible());
+        h.page->setConfirmCard(nullptr);
+        delete card;
+    }
     void theHintNamesTheHotkeys() {
         Home h = home();
         QWidget* p = h.page.get();

@@ -77,6 +77,16 @@ private slots:
         s.setStage(7);
         QCOMPARE(s.stage(), 2);
     }
+    void aNewGameAnnouncesItself() {
+        GameState s(shippedData());
+        QSignalSpy cleared(&s, &GameState::cleared);
+        s.placeRing(2, 1500, 1000);
+        QCOMPARE(cleared.count(), 0);
+        s.newGame();
+        QCOMPARE(cleared.count(), 1);
+        s.undo();                                                   // taking it back is not a new game
+        QCOMPARE(cleared.count(), 1);
+    }
     void newGameClearsTheRingsAndUndoBringsThemBack() {
         GameState s(shippedData());
         s.placeRing(2, 1000, 1100);

@@ -12,6 +12,9 @@
 #include "AppWindow.h"
 #include "MapsPage.h"
 #include "PoiDetailPage.h"
+#include "CaptureFlow.h"
+#include "ScreenshotManager.h"
+#include "ShotKit.h"
 #include "OverlayWindow.h"
 #include "SettingsManager.h"
 #include "SettingsPage.h"
@@ -159,6 +162,25 @@ int main(int argc, char** argv) {
         page.resize(760, 1000);
         app.processEvents();
         page.grab().save(out + "/settings-narrow.png");
+    }
+    // the Home page with a reading waiting to be confirmed
+    {
+        shotkit::Kit kit;
+        for (const QSize size : {QSize(1440, 860), QSize(760, 1500)}) {
+            GameState session(data);
+            HomePage page(&session, &pictures);
+            page.map()->setAnimated(false);
+            ScreenshotManager shots(data, &pictures);
+            CaptureFlow flow(&session, &shots, &page, nullptr);
+            page.resize(size);
+            page.show();
+            app.processEvents();
+            shots.grabScreens = [&](const QList<QRect>&) { return QList<QImage>{kit.screen("E-DISTRICT", 1, .50, .52, 2, .53, .49)}; };
+            flow.captureScreen();
+            while (shots.isBusy()) app.processEvents(QEventLoop::AllEvents, 50);
+            app.processEvents();
+            page.grab().save(out + QString("/home-confirm-%1.png").arg(size.width()));
+        }
     }
     // the overlay in each of its states, pasted onto one sheet over a bright and a dark backdrop
     {

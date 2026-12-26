@@ -6,6 +6,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImageReader>
+#include <QPainter>
 #include <QPixmap>
 #include <QScreen>
 #include <QtConcurrent>
@@ -25,13 +26,26 @@ cv::Mat toBgr(const QImage& image) {
 }
 
 // Every screen as it looks now, in the screen's own pixels. Nothing but the picture on the screen is read.
-QList<QImage> grabEveryScreen() {
+QList<QImage> grabEveryScreen(const QList<QRect>& covered) {
     QList<QImage> out;
-    for (QScreen* screen : QGuiApplication::screens()) out << screen->grabWindow(0).toImage();
+    for (QScreen* screen : QGuiApplication::screens()) out << blankOut(screen->grabWindow(0).toImage(), screen->geometry(), screen->devicePixelRatio(), covered);
     return out;
 }
 
 } // namespace
+
+QImage blankOut(const QImage& picture, const QRect& screen, double ratio, const QList<QRect>& covered) {
+    if (picture.isNull() || covered.isEmpty()) return picture;
+    QImage out = picture;
+    QPainter painter(&out);
+    for (const QRect& window : covered) {
+        const QRect shared = window.intersected(screen);
+        if (!shared.isValid()) continue;
+        const QRectF pixels((shared.x() - screen.x()) * ratio, (shared.y() - screen.y()) * ratio, shared.width() * ratio, shared.height() * ratio);
+        painter.fillRect(pixels, Qt::black);
+    }
+    return out;
+}
 
 // What pictures are compared with. The comparison tables take a moment to make, so they are made on the worker
 // thread, once, when the first picture comes in.
@@ -59,6 +73,7 @@ struct ScreenshotManager::Job {
         ScreenRead out;
         out.source = source;
         out.name = name;
+        out.again = onlyMap >= 0;
         out.askedMap = onlyMap;
         if (!path.isEmpty()) {
             QImageReader file(path);
@@ -127,6 +142,7 @@ void ScreenshotManager::setData(std::shared_ptr<const DataSet> data) {
 bool ScreenshotManager::start(Job job) {
     if (busy_) return false;
     busy_ = true;
+    running_ = data_;
     emit busyChanged(true);
     if (!reader_) {
         reader_ = std::make_shared<Reader>();
@@ -137,15 +153,32 @@ bool ScreenshotManager::start(Job job) {
 }
 
 void ScreenshotManager::done() {
-    const std::pair<ScreenRead, QImage> answer = watcher_.result();
-    if (answer.first.opened) {
+    std::pair<ScreenRead, QImage> answer = watcher_.result();
+    ScreenRead& read = answer.first;
+    if (running_ != data_) {
+        // The data changed while the picture was read: the maps are found again by name, and a map that is gone
+        // was not found.
+        const auto numberNow = [this](int index) {
+            if (index < 0 || !running_ || !data_ || size_t(index) >= running_->maps.size()) return -1;
+            return data_->mapIndex(running_->maps[size_t(index)].name);
+        };
+        read.askedMap = numberNow(read.askedMap);
+        read.mapIndex = numberNow(read.mapIndex);
+        if (!read.found()) {
+            read.rings.clear();
+            read.circles.clear();
+            read.panel = QImage();
+        }
+    }
+    running_.reset();
+    if (read.found() && !read.again) {                             // a picture without a map is not worth keeping
         last_ = answer.second;
-        lastSource_ = answer.first.source;
-        lastName_ = answer.first.name;
+        lastSource_ = read.source;
+        lastName_ = read.name;
     }
     busy_ = false;
     emit busyChanged(false);
-    emit finished(answer.first);
+    emit finished(read);
 }
 
 bool ScreenshotManager::readFile(const QString& path) {
@@ -162,11 +195,11 @@ bool ScreenshotManager::readImage(const QImage& image, const QString& name) {
     return start(std::move(job));
 }
 
-bool ScreenshotManager::captureScreens() {
+bool ScreenshotManager::captureScreens(const QList<QRect>& covered) {
     if (busy_) return false;                       // before anything is grabbed
     Job job;
     job.source = ScreenRead::Source::Screen;
-    job.pictures = grabScreens ? grabScreens() : QList<QImage>();
+    job.pictures = grabScreens ? grabScreens(covered) : QList<QImage>();
     return start(std::move(job));
 }
 

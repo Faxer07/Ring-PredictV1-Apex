@@ -5,6 +5,7 @@
 #include <QApplication>
 #include <QTemporaryDir>
 
+#include "OwnWindows.h"
 #include "ScreenshotManager.h"
 #include "ShotKit.h"
 
@@ -92,6 +93,7 @@ private slots:
         QCOMPARE(read.mapIndex, -1);
         QVERIFY(read.rings.empty());
         QVERIFY(read.panel.isNull());
+        QVERIFY(!r.shots.canReread());                               // a picture without a map is not kept
     }
 
     void aSecondRequestWhileOneIsRunningIsIgnored() {
@@ -111,7 +113,7 @@ private slots:
     void everyScreenIsSearchedAndTheOneWithTheMapWins() {
         Rig r(*kit_);
         int grabs = 0;
-        r.shots.grabScreens = [&] { grabs++; return QList<QImage>{desktop_, ring2_}; };
+        r.shots.grabScreens = [&](const QList<QRect>&) { grabs++; return QList<QImage>{desktop_, ring2_}; };
         QVERIFY(r.shots.captureScreens());
         const ScreenRead read = r.wait();
         QCOMPARE(grabs, 1);
@@ -123,7 +125,7 @@ private slots:
 
     void screensWithoutAMapAreNotFound() {
         Rig r(*kit_);
-        r.shots.grabScreens = [&] { return QList<QImage>{desktop_, kit_->desktop(5)}; };
+        r.shots.grabScreens = [&](const QList<QRect>&) { return QList<QImage>{desktop_, kit_->desktop(5)}; };
         QVERIFY(r.shots.captureScreens());
         const ScreenRead read = r.wait();
         QVERIFY(read.opened);
@@ -133,12 +135,77 @@ private slots:
 
     void aScreenThatCannotBeGrabbedSaysSo() {
         Rig r(*kit_);
-        r.shots.grabScreens = [] { return QList<QImage>{QImage()}; };
+        r.shots.grabScreens = [](const QList<QRect>&) { return QList<QImage>{QImage()}; };
         QVERIFY(r.shots.captureScreens());
         const ScreenRead read = r.wait();
         QVERIFY(!read.opened);
         QVERIFY(!read.found());
         QCOMPARE(read.source, ScreenRead::Source::Screen);
+    }
+
+    void theAppsOwnWindowsAreBlankedOutOfACapture() {
+        // a screen 400 by 200 points at 2 pixels a point, standing right of another screen
+        QImage screen(800, 400, QImage::Format_RGB32);
+        screen.fill(Qt::white);
+        const QImage out = blankOut(screen, QRect(1000, 0, 400, 200), 2.0, {QRect(1100, 50, 100, 60), QRect(0, 0, 500, 500)});
+        QCOMPARE(out.size(), screen.size());
+        QCOMPARE(out.pixelColor(200 + 5, 100 + 5), QColor(Qt::black));        // inside the window: (1100-1000)*2, 50*2
+        QCOMPARE(out.pixelColor(399, 219), QColor(Qt::black));
+        QCOMPARE(out.pixelColor(190, 110), QColor(Qt::white));                // left of it
+        QCOMPARE(out.pixelColor(410, 110), QColor(Qt::white));                // right of it
+        QCOMPARE(out.pixelColor(300, 90), QColor(Qt::white));                 // above it
+        QCOMPARE(out.pixelColor(300, 230), QColor(Qt::white));                // below it
+        QCOMPARE(out.pixelColor(2, 2), QColor(Qt::white));                    // the window on the other screen is not here
+        QCOMPARE(blankOut(screen, QRect(1000, 0, 400, 200), 2.0, {}), screen);
+    }
+
+    // ---- Which parts of this app's windows are on the screen
+
+    void whatOtherWindowsCoverIsNotBlanked() {
+        const QRect own(100, 100, 400, 300);
+        // nothing in front: the whole window
+        QCOMPARE(uncovered(own, {}), QList<QRect>{own});
+        // the game in front of all of it: nothing of this app is on the screen
+        QVERIFY(uncovered(own, {QRect(0, 0, 1920, 1080)}).isEmpty());
+        // a window over the right half
+        QCOMPARE(uncovered(own, {QRect(300, 0, 900, 900)}), QList<QRect>{QRect(100, 100, 200, 300)});
+        // two windows: what is left is the top left corner
+        const QList<QRect> left = uncovered(own, {QRect(300, 0, 900, 900), QRect(0, 250, 900, 900)});
+        QCOMPARE(left, QList<QRect>{QRect(100, 100, 200, 150)});
+        // a window that does not touch it changes nothing
+        QCOMPARE(uncovered(own, {QRect(600, 600, 50, 50)}), QList<QRect>{own});
+    }
+
+    void partsMeasuredInScreenPixelsAreTurnedIntoDesktopUnits() {
+        // the window is 800 by 600 pixels on the screen, at (2000, 100); the app knows it as 400 by 300 at (1500, 50)
+        const QRect pixels(2000, 100, 800, 600), units(1500, 50, 400, 300);
+        QCOMPARE(toDesktopUnits({QRect(2000, 100, 800, 600)}, pixels, units), QList<QRect>{units});
+        QCOMPARE(toDesktopUnits({QRect(2400, 400, 400, 300)}, pixels, units), QList<QRect>{QRect(1700, 200, 200, 150)});
+        QVERIFY(toDesktopUnits({}, pixels, units).isEmpty());
+        QVERIFY(toDesktopUnits({QRect(0, 0, 10, 10)}, QRect(), units).isEmpty());    // a window without a size
+    }
+
+    void aWindowThatIsNotOnTheScreenHasNoPartsToBlank() {
+        QWidget window;
+        window.setGeometry(60, 70, 300, 200);
+        QVERIFY(visibleParts(&window).isEmpty());                    // not shown yet
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QCOMPARE(visibleParts(&window), QList<QRect>{window.frameGeometry()});
+        window.showMinimized();
+        QTRY_VERIFY(window.isMinimized());
+        QVERIFY(visibleParts(&window).isEmpty());
+        window.hide();
+        QVERIFY(visibleParts(&window).isEmpty());
+    }
+
+    void theWindowsToLeaveOutArePassedToTheGrab() {
+        Rig r(*kit_);
+        QList<QRect> seen;
+        r.shots.grabScreens = [&](const QList<QRect>& covered) { seen = covered; return QList<QImage>{desktop_}; };
+        QVERIFY(r.shots.captureScreens({QRect(10, 20, 300, 200)}));
+        r.wait();
+        QCOMPARE(seen, QList<QRect>{QRect(10, 20, 300, 200)});
     }
 
     void aPictureFileIsRead() {
@@ -206,6 +273,30 @@ private slots:
         r.shots.setData(kit_->data);
         QVERIFY(r.shots.readImage(ring2_));
         QVERIFY(r.wait().found());
+    }
+
+    void aChangeOfDataWhileAPictureIsReadStillNamesTheRightMap() {
+        Rig r(*kit_);
+        auto turned = std::make_shared<DataSet>(*kit_->data);
+        std::reverse(turned->maps.begin(), turned->maps.end());
+        QVERIFY(turned->mapIndex("E-DISTRICT") != kit_->map("E-DISTRICT"));
+        QVERIFY(r.shots.readImage(ring2_));
+        r.shots.setData(turned);                                     // the files changed while the picture was read
+        const ScreenRead read = r.wait();
+        QVERIFY(read.found());
+        QCOMPARE(read.mapIndex, turned->mapIndex("E-DISTRICT"));     // the number the map has now
+
+        auto without = std::make_shared<DataSet>(*kit_->data);
+        without->maps.erase(without->maps.begin() + kit_->map("E-DISTRICT"));
+        r.shots.setData(kit_->data);
+        r.shots.forget();
+        QVERIFY(r.shots.readImage(ring2_));
+        r.shots.setData(without);                                    // the map is gone from the data
+        const ScreenRead gone = r.wait();
+        QVERIFY(gone.opened);
+        QVERIFY(!gone.found());
+        QVERIFY(gone.rings.empty());
+        QVERIFY(!r.shots.canReread());
     }
 
     void closingDownWhileAPictureIsBeingReadIsSafe() {

@@ -29,6 +29,7 @@ rp_test(tst_settingspage ringui)
 rp_test(tst_hotkeybackend ringui)
 rp_test(tst_overlay ringui)
 rp_test(tst_capture ringui)
+rp_test(tst_captureflow ringui)
 rp_test(tst_appwindow ringui)
 
 # Not a test: paints the screens into PNG files, to look at them without a display

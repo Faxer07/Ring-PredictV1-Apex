@@ -360,8 +360,17 @@ void HomePage::placeMapControls() {
 }
 
 void HomePage::setConfirmCard(QWidget* card) {
-    while (QLayoutItem* item = confirmSlot_->takeAt(0)) { if (item->widget()) item->widget()->setParent(nullptr); delete item; }
-    if (card) confirmSlot_->addWidget(card);
+    const QLayoutItem* there = confirmSlot_->itemAt(0);
+    if (!there || there->widget() != card) {
+        while (QLayoutItem* item = confirmSlot_->takeAt(0)) {
+            if (QWidget* old = item->widget()) { old->hide(); old->setParent(nullptr); }
+            delete item;
+        }
+        if (card) {
+            confirmSlot_->addWidget(card);
+            card->show();                          // a card that was taken off before comes back hidden
+        }
+    }
     confirm_->setVisible(card != nullptr);
     if (card) scrollToTop();
 }

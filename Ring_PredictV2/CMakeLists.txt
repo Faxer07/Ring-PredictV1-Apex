@@ -65,9 +65,14 @@ add_library(ringui STATIC
   src/HotkeyBackends.cpp src/HotkeyBackends.h
   src/OverlayWindow.cpp src/OverlayWindow.h
   src/ScreenshotManager.cpp src/ScreenshotManager.h
+  src/OwnWindows.cpp src/OwnWindows.h
+  src/CaptureFlow.cpp src/CaptureFlow.h
   src/AppWindow.cpp src/AppWindow.h
 )
 target_link_libraries(ringui PUBLIC ringvision Qt6::Widgets Qt6::Concurrent)
+if(WIN32)
+  target_link_libraries(ringui PUBLIC dwmapi)      # asks which windows are in front of this app's (src/OwnWindows.cpp)
+endif()
 # Fonts, the style sheet and the map pictures travel inside the program
 file(GLOB RP_IMAGES CONFIGURE_DEPENDS resources/images/*.webp)
 qt_add_resources(ringui "assets" PREFIX "/" BASE resources OPTIONS -no-compress

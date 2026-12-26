@@ -11,6 +11,7 @@
 #include <QImage>
 #include <QList>
 #include <QObject>
+#include <QRect>
 #include <QString>
 
 #include "DataModels.h"
@@ -27,7 +28,8 @@ struct ScreenRead {
     QString name;                      // the file's name, for a picture from a file
     bool opened = false;               // false: the file is not a picture, or no screen could be captured
     int screen = -1;                   // for a capture: which screen the map was found on
-    int askedMap = -1;                 // 0 and up: read as this map only, because the user said which map it is
+    bool again = false;                // the picture of the answer before, read again as the map the user named
+    int askedMap = -1;                 // that map; -1 for a first reading, or when the map has left the data since
     int mapIndex = -1;                 // -1: no map in the picture
     double strength = 0;               // how well the map matches, 0 to 1
     std::vector<DetectedRing> rings;   // smallest number first; the last one is the newest ring
@@ -37,6 +39,10 @@ struct ScreenRead {
 
     bool found() const { return mapIndex >= 0; }
 };
+
+// A screen's picture with rectangles of the desktop painted black. `screen` is where the screen lies on the desktop
+// and `ratio` how many pixels of the picture make one unit of it.
+QImage blankOut(const QImage& picture, const QRect& screen, double ratio, const QList<QRect>& covered);
 
 class ScreenshotManager : public QObject {
     Q_OBJECT
@@ -52,14 +58,16 @@ public:
     // (the request is dropped). The answer comes with finished().
     bool readFile(const QString& path);
     bool readImage(const QImage& image, const QString& name = QString());
-    bool captureScreens();
+    // `covered`: this app's own windows, as rectangles on the desktop. They are painted over before the picture
+    // is read, so that the map in the app's own window is never taken for the game's.
+    bool captureScreens(const QList<QRect>& covered = {});
     // The last picture again, compared with one map only. False when there is no picture to read again.
     bool rereadAs(int mapIndex);
     bool canReread() const { return !last_.isNull(); }
     void forget();                     // lets go of the last picture
 
-    // Every screen as it looks now. The tests put their own pictures here.
-    std::function<QList<QImage>()> grabScreens;
+    // Every screen as it looks now, with the covered rectangles painted over. The tests put their own pictures here.
+    std::function<QList<QImage>(const QList<QRect>& covered)> grabScreens;
 
 signals:
     void busyChanged(bool busy);
@@ -76,7 +84,8 @@ private:
     std::shared_ptr<Reader> reader_;   // made when the first picture comes in, and again after new data
     QFutureWatcher<std::pair<ScreenRead, QImage>> watcher_;
     bool busy_ = false;
-    QImage last_;                      // the picture the last answer came from
+    std::shared_ptr<const DataSet> running_;   // the data the reading that is running started with
+    QImage last_;                      // the last picture a map was found in
     ScreenRead::Source lastSource_ = ScreenRead::Source::File;
     QString lastName_;
 };

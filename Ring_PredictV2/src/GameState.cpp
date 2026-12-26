@@ -140,6 +140,7 @@ void GameState::newGame() {
     mine().clear();
     stage_ = 2;
     update();
+    emit cleared();
 }
 bool GameState::canUndo() const {
     if (!map()) return false;

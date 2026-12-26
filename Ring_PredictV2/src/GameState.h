@@ -108,6 +108,7 @@ public:
 
 signals:
     void changed();
+    void cleared();                                              // NEW GAME: the rings of this map were taken off
 
 private:
     std::map<int, Point>& mine();
