@@ -143,6 +143,37 @@ private slots:
         QVERIFY(rows[3] < h.map()->mapTo(p, QPoint()).y());              // above the map they choose
     }
 
+    // Maps can be added to the data files. Their buttons get more rows, and no button ever lies on another.
+    void moreMapsGetMoreRowsOfButtons() {
+        const QStringList more{"KINGS CANYON", "SKULL TOWN", "PHASE RUNNER", "PARTY CRASHER", "THE OLD SHIPYARD AT NIGHT", "ENCORE", "OVERFLOW", "HABITAT 4", "DROP OFF"};
+        for (int count : {6, 8, 9, 14}) {
+            DataSet d = *data_;
+            for (int i = 5; i < count; i++) {
+                d.maps.push_back(data_->maps[size_t(i % 5)]);
+                d.maps.back().name = more[i - 5].toStdString();
+            }
+            Home h = home({1440, 796}, std::make_shared<const DataSet>(d));
+            for (const QSize size : {QSize(1440, 796), QSize(760, 504), QSize(1120, 576), QSize(1280, 656), QSize(1920, 950)}) {
+                h.page->resize(size);
+                for (int i = 0; i < 12; i++) QApplication::processEvents();
+                QCOMPARE(h.page->size(), size);
+                QList<QRect> buttons;
+                QMap<int, int> rows;
+                for (const MapInfo& m : d.maps) {
+                    QAbstractButton* b = button(h.page.get(), QString::fromStdString(m.name));
+                    QVERIFY2(b && b->isVisible(), m.name.c_str());
+                    const QRect place(b->mapTo(h.page.get(), QPoint()), b->size());
+                    const QString where = QString("%1 maps, %2x%3: %4").arg(count).arg(size.width()).arg(size.height()).arg(QString::fromStdString(m.name));
+                    for (const QRect& other : buttons) QVERIFY2(!place.intersects(other), qPrintable(where));
+                    QVERIFY2(place.right() <= h.map()->mapTo(h.page.get(), QPoint()).x() + h.map()->width(), qPrintable(where));       // nor beyond the map
+                    buttons << place;
+                    rows[place.y()]++;
+                }
+                QCOMPARE(int(rows.size()), count <= 8 ? 2 : (count + 3) / 4);
+            }
+        }
+    }
+
     void theWarningIsHiddenAtFirst() {
         Home h = home();
         const QList<WarningPanel*> panels = h.page->findChildren<WarningPanel*>();

@@ -278,11 +278,11 @@ void HomePage::rebuildMapButtons(const QStringList& names) {
     QVBoxLayout* rows = static_cast<QVBoxLayout*>(mapButtons_->layout());
     for (QAbstractButton* old : mapGroup_->buttons()) { mapGroup_->removeButton(old); delete old; }
     while (QLayoutItem* item = rows->takeAt(0)) delete item;
-    // two rows: three and two for the five maps
-    const int count = int(names.size()), first = std::max(3, (count + 1) / 2);
+    // two rows: three and two for the five maps. With more than eight maps there are more rows.
+    const int count = int(names.size()), inARow = std::clamp((count + 1) / 2, 3, 4);
     QHBoxLayout* row = nullptr;
     for (int i = 0; i < count; i++) {
-        if (i == 0 || i == first) {
+        if (i % inARow == 0) {
             row = new QHBoxLayout;
             row->setSpacing(8);
             rows->addLayout(row);
@@ -309,6 +309,7 @@ void HomePage::fit() {
     // the answer's column is never narrower than the three ring cards side by side
     const int leastConsole = std::max(kLeastConsole, cards_->minimumSizeHint().width() + consoleScroll_->verticalScrollBar()->sizeHint().width());
     const int most = std::min(int(width() * .56), width() - 2 * kMargin - kBetween - leastConsole);
+    const int least = std::max(kSmallestMap, mapButtons_->minimumSizeHint().width());      // nor the map's narrower than its buttons
     // how big the map can be under something of this height, all of it on screen with its buttons and legend
     const auto mapUnder = [&](int top) {
         int side = most;
@@ -329,8 +330,8 @@ void HomePage::fit() {
     int side = 0;
     if (width() >= kWideFrom) {
         side = mapUnder(kMargin);
-        if (side >= kSmallestMap) layout = Layout::Beside;
-        if (QFontMetrics(across).horizontalAdvance(kHeadlineText) <= left && mapUnder(header) >= kMapUnderHeader) {
+        if (side >= least) layout = Layout::Beside;
+        if (QFontMetrics(across).horizontalAdvance(kHeadlineText) <= left && mapUnder(header) >= std::max(kMapUnderHeader, least)) {
             layout = Layout::Header;
             side = mapUnder(header);
         }
@@ -352,7 +353,7 @@ void HomePage::fit() {
     } else {
         forHeadline = std::min(kColumn, width() - 32) - columnScroll_->verticalScrollBar()->sizeHint().width();
     }
-    // the ring cards are as tall as the two rows of maps they stand beside
+    // the ring cards are at least as tall as the rows of maps they stand beside
     cards_->setMinimumHeight(layout_ == Layout::Column ? 0 : mapButtons_->sizeHint().height());
     const QFont headline = headlineFor(forHeadline);
     if (headline_->font() != headline) headline_->setFont(headline);
