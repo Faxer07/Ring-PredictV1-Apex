@@ -84,6 +84,26 @@ jobs:
           QT_QPA_PLATFORM: offscreen
       - name: Package
         run: cmake --install build --prefix package
+      - name: Start the packed program                  # by itself, with nothing but Windows on the path
+        shell: pwsh
+        run: |
+          $bin = (Resolve-Path package/bin).Path
+          Get-ChildItem $bin -Recurse -File | ForEach-Object { '{0,12:N0}  {1}' -f $_.Length, $_.FullName.Substring($bin.Length + 1) }
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          Remove-Item Env:QT_PLUGIN_PATH -ErrorAction Ignore
+          $app = Start-Process "$bin\Ring_PredictV2.exe" -PassThru -ArgumentList '--quit-after', '15000', '--settings', "$env:RUNNER_TEMP\config.json"
+          $null = $app.Handle                            # or there is no exit code to read later
+          Start-Sleep 8
+          $app.Refresh()
+          $libraries = @($app.Modules | Where-Object ModuleName -Match '^(Qt6|opencv|msvcp140|vcruntime140)')
+          $libraries.FileName
+          if (-not $app.WaitForExit(60000)) { $app.Kill(); throw 'The packed program does not end.' }
+          if ($app.ExitCode -ne 0) { throw "The packed program ended with code $($app.ExitCode)." }
+          foreach ($name in 'Qt6Core', 'opencv', 'msvcp140', 'vcruntime140') {
+            if (-not ($libraries.ModuleName -match "^$name")) { throw "The packed program did not load $name." }
+          }
+          $elsewhere = @($libraries | Where-Object { -not $_.FileName.StartsWith($bin, 'OrdinalIgnoreCase') })
+          if ($elsewhere) { throw "Missing in the package: $($elsewhere.FileName)" }
       - name: Upload the program
         uses: actions/upload-artifact@v4
         with:

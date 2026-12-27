@@ -141,8 +141,9 @@ To get a folder that can be copied to another PC:
 cmake --install build --prefix C:\Apps\Ring_PredictV2
 ```
 
-This puts `Ring_PredictV2.exe`, the libraries, `data\` and `resources\stylesheets\theme.qss` into
-`C:\Apps\Ring_PredictV2\bin`.
+This puts `Ring_PredictV2.exe`, the libraries, `data\`, `resources\stylesheets\theme.qss`, this file and `docs\`
+into `C:\Apps\Ring_PredictV2\bin`. Visual Studio's runtime libraries are among them, so nothing has to be installed
+on the other PC.
 
 With the Visual Studio generator instead of Ninja, use `-G "Visual Studio 17 2022" -A x64`, build with
 `cmake --build build --config Release`, and find the program in `build\Release`.

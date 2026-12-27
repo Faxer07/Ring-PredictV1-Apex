@@ -110,11 +110,20 @@ endif()
 #   <folder>/bin/Ring_PredictV2(.exe)
 #   <folder>/bin/data/                         maps.json, zoneStats.json, recordedGames.json and how to edit them
 #   <folder>/bin/resources/stylesheets/        theme.qss: the colors, for those who want others
-# On Windows the Qt and OpenCV libraries and Qt's plugins are copied beside the program as well (see below).
+#   <folder>/bin/README.md, <folder>/bin/docs/ how to use it, the manual test and the pictures for it
+# On Windows the Qt and OpenCV libraries and Qt's plugins are copied beside the program as well (see below), and with
+# Visual Studio its runtime libraries too: the PC the folder is copied to may have none, or older ones, and with an
+# older one the program can crash.
 include(GNUInstallDirs)
 install(TARGETS Ring_PredictV2 RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES data/maps.json data/zoneStats.json data/recordedGames.json data/README.md DESTINATION ${CMAKE_INSTALL_BINDIR}/data)
 install(FILES resources/stylesheets/theme.qss DESTINATION ${CMAKE_INSTALL_BINDIR}/resources/stylesheets)
+install(FILES README.md DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(DIRECTORY docs DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(MSVC)
+  set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ${CMAKE_INSTALL_BINDIR})
+  include(InstallRequiredSystemLibraries)
+endif()
 
 # ---- Windows: the program starts from Explorer straight out of the build folder
 # After each build, and again after an install, cmake/DeployWindows.cmake copies beside the program the libraries
