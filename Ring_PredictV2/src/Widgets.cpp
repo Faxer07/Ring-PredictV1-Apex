@@ -312,6 +312,10 @@ int ColumnsLayout::place(const QRect& rect, bool move) const {
 
 // ---- Button
 
+namespace {
+const int kAroundText = 8;                                           // the least between a button's text and its edge
+}
+
 Button::Button(const QString& text, Style style, QWidget* parent) : QAbstractButton(parent), style_(style) {
     setText(text);
     setCheckable(style == Choice || style == Nav);
@@ -334,7 +338,8 @@ QSize Button::sizeHint() const {
     if (style_ == Nav) return {letters + 28, 56};                    // as tall as the bar, so that its mark lies on the bar's edge
     return {letters + (compact_ ? 28 : 44), compact_ ? 34 : 44};
 }
-QSize Button::minimumSizeHint() const { return {std::min(sizeHint().width(), style_ == Choice ? 64 : sizeHint().width()), sizeHint().height()}; }
+// The least that shows all of the text. Choices stand side by side and may come closer to their edges than the others.
+QSize Button::minimumSizeHint() const { return {style_ == Choice ? QFontMetrics(font()).horizontalAdvance(text()) + 2 * kAroundText : sizeHint().width(), sizeHint().height()}; }
 
 void Button::keyPressEvent(QKeyEvent* e) {
     if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && !e->isAutoRepeat()) { click(); return; }
@@ -379,7 +384,7 @@ void Button::paintEvent(QPaintEvent*) {
     if (fill.isValid() || edge.isValid()) paintPanel(p, rect(), kControlRadius, fill, edge);
     p.setFont(font());
     p.setPen(ink);
-    paintLine(p, QRectF(rect()).adjusted(8, 0, -8, 0), text());
+    paintLine(p, QRectF(rect()).adjusted(kAroundText, 0, -kAroundText, 0), text());
     if (style_ == Nav && chosen) p.fillRect(QRectF(14, height() - 3, width() - 28, 3), t.accent);
     if (showsKeyboardFocus(this)) paintFocusFrame(p, style_ == Nav ? QRectF(rect()).adjusted(0, 9, 0, -9) : QRectF(rect()));
 }

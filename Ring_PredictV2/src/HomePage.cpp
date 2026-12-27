@@ -19,7 +19,7 @@ namespace rp {
 namespace {
 
 const int kWideFrom = 1040;        // a narrower window is one scrolling column
-const int kSmallestMap = 360;      // beside the answer the map is never smaller than this; else the column again
+const int kSmallestMap = 280;      // beside the answer the map is never smaller than this; else the column again
 const int kMapUnderHeader = 480;   // and a header may not press it below this
 const int kMargin = 24, kGap = 16;
 const int kBetween = 28;           // from the map to the answer
@@ -31,6 +31,7 @@ const int kBetweenActions = 40;    // from the headline to the buttons beside it
 const int kHeadline = 44, kSmallHeadline = 34;
 const int kUnderHeadline = 4;
 const int kGauge = 164, kAlternative = 170;
+const int kMostForAName = 160;     // on a map's button: a longer name is cut short there
 
 const QString kHeadlineText = QStringLiteral("CALL THE LAST RING BEFORE IT CLOSES");
 
@@ -288,7 +289,8 @@ void HomePage::rebuildMapButtons(const QStringList& names) {
         }
         Button* button = new Button(names[i], Button::Choice);
         button->setCompact(true);
-        button->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        button->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);                     // all equally wide,
+        button->setMinimumWidth(std::min(button->minimumSizeHint().width(), kMostForAName));  // but none too narrow for its name
         mapGroup_->addButton(button, i);
         row->addWidget(button, 1);
         connect(button, &Button::clicked, this, [this, i] { state_->setMap(i); });

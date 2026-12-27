@@ -2,20 +2,19 @@
 // taken. Needs a desktop, so CTest runs it on Windows only, and on the "windows" platform instead of the "offscreen" one.
 #include <QtTest>
 
-#include <array>
-#include <cmath>
 #include <random>
 
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QPainter>
-#include <QRasterWindow>
 #include <QScreen>
 
 #include "DesktopDuplication.h"
+#include "DesktopKit.h"
 #include "ScreenGrab.h"
 
 using namespace rp;
+using desktopkit::agreement;
 
 namespace {
 
@@ -30,46 +29,6 @@ QImage scene(int number, QSize size) {
     return out;
 }
 
-// The share of a picture that agrees with what was painted. Where that is little, the log gets a map of it.
-double agreement(const char* what, const QImage& got, const QImage& painted) {
-    const int across = 48, down = 18;
-    std::array<int, across * down> same{}, all{};
-    int agreeing = 0, looked = 0;
-    if (got.size() == painted.size()) {
-        for (int y = 0; y < got.height(); y += 5) for (int x = 0; x < got.width(); x += 5) {
-            const QColor p = got.pixelColor(x, y), q = painted.pixelColor(x, y);
-            const bool agrees = std::abs(p.red() - q.red()) <= 8 && std::abs(p.green() - q.green()) <= 8 && std::abs(p.blue() - q.blue()) <= 8;
-            const size_t cell = size_t(y * down / got.height() * across + x * across / got.width());
-            same[cell] += agrees; all[cell]++;
-            agreeing += agrees; looked++;
-        }
-    }
-    const double share = looked ? double(agreeing) / looked : 0;
-    if (share > .9) return share;
-    qInfo().noquote() << what << "agrees by" << share << "| picture" << got.size() << (isOneColor(got) ? "in one color" : "with shapes in it") << "| painted" << painted.size();
-    for (int y = 0; looked && y < down; y++) {
-        QString line;
-        for (int x = 0; x < across; x++) {
-            const size_t cell = size_t(y * across + x);
-            line += same[cell] * 10 >= all[cell] * 9 ? '#' : same[cell] * 10 >= all[cell] * 2 ? '+' : '.';
-        }
-        qInfo().noquote() << "   " << line;
-    }
-    return share;
-}
-
-class Picture : public QRasterWindow {
-public:
-    QImage image;
-    int paints = 0;
-protected:
-    void paintEvent(QPaintEvent*) override {
-        QPainter p(this);
-        p.drawImage(QRect(QPoint(), size()), image);
-        paints++;
-    }
-};
-
 } // namespace
 
 class TestDesktop : public QObject {
@@ -77,9 +36,9 @@ class TestDesktop : public QObject {
 
     // A picture that fills the first screen, in front of everything. A taskbar or a notice may still lie over a part.
     struct Stage {
-        Picture window;
+        desktopkit::Picture window;
         QScreen* screen = QGuiApplication::primaryScreen();
-        const QSize pixels = (QSizeF(screen->size()) * screen->devicePixelRatio()).toSize();
+        const QSize pixels = desktopkit::pixelsOf(screen);
         const int here = int(QGuiApplication::screens().indexOf(screen));
 
         Stage() {

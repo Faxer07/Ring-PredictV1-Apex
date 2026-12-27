@@ -246,7 +246,7 @@ private slots:
 
     // No text is cut short, and nothing lies on anything else, in any window and whatever the page has to say
     void nothingIsCutOrCoveredAtAnySize() {
-        for (const QSize& size : {QSize(760, 504), QSize(900, 700), QSize(1040, 700), QSize(1060, 800), QSize(1280, 664), QSize(1366, 640), QSize(1440, 884), QSize(1920, 976), QSize(2560, 1300)}) {
+        for (const QSize& size : {QSize(760, 504), QSize(900, 700), QSize(1040, 700), QSize(1060, 800), QSize(1260, 570), QSize(1280, 664), QSize(1366, 640), QSize(1440, 884), QSize(1920, 976), QSize(2560, 1300)}) {
             Home h = home(size);
             const auto check = [&](const char* when) {
                 for (int i = 0; i < 12; i++) QApplication::processEvents();      // a round for every layout in another one
@@ -572,6 +572,20 @@ private slots:
         QVERIFY2(map.width() >= 480, qPrintable(QString::number(map.width())));
         QVERIFY(placeOf(p, label(p, "CALL THE LAST RING BEFORE IT CLOSES")).left() > map.right());
         QVERIFY(placeOf(p, button(p, "UPLOAD SCREENSHOT")).bottom() < placeOf(p, button(p, "RING 2")).top());
+    }
+    // A laptop at 1920 by 1080 with Windows' scaling at 150 % has 1280 by 672 to give, less the taskbar
+    void aLaptopScreenShowsTheMapAndTheAnswerTogether() {
+        for (const QSize& size : {QSize(1260, 570), QSize(1280, 585)}) {  // as the window opens there, and over the whole screen
+            Home h = home(size);
+            QWidget* p = h.page.get();
+            h.page->setHotkeyHints("In a match", {{"ALT+Z", "Read the map off your screen"}, {"ALT+Y", "Show or hide the overlay"}});
+            h.state->placeRing(2, 1000, 1000);
+            for (int i = 0; i < 12; i++) QApplication::processEvents();
+            QCOMPARE(p->size(), size);
+            QVERIFY(h.page->isWide());
+            for (QWidget* w : {static_cast<QWidget*>(h.map()), static_cast<QWidget*>(button(p, "NEW GAME")), static_cast<QWidget*>(gauge(p))})
+                QVERIFY2(p->rect().contains(placeOf(p, w)), qPrintable(QString("%1 at %2x%3").arg(w->metaObject()->className()).arg(size.width()).arg(size.height())));
+        }
     }
     // The window as the program opens it on an ordinary monitor
     void theWholePageFitsTheWindowItOpensWith() {

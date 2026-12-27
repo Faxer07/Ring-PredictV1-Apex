@@ -571,6 +571,28 @@ private slots:
         QVERIFY(qAbs(r.overlay->windowOpacity() - .70) < .01);
     }
 
+    // A see-through window's picture and opacity go to the screen together, so not every system takes a new opacity
+    // without a new painting
+    void aNewOpacityComesWithANewPainting() {
+        struct Counter : QObject {
+            int paints = 0;
+            bool eventFilter(QObject*, QEvent* e) override { paints += e->type() == QEvent::Paint; return false; }
+        };
+        Rig r(data_);
+        r.show();
+        QTest::qWait(50);
+        Counter counter;
+        r.overlay->installEventFilter(&counter);
+        const auto painted = [&] { QTest::qWait(50); return std::exchange(counter.paints, 0) > 0; };
+        QVERIFY(!painted());
+        r.overlay->setConcealed(true);
+        QVERIFY(painted());
+        r.overlay->setConcealed(false);
+        QVERIFY(painted());
+        r.settings.setOverlayOpacity(35);
+        QVERIFY(painted());
+    }
+
     void onlyNewerWindowsLeavesItOutOfCaptures_data() {
         QTest::addColumn<int>("major"); QTest::addColumn<int>("minor"); QTest::addColumn<int>("build"); QTest::addColumn<bool>("can");
         QTest::newRow("Windows 8.1") << 6 << 3 << 9600 << false;

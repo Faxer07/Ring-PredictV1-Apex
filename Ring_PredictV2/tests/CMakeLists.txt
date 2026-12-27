@@ -34,8 +34,14 @@ rp_test(tst_hotkeybackend ringui)
 rp_test(tst_overlay ringui)
 rp_test(tst_screengrab ringui)
 if(WIN32)
-  rp_test(tst_desktop ringui)                      # on the desktop itself: is what was painted there in the picture?
-  set_tests_properties(tst_desktop PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows;QT_FORCE_STDERR_LOGGING=1")
+  # On the desktop itself, one after the other. tst_desktop: is what was painted there in the picture? tst_desktopapp: the
+  # whole app beside a stand-in for the game, and once more as on a PC that shows everything half as big again.
+  set(on_the_desktop "QT_QPA_PLATFORM=windows;QT_FORCE_STDERR_LOGGING=1")
+  rp_test(tst_desktop ringui)
+  rp_test(tst_desktopapp ringui)
+  add_test(NAME tst_desktopapp_scaled COMMAND tst_desktopapp)
+  set_tests_properties(tst_desktop tst_desktopapp PROPERTIES RUN_SERIAL ON ENVIRONMENT "${on_the_desktop}")
+  set_tests_properties(tst_desktopapp_scaled PROPERTIES RUN_SERIAL ON ENVIRONMENT "${on_the_desktop};QT_SCALE_FACTOR=1.5")
 endif()
 rp_test(tst_capture ringui)
 rp_test(tst_captureflow ringui)

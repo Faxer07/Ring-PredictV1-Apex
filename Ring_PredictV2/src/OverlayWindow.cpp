@@ -135,6 +135,7 @@ void OverlayWindow::applyOpacity() {
     const double chosen = std::clamp(settings_->settings().overlayOpacity, 0, 100) / 100.0;
     const double level = concealed_ ? 0.0 : adjusting_ ? std::max(kAdjustOpacity, chosen) : chosen;
     setWindowOpacity(std::min(level, kSolid));
+    update();                                      // the opacity goes to the screen with the window's picture
 }
 
 // Where it was left, as far as that is still on a screen; the first time, the upper middle of the main screen
