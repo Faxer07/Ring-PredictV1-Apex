@@ -219,8 +219,68 @@ private slots:
         PoiRow* row = withText<PoiRow>(card, "Unknown Yet");
         QVERIFY(row);
         QCOMPARE(row->figure(), QString("N/A (PLACEHOLDER)"));
+        QCOMPARE(row->accessibleName(), QString("Unknown Yet. Not measured yet, a placeholder."));
         QVERIFY(row->barRect().isEmpty());
+        settle();
+        // in gray where the others have their figure in white
+        const auto brightest = [](PoiRow* r) {
+            const QImage shot = r->grab(QRect(r->width() - 60, 0, 60, 34)).toImage();
+            int most = 0;
+            for (int y = 0; y < shot.height(); y++) for (int x = 0; x < shot.width(); x++) most = std::max(most, shot.pixelColor(x, y).lightness());
+            return most;
+        };
+        QVERIFY(brightest(row) <= colors().textSecondary.lightness());
+        QVERIFY(brightest(withText<PoiRow>(card, "Resort")) > 240);
         QVERIFY(page->card("NEW MAP")->header()->accessibleName().contains("1 location"));
+    }
+
+    void aNameTooLongForItsLineEndsBeforeTheFigure() {
+        PoiRow row("Between Shipyard Arcade and Humbert Labs", "12.3%", .5);
+        row.move(300, 200);
+        row.resize(260, 48);
+        row.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&row));
+        const QImage shot = row.grab().toImage();
+        int free = 0, widest = 0;                                        // the widest gap in the right half, in columns
+        for (int x = 130; x < shot.width() - 14; x++) {
+            bool lit = false;
+            for (int y = 6; y < 32; y++) lit = lit || shot.pixelColor(x, y).lightness() > 90;
+            free = lit ? 0 : free + 1;
+            widest = std::max(widest, free);
+        }
+        QVERIFY2(widest >= 10, qPrintable(QString::number(widest)));
+        QCOMPARE(row.minimumSizeHint().height(), 48);
+        QVERIFY(row.minimumSizeHint().width() > 340);                    // it asks for the room it needs
+    }
+
+    void aColumnHoldsItsLongestLine() {
+        DataSet d = *data_;
+        d.maps[0].pois.push_back({"Between Shipyard Arcade and Labs", 0, 0, {}});
+        auto page = maps({1200, 800}, std::make_shared<const DataSet>(d));
+        MapCard* card = page->card("E-DISTRICT");
+        card->setExpanded(true);
+        for (const QSize& size : kSizes) {
+            page->resize(size);
+            settle();
+            for (PoiRow* row : card->rows()) QVERIFY2(row->width() >= row->minimumSizeHint().width(), qPrintable(QString("%1 at %2").arg(row->text()).arg(size.width())));
+        }
+    }
+
+    void aMapWithoutLocationsSaysWhereToAddThem() {
+        DataSet d = *data_;
+        MapInfo empty = d.maps[1];
+        empty.name = "EMPTY MAP";
+        empty.pois.clear();
+        empty.geometryPlaceholder = true;
+        d.maps.push_back(empty);
+        auto page = maps({1200, 800}, std::make_shared<const DataSet>(d));
+        MapCard* card = page->card("EMPTY MAP");
+        QCOMPARE(card->summary(), QString("0 locations, no recorded games, placeholder geometry"));
+        card->setExpanded(true);
+        settle();
+        const QString said = labelTexts(card).join(' ');
+        QVERIFY2(said.contains("This map has no locations yet.") && said.contains("maps.json"), qPrintable(said));
+        QVERIFY(!said.contains("How often"));
     }
 
     void newDataRebuildsTheCardsAndKeepsOpenOnesOpen() {
@@ -303,6 +363,53 @@ private slots:
         QCOMPARE(shot.pixelColor(at + QPoint(card->width() / 2, 1)), colors().surface);
         QCOMPARE(shot.pixelColor(at + QPoint(0, card->height() / 2)), colors().line);
         QCOMPARE(shot.pixelColor(at + QPoint(1, card->height() / 2)), colors().surface);
+    }
+
+    void aCardShowsItsMap() {
+        auto page = maps();
+        const auto shades = [&](MapCard* card) {                         // in the middle of where the picture stands
+            const QImage shot = card->header()->grab(QRect(26, 24, 40, 40)).toImage();
+            QSet<QRgb> out;
+            for (int y = 0; y < shot.height(); y++) for (int x = 0; x < shot.width(); x++) out << shot.pixel(x, y);
+            return int(out.size());
+        };
+        for (MapCard* card : page->cards()) QVERIFY2(shades(card) > 200, qPrintable(card->mapName()));
+        page->setThumbnailsShown(false);
+        for (MapCard* card : page->cards()) QCOMPARE(shades(card), 1);
+    }
+
+    void theHeadLightsUpUnderTheMouseAndAnOpenCardHasALineUnderIt() {
+        auto page = maps();
+        MapCard* card = page->card("E-DISTRICT");
+        QAbstractButton* head = card->header();
+        const auto at = [&](int x, int y) { return page->grab(QRect(card->mapTo(page.get(), QPoint(x, y)), QSize(1, 1))).toImage().pixelColor(0, 0); };
+        const int middle = card->width() / 2, under = head->height();
+        QCOMPARE(at(middle, 8), colors().surface);
+        head->setAttribute(Qt::WA_UnderMouse);
+        QCOMPARE(at(middle, 8), colors().raised);
+        head->setAttribute(Qt::WA_UnderMouse, false);
+        card->setExpanded(true);
+        settle();
+        QCOMPARE(at(middle, under), colors().line);
+        QCOMPARE(at(4, under), colors().surface);                        // it does not touch the card's edge
+        QCOMPARE(at(middle, under + 1), colors().surface);
+    }
+
+    void headsAndLinesShowWhereTheKeyboardIs() {
+        auto page = maps();
+        page->activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(page.get()));
+        MapCard* card = page->card("E-DISTRICT");
+        card->setExpanded(true);
+        settle();
+        const auto edge = [](QWidget* w) { return w->grab().toImage().pixelColor(0, w->height() / 2); };
+        for (QWidget* w : {static_cast<QWidget*>(card->header()), static_cast<QWidget*>(card->rows()[0])}) {
+            QVERIFY(edge(w) != colors().text);
+            int tabs = 0;
+            do QTest::keyClick(page.get(), Qt::Key_Tab); while (!w->hasFocus() && ++tabs < 40);
+            QVERIFY(w->hasFocus());
+            QCOMPARE(edge(w), colors().text);
+        }
     }
 
     void theCornerAtTheEndOfACardShowsWhichWayItOpens() {
@@ -429,6 +536,26 @@ private slots:
         QCOMPARE(byLocation->rows(), int(r.histogram.size()));
     }
 
+    void whereFewGamesEndedThePageSaysSo() {
+        const QString few = "A Ring 2 hardly ever lands centered here, so these odds rest on few games.";
+        auto page = detail("E-DISTRICT", "Vibe Isle");
+        QVERIFY(page->preview()->results().warning.isEmpty());
+        QVERIFY(!labelTexts(page.get()).contains(few));
+        bool seen = false;
+        for (const Poi& p : data_->maps[0].pois) {
+            page->showPoi("E-DISTRICT", QString::fromStdString(p.name));
+            const Results& r = page->preview()->results();
+            if (!r.hasPrediction || r.warning.isEmpty()) continue;
+            seen = true;
+            settle();
+            QVERIFY2(labelTexts(page.get()).contains(few), p.name.c_str());
+        }
+        QVERIFY(seen);
+        page->showPoi("STORM POINT", "The Wall");
+        settle();
+        QVERIFY(labelTexts(page.get()).contains("No recorded game on Storm Point ended where a Ring 2 centered on The Wall can still close, so there are no odds to show."));
+    }
+
     void theMapShowsTheRingCloseUpAndCannotBeChanged() {
         auto page = detail("E-DISTRICT", "Vibe Isle");
         MapRenderer* map = page->map();
@@ -456,6 +583,10 @@ private slots:
         QVERIFY(compare && compare->rows() == 2);
         QCOMPARE(compare->rowText(1), QString("Even split: 5.0%"));
         QCOMPARE(compare->tipText(1), QString("Even split: 5.0% of the games"));
+        const QImage bars = compare->grab().toImage();                   // it is there to compare with, so it is gray
+        QVERIFY(reddish(bars.pixelColor((compare->barRect(0).topLeft() + QPointF(4, compare->barRect(0).height() / 2)).toPoint())));
+        const QColor even = bars.pixelColor((compare->barRect(1).topLeft() + QPointF(4, compare->barRect(1).height() / 2)).toPoint());
+        QVERIFY2(even.red() > 80 && std::abs(even.red() - even.blue()) < 12, qPrintable(even.name()));
     }
 
     void pullCenterRelationGivesTheAverageDistance() {
@@ -495,13 +626,18 @@ private slots:
         QVERIFY(texts.join(' ').contains("maps.json"));
         QVERIFY(!page->map()->isVisible());                              // there is no ring to draw
         QVERIFY(page->findChildren<Badge*>().isEmpty());
+        page->showPoi("E-DISTRICT", "Energy Bank");
+        QVERIFY(page->preview()->hasPlacedRings());
+        page->showPoi("E-DISTRICT", "Unknown Yet");
+        QVERIFY(!page->preview()->hasPlacedRings());
     }
 
     void aMapWithoutRecordedGamesStillHasFigures() {
         auto page = detail("NEW MAP", "First Stop", {760, 2000}, withPlaceholders());
         const QStringList texts = labelTexts(page.get());
         QVERIFY(withText<QLabel>(page.get(), "First Stop (on NEW MAP)"));
-        QVERIFY(texts.count("N/A (PLACEHOLDER)") >= 2);                  // no share measured, no ring paths recorded
+        QCOMPARE(int(texts.count("N/A (PLACEHOLDER)")), 3);              // no endings, no share and no ring paths to count from
+        QVERIFY2(!texts.join(' ').contains("can still close"), "there are no games at all, whatever the place");
         QVERIFY(texts.join(' ').contains("recordedGames.json"));
         QVERIFY(texts.join(' ').contains("the pull center"));            // its distance is known all the same
     }
@@ -523,8 +659,12 @@ private slots:
         QVERIFY(withText<QLabel>(page.get(), QString::fromStdString(data_->maps[1].pois[0].name) + " (on OLYMPUS)"));
         QCOMPARE(page->preview()->mapName(), QString("OLYMPUS"));
         QCOMPARE(int(labelTexts(page.get()).count("COMMON ENDING ZONES")), 1);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCOMPARE(int(page->findChildren<Card*>().size()), 4);            // the cards before them are gone, and not only out of sight
+        QVERIFY(page->map()->isVisible());
         QVERIFY(!page->showPoi("OLYMPUS", "No Such Place"));
         QApplication::processEvents();
+        QVERIFY(!page->map()->isVisible());                              // nor is there a picture of the last one
         QVERIFY(labelTexts(page.get()).contains("No Such Place is not in the data files any more. Go back to Maps for the locations that are."));
         QVERIFY(withText<QAbstractButton>(page.get(), "BACK TO MAPS")->isVisible());
     }
@@ -557,6 +697,51 @@ private slots:
         QVERIFY(!page->isWide());
         QVERIFY(top(withText<QLabel>(page.get(), "COMMON ENDING ZONES")) > top(withText<QLabel>(page.get(), "Energy Bank (on E-DISTRICT)")));
         QVERIFY(left(map) < 100);
+    }
+
+    void theMapGetsTheRoomThereIs() {
+        auto page = detail("E-DISTRICT", "Vibe Isle", {1040, 900});
+        MapRenderer* map = page->map();
+        QLabel* title = withText<QLabel>(page.get(), "Vibe Isle (on E-DISTRICT)");
+        QAbstractButton* back = withText<QAbstractButton>(page.get(), "BACK TO MAPS");
+        const auto resized = [&](int width, int height) {
+            page->resize(width, height);
+            settle();
+            QCOMPARE(page->size(), QSize(width, height));
+        };
+        const auto firstCard = [&] { return shown<Card>(page.get()).first(); };
+        const auto middle = [](QWidget* w) { return top(w) + w->height() / 2; };
+
+        settle();
+        QVERIFY(page->isWide());
+        QVERIFY(firstCard()->width() > map->width());                    // the figures get the larger part
+        QVERIFY(std::abs(middle(title) - middle(back)) < 12);            // one line holds the button and the title
+
+        resized(1000, 900);                                              // too narrow for both side by side
+        QVERIFY(!page->isWide());
+        QVERIFY(top(title) >= top(back) + back->height());
+        QVERIFY2(map->width() > 480 && map->width() <= 520, qPrintable(QString::number(map->width())));
+        QCOMPARE(map->width(), map->height());
+
+        resized(1280, 480);                                              // too low for a picture worth looking at
+        QVERIFY(!page->isWide());
+
+        resized(2560, 1300);                                             // more than both need: all of it stands in the middle
+        QVERIFY(page->isWide());
+        const int before = left(map), after = page->width() - left(firstCard()) - firstCard()->width();
+        QVERIFY2(before > 200 && std::abs(before - after) <= 20, qPrintable(QString("%1 before, %2 after").arg(before).arg(after)));
+
+        // in a low window the picture, its legend and the line about it fill the height exactly, with or without a legend
+        for (const auto& [on, where] : {std::pair(QString("E-DISTRICT"), QString("Vibe Isle")), std::pair(QString("STORM POINT"), QString("The Wall"))}) {
+            page->showPoi(on, where);
+            resized(1600, 640);
+            QVERIFY(page->isWide());
+            QLabel* about = nullptr;
+            for (QLabel* l : shown<QLabel>(page.get())) if (l->text().startsWith("The white circle is Ring 2")) about = l;
+            QVERIFY(about);
+            const int left = page->height() - (top(about) + about->height());
+            QVERIFY2(left >= 20 && left <= 30, qPrintable(QString("%1: %2 px left under the picture").arg(where).arg(left)));
+        }
     }
 
     void theFourSectionsAreCards() {

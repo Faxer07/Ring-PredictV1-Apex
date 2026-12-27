@@ -40,6 +40,9 @@ QLabel* makeHeading(const QString& text, double pixels, Tone tone = Tone::Primar
 // True when the widget has the keyboard and the keyboard is what moved it there (Tab, a shortcut), which is when
 // a frame around it helps. A click does not ask for one.
 bool showsKeyboardFocus(const QWidget* widget);
+void forgetKeyboardFocus(QWidget* widget);             // for a click: from now on there is no frame
+// What every control has: it lights up under the mouse, which shows the hand there, and Tab reaches it
+void makeReachable(QWidget* control);
 void paintFocusFrame(QPainter& painter, const QRectF& rect, double radius = kControlRadius);
 // A panel with rounded corners. The line around it lies on whole pixels, so its straight parts are sharp.
 void paintPanel(QPainter& painter, const QRectF& rect, double radius, const QColor& fill, const QColor& edge = QColor(), double line = 1);
@@ -115,7 +118,20 @@ private:
     bool downwards_ = false;
 };
 
-class Button : public QAbstractButton {
+// Everything that can be pressed and is drawn by the app: the space bar presses it, and so does Enter, once however long
+// it is held
+class Pressable : public QAbstractButton {
+    Q_OBJECT
+public:
+    explicit Pressable(const QString& text, QWidget* parent = nullptr);
+
+protected:
+    void keyPressEvent(QKeyEvent*) override;
+    void mousePressEvent(QMouseEvent*) override;
+    void changeEvent(QEvent*) override;
+};
+
+class Button : public Pressable {
     Q_OBJECT
 public:
     enum Style {
@@ -136,9 +152,6 @@ public:
 
 protected:
     void paintEvent(QPaintEvent*) override;
-    void keyPressEvent(QKeyEvent*) override;
-    void mousePressEvent(QMouseEvent*) override;
-    void changeEvent(QEvent*) override;
 
 private:
     Style style_;
@@ -147,7 +160,7 @@ private:
 
 // RING 2, RING 3 or RING 4: concentric circles with this ring's circle in red, and small print beside them. The
 // circles get a middle once the player has put the ring on the map.
-class RingCard : public QAbstractButton {
+class RingCard : public Pressable {
     Q_OBJECT
 public:
     explicit RingCard(int ring, QWidget* parent = nullptr);
@@ -166,8 +179,6 @@ public:
 
 protected:
     void paintEvent(QPaintEvent*) override;
-    void keyPressEvent(QKeyEvent*) override;
-    void mousePressEvent(QMouseEvent*) override;
 
 private:
     void describe();
@@ -376,7 +387,7 @@ private:
 // The map's legend: WHERE IT SHOULD END, then a box and a line for each of the two reds
 QWidget* makeLegend();
 
-class CheckBox : public QAbstractButton {
+class CheckBox : public Pressable {
     Q_OBJECT
 public:
     explicit CheckBox(const QString& text, QWidget* parent = nullptr);
@@ -385,7 +396,6 @@ public:
 
 protected:
     void paintEvent(QPaintEvent*) override;
-    void mousePressEvent(QMouseEvent*) override;
 };
 
 // Like the drop-down below it leaves the mouse wheel to the page: scrolling past a control must not change it

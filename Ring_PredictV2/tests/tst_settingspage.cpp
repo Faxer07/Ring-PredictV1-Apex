@@ -4,6 +4,7 @@
 #include <QAbstractButton>
 #include <QApplication>
 #include <QLabel>
+#include <QShortcut>
 #include <QTemporaryDir>
 
 #include "Crowded.h"
@@ -87,6 +88,13 @@ struct Rig {
         QTest::mouseClick(field, Qt::LeftButton);
         QTest::keyClick(field, key, modifiers);
     }
+};
+
+// How often a widget was painted
+struct Paintings : QObject {
+    explicit Paintings(QWidget* of) { of->installEventFilter(this); }
+    bool eventFilter(QObject*, QEvent* e) override { count += e->type() == QEvent::Paint; return false; }
+    int count = 0;
 };
 
 } // namespace
@@ -193,6 +201,20 @@ private slots:
         QCOMPARE(shot(r.overlay()).pixelColor(left), colors().outline);  // only the one that waits
         QTest::keyClick(r.capture(), Qt::Key_Escape);
         QCOMPARE(shot(r.capture()).pixelColor(left), colors().outline);
+    }
+
+    void aFieldLightsUpWhileThePointerIsOverIt() {
+        Rig r;
+        settle();
+        QCOMPARE(r.capture()->cursor().shape(), Qt::PointingHandCursor);
+        Paintings paintings(r.capture());
+        const auto fill = [&] { return r.page->grab(r.at(r.capture())).toImage().pixelColor(3, r.capture()->height() / 2); };
+        for (const auto& [pointer, color] : {std::pair(r.at(r.capture()).center(), colors().raisedHover), std::pair(QPoint(3, 3), colors().raised)}) {
+            paintings.count = 0;
+            QTest::mouseMove(r.page.get(), pointer);
+            QTRY_VERIFY(paintings.count > 0);                            // at once, and without anything else changing
+            QCOMPARE(fill(), color);
+        }
     }
 
     void nothingOnThePageIsCutOrCoveredAtAnySize() {
@@ -312,6 +334,10 @@ private slots:
         Rig r;
         r.record(r.capture(), Qt::Key_C, Qt::ControlModifier);
         QVERIFY(r.page->hotkeyNotice()->isVisible());
+        QShowEvent back;                                                 // out of the taskbar again: nobody left the page
+        QSpontaneKeyEvent::setSpontaneous(&back);
+        qApp->notify(r.page.get(), &back);
+        QVERIFY(r.page->hotkeyNotice()->isVisible());
         r.page->hide();
         r.page->show();
         QVERIFY(!r.page->hotkeyNotice()->isVisible());
@@ -338,6 +364,50 @@ private slots:
         QVERIFY(!r.page->hotkeyNotice()->isVisible());
     }
 
+    void aSecondClickOnTheFieldStopsRecording() {
+        Rig r;
+        QTest::mouseClick(r.capture(), Qt::LeftButton);
+        QTest::mouseClick(r.capture(), Qt::LeftButton);
+        QVERIFY(!r.capture()->isRecording());
+        QCOMPARE(r.capture()->text(), QString("ALT+Z"));
+        QCOMPARE(int(r.system->registered.size()), 2);
+    }
+
+    // Enter starts it, and a finger stays on the key a little longer than that
+    void aHeldKeyIsNotTakenForTheNewCombination() {
+        Rig r;
+        r.capture()->setFocus(Qt::TabFocusReason);
+        QTest::keyPress(r.capture(), Qt::Key_Return);
+        for (int i = 0; i < 3; i++) {
+            QKeyEvent again(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QString(), true);
+            QApplication::sendEvent(r.capture(), &again);
+        }
+        QTest::keyRelease(r.capture(), Qt::Key_Return);
+        QVERIFY(r.capture()->isRecording());
+        QVERIFY(!r.page->hotkeyNotice()->isVisible());
+    }
+
+    // Esc on its own gives up. With a modifier it is a combination like any other, and this one belongs to Windows.
+    void escapeWithAModifierIsACombination() {
+        Rig r;
+        r.record(r.capture(), Qt::Key_Escape, Qt::ControlModifier);
+        QCOMPARE(r.page->hotkeyNotice()->text(), QString("CTRL+ESC is a Windows shortcut. Choose a different combination."));
+        QCOMPARE(r.capture()->text(), QString("ALT+Z"));
+    }
+
+    void whileAFieldWaitsTheKeysAreItsOwn() {
+        Rig r;
+        QShortcut taken(QKeySequence("Alt+X"), r.page.get());            // the same keys mean something on the page
+        QSignalSpy used(&taken, &QShortcut::activated);
+        r.page->activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(r.page.get()));
+        r.record(r.capture(), Qt::Key_X, Qt::AltModifier);
+        QCOMPARE(r.capture()->text(), QString("ALT+X"));
+        QCOMPARE(used.count(), 0);
+        QTest::keyClick(r.capture(), Qt::Key_X, Qt::AltModifier);        // and once it has them, they are the page's again
+        QCOMPARE(used.count(), 1);
+    }
+
     void clickingElsewhereStopsRecording() {
         Rig r;
         QTest::mouseClick(r.capture(), Qt::LeftButton);
@@ -356,8 +426,12 @@ private slots:
         QTest::mouseClick(r.capture(), Qt::LeftButton);
         QVERIFY(r.capture()->isRecording());
         QVERIFY(r.system->registered.isEmpty());
+        // it hears about it while it is still whole: a page half taken apart has no notice to write into any more
+        QString heardAs;
+        connect(r.capture(), &HotkeyField::recordingEnded, qApp, [&heardAs, page = r.page.get()] { heardAs = page->metaObject()->className(); });
         r.page.reset();
         QCOMPARE(int(r.system->registered.size()), 2);
+        QCOMPARE(heardAs, QString("rp::SettingsPage"));
     }
 
     void aModifierOnItsOwnKeepsWaiting() {
@@ -387,10 +461,36 @@ private slots:
         r.capture()->setFocus(Qt::TabFocusReason);
         QTest::keyClick(r.capture(), Qt::Key_Return);
         QVERIFY(r.capture()->isRecording());
+        QCOMPARE(r.capture()->accessibleDescription(), QString("Waiting for a key combination. Escape keeps ALT+Z."));
         QTest::keyClick(r.capture(), Qt::Key_J, Qt::ControlModifier | Qt::AltModifier);
         QCOMPARE(r.capture()->text(), QString("CTRL+ALT+J"));
         QVERIFY(r.capture()->accessibleName().contains("Capture Hotkey"));
-        QVERIFY(r.capture()->accessibleDescription().contains("CTRL+ALT+J"));
+        QCOMPARE(r.capture()->accessibleDescription(), QString("CTRL+ALT+J. Press Enter, then the new combination."));
+    }
+
+    void aFieldShowsWhereTheKeyboardIsUntilItIsClicked() {
+        Rig r;
+        r.page->activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(r.page.get()));
+        const auto edge = [&] { return r.page->grab(r.at(r.capture())).toImage().pixelColor(0, r.capture()->height() / 2); };
+        QCOMPARE(edge(), colors().outline);
+        int tabs = 0;
+        do QTest::keyClick(r.page.get(), Qt::Key_Tab); while (!r.capture()->hasFocus() && ++tabs < 20);
+        QVERIFY(r.capture()->hasFocus());
+        QCOMPARE(edge(), colors().text);
+        QTest::mouseClick(r.capture(), Qt::LeftButton);
+        QCOMPARE(edge(), colors().accent);                               // it waits
+        QTest::keyClick(r.capture(), Qt::Key_Escape);
+        QVERIFY(r.capture()->hasFocus());
+        QCOMPARE(edge(), colors().outline);
+    }
+
+    // A screen reader reads the label with the field, and ALT+letter shortcuts of a label go to it
+    void everyControlBelongsToItsLabel() {
+        Rig r;
+        QCOMPARE(withText<QLabel>(r.page.get(), "Capture Hotkey:")->buddy(), r.capture());
+        QCOMPARE(withText<QLabel>(r.page.get(), "Overlay Hotkey:")->buddy(), r.overlay());
+        QCOMPARE(withText<QLabel>(r.page.get(), "Overlay Opacity")->buddy(), r.page->findChild<Slider*>());
     }
 
     void resetToDefaultsRestoresBothCombinations() {
@@ -415,6 +515,10 @@ private slots:
         QCOMPARE(r.page->hotkeyNotice()->text(), QString("ALT+Z could not be registered: another program is already using it. Choose a different combination."));
         r.record(r.capture(), Qt::Key_X, Qt::AltModifier);               // choosing another one clears it
         QVERIFY(!r.page->hotkeyNotice()->isVisible());
+
+        Rig both({"ALT+Z", "ALT+Y"});
+        const QString said = both.page->hotkeyNotice()->text();
+        QVERIFY2(said.contains("ALT+Z could not be registered") && said.contains("ALT+Y could not be registered"), qPrintable(said));
     }
 
     void hotkeysThatOnlyWorkInsideTheAppAreExplained() {
@@ -452,9 +556,33 @@ private slots:
         QVERIFY(r.config().contains("35"));
         QTest::keyClick(slider, Qt::Key_Right);
         QCOMPARE(r.settings->settings().overlayOpacity, 36);
-        slider->setValue(0);
-        QVERIFY(shownLabels(r.page.get()).join(' ').contains("cannot be seen"));
         QVERIFY(slider->accessibleName().contains("Overlay Opacity"));
+        const auto warned = [&] { return shownLabels(r.page.get()).join(' ').contains("At 10% or less the overlay is hard to see. At 0% it cannot be seen at all."); };
+        slider->setValue(11);
+        QVERIFY(!warned());
+        slider->setValue(10);
+        QVERIFY(warned());
+        slider->setValue(0);
+        QVERIFY(warned());
+    }
+
+    // What the mouse is on must not move away under it
+    void controlsStayInPlaceWhileTheirWordsChange() {
+        Rig r;
+        r.page->resize(1440, 860);
+        Slider* slider = r.page->findChild<Slider*>();
+        QAbstractButton* move = withText<QAbstractButton>(r.page.get(), "Move or Resize Overlay");
+        settle();
+        const QRect where = r.at(slider), button = r.at(move);
+        for (int value : {100, 38, 11}) {
+            slider->setValue(value);
+            settle();
+            QCOMPARE(r.at(slider), where);
+        }
+        r.page->setOverlayAdjusting(true);
+        settle();
+        QCOMPARE(move->text(), QString("Done Moving Overlay"));
+        QCOMPARE(r.at(move), button);
     }
 
     void moveOrResizeOverlayAsksForTheAdjustMode() {
@@ -567,6 +695,42 @@ private slots:
         QVERIFY(r.page->dataNotice()->text().startsWith("Exported maps.json, zoneStats.json and recordedGames.json to "));
         QVERIFY(r.page->dataNotice()->text().contains("backup"));
         QVERIFY(!r.page->dataNotice()->isProblem());
+        QVERIFY(r.store->load());                                        // reading the files again, all is well: what it says stays
+        QVERIFY(r.page->dataNotice()->text().startsWith("Exported "));
+    }
+
+    void whatCouldNotBeWrittenIsSaid() {
+        Rig r;
+        const QString folder = r.dir.filePath("backup");
+        QVERIFY(QDir().mkpath(folder + "/zoneStats.json/in the way"));   // a folder where a file should go
+        r.page->chooseExportFolder = [&] { return folder; };
+        QTest::mouseClick(withText<QAbstractButton>(r.page.get(), "Export Data..."), Qt::LeftButton);
+        QVERIFY(r.page->dataNotice()->isProblem());
+        QString said = r.page->dataNotice()->text();
+        QVERIFY2(said.startsWith("Nothing was exported. zoneStats.json could not be written to ") && said.endsWith('.'), qPrintable(said));
+
+        const QString maps = r.store->dataDir() + "/maps.json";
+        QVERIFY(QFile::remove(maps));
+        QVERIFY(QDir().mkpath(maps + "/in the way"));
+        QTest::mouseClick(withText<QAbstractButton>(r.page.get(), "Reset Data to Defaults"), Qt::LeftButton);
+        QTest::mouseClick(withText<QAbstractButton>(r.page.get(), "Yes, Reset"), Qt::LeftButton);
+        QVERIFY(r.page->dataNotice()->isProblem());
+        said = r.page->dataNotice()->text();
+        QVERIFY2(said.startsWith("The data could not be reset. maps.json could not be written to ") && said.endsWith('.'), qPrintable(said));
+    }
+
+    // The question belongs to the button above it: whoever goes on to something else has answered it
+    void doingSomethingElseTakesTheQuestionBack() {
+        Rig r;
+        r.page->chooseImportFiles = [] { return QStringList(); };
+        r.page->chooseExportFolder = [] { return QString(); };
+        QAbstractButton* yes = withText<QAbstractButton>(r.page.get(), "Yes, Reset");
+        for (const char* other : {"Import Data...", "Export Data..."}) {
+            QTest::mouseClick(withText<QAbstractButton>(r.page.get(), "Reset Data to Defaults"), Qt::LeftButton);
+            QVERIFY(yes->isVisible());
+            QTest::mouseClick(withText<QAbstractButton>(r.page.get(), other), Qt::LeftButton);
+            QVERIFY2(!yes->isVisible(), other);
+        }
     }
 
     void resetDataAsksFirstAndThenPutsTheBuiltInDataBack() {
@@ -624,6 +788,8 @@ private slots:
         const QString all = shownLabels(r.page.get()).join(' ');
         QVERIFY(all.contains(QDir::toNativeSeparators(r.store->dataDir())));
         QVERIFY(all.contains(QDir::toNativeSeparators(r.settings->file())));
+        for (QLabel* l : r.page->findChildren<QLabel*>()) if (l->text().contains(QDir::toNativeSeparators(r.settings->file())))
+            QVERIFY(l->textInteractionFlags() & Qt::TextSelectableByMouse);      // to be copied
     }
 
     void theSettingsPageIsBlackAndRedWithNoYellow() {

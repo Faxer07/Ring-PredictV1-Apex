@@ -3,12 +3,12 @@
 
 #include <memory>
 
-#include <QAbstractButton>
 #include <QImage>
 #include <QList>
 #include <QWidget>
 
 #include "DataModels.h"
+#include "Widgets.h"
 
 class QLabel;
 class QVBoxLayout;
@@ -18,7 +18,7 @@ namespace rp {
 class MapPictures;
 
 // One location in a map's list: its name, how often games end there, and a thin bar as long as that share
-class PoiRow : public QAbstractButton {
+class PoiRow : public Pressable {
     Q_OBJECT
 public:
     // fill: the bar's length as a part of its track, 0 to 1. Negative when nothing was measured.
@@ -33,8 +33,6 @@ public:
 
 protected:
     void paintEvent(QPaintEvent*) override;
-    void keyPressEvent(QKeyEvent*) override;
-    void mousePressEvent(QMouseEvent*) override;
 
 private:
     QString figure_;

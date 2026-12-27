@@ -58,9 +58,7 @@ bool isModifierKey(int key) {
 // ---- HotkeyField
 
 HotkeyField::HotkeyField(const QString& name, QWidget* parent) : QWidget(parent), name_(name) {
-    setFocusPolicy(Qt::StrongFocus);
-    setCursor(Qt::PointingHandCursor);
-    setAttribute(Qt::WA_Hover);
+    makeReachable(this);
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     describe();
 }
@@ -99,7 +97,7 @@ void HotkeyField::cancelRecording() {
 
 void HotkeyField::mousePressEvent(QMouseEvent* e) {
     if (e->button() != Qt::LeftButton) { QWidget::mousePressEvent(e); return; }
-    window()->setAttribute(Qt::WA_KeyboardFocusChange, false);
+    forgetKeyboardFocus(this);
     if (recording_) cancelRecording(); else startRecording();
 }
 

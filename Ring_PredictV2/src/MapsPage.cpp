@@ -4,7 +4,6 @@
 #include <cmath>
 
 #include <QApplication>
-#include <QKeyEvent>
 #include <QLabel>
 #include <QPainter>
 #include <QPixmap>
@@ -15,7 +14,6 @@
 #include "PoiCopy.h"
 #include "PoiStats.h"
 #include "Theme.h"
-#include "Widgets.h"
 
 namespace rp {
 
@@ -26,15 +24,11 @@ const int kRowHeight = 48, kRowInset = 12, kRowBar = 4, kRowGap = 14;
 const QString kNoLocations = QStringLiteral("This map has no locations yet. Add them under \"pois\" in maps.json in the data folder; data/README.md says how.");
 
 // The top of a card. Pressing it anywhere opens or closes the card; the corner at its right end shows which.
-class CardHeader : public QAbstractButton {
+class CardHeader : public Pressable {
 public:
     CardHeader(const QString& name, const QString& summary, int locations, const QPixmap& thumbnail)
-        : summary_(summary), locations_(locations), thumbnail_(thumbnail) {
-        setText(name);
+        : Pressable(name), summary_(summary), locations_(locations), thumbnail_(thumbnail) {
         setCheckable(true);
-        setCursor(Qt::PointingHandCursor);
-        setFocusPolicy(Qt::StrongFocus);
-        setAttribute(Qt::WA_Hover);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         connect(this, &QAbstractButton::toggled, this, [this] { describe(); });
         describe();
@@ -65,14 +59,6 @@ protected:
 
         if (showsKeyboardFocus(this)) paintFocusFrame(p, QRectF(rect()), kCardRadius);
     }
-    void keyPressEvent(QKeyEvent* e) override {
-        if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) { click(); return; }
-        QAbstractButton::keyPressEvent(e);
-    }
-    void mousePressEvent(QMouseEvent* e) override {
-        window()->setAttribute(Qt::WA_KeyboardFocusChange, false);
-        QAbstractButton::mousePressEvent(e);
-    }
 
 private:
     void describe() {
@@ -92,11 +78,7 @@ QFont figureFont() { return Theme::display(15); }
 
 // ---- PoiRow
 
-PoiRow::PoiRow(const QString& name, const QString& figure, double fill, QWidget* parent) : QAbstractButton(parent), figure_(figure), fill_(fill) {
-    setText(name);
-    setCursor(Qt::PointingHandCursor);
-    setFocusPolicy(Qt::StrongFocus);
-    setAttribute(Qt::WA_Hover);
+PoiRow::PoiRow(const QString& name, const QString& figure, double fill, QWidget* parent) : Pressable(name, parent), figure_(figure), fill_(fill) {
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     setAccessibleName(fill < 0 ? QStringLiteral("%1. Not measured yet, a placeholder.").arg(name)
                                : QStringLiteral("%1. %2 of recorded games end here.").arg(name, figure));
@@ -130,14 +112,6 @@ void PoiRow::paintEvent(QPaintEvent*) {
     paintBar(p, trackRect(), fill_ < 0 ? t.raisedHover : trackColor());
     if (fill_ >= 0) paintBar(p, barRect(), t.accent);
     if (showsKeyboardFocus(this)) paintFocusFrame(p, QRectF(rect()));
-}
-void PoiRow::keyPressEvent(QKeyEvent* e) {
-    if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) { click(); return; }
-    QAbstractButton::keyPressEvent(e);
-}
-void PoiRow::mousePressEvent(QMouseEvent* e) {
-    window()->setAttribute(Qt::WA_KeyboardFocusChange, false);
-    QAbstractButton::mousePressEvent(e);
 }
 
 // ---- MapCard

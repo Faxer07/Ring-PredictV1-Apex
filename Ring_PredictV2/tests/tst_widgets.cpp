@@ -177,29 +177,93 @@ private slots:
         QCOMPARE(count(shot.copy(0, 0, shot.width(), shot.height() - 6), reddish), 0);
     }
 
-    void buttonsWorkFromTheKeyboardAndShowWhereItIs() {
+    void buttonsWorkFromTheKeyboard() {
+        Button b("FIRST", Button::Outlined);
+        RingCard card(4);
+        CheckBox box("Enable Overlay");
+        for (QAbstractButton* pressed : QList<QAbstractButton*>{&b, &card, &box}) {
+            QSignalSpy clicked(pressed, &QAbstractButton::clicked);
+            for (int key : {Qt::Key_Return, Qt::Key_Enter, Qt::Key_Space}) {
+                clicked.clear();
+                QTest::keyClick(pressed, Qt::Key(key));
+                QVERIFY2(clicked.count() == 1, pressed->metaObject()->className());
+            }
+            // however long Enter is held, it is one press
+            clicked.clear();
+            QTest::keyPress(pressed, Qt::Key_Return);
+            for (int i = 0; i < 3; i++) {
+                QKeyEvent again(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QString(), true);
+                QApplication::sendEvent(pressed, &again);
+            }
+            QTest::keyRelease(pressed, Qt::Key_Return);
+            QVERIFY2(clicked.count() == 1, pressed->metaObject()->className());
+        }
+    }
+
+    // A white frame shows where the keyboard is, to those who move with the keyboard. After a click there is none.
+    void everyControlShowsWhereTheKeyboardIs() {
+        ComboBox* list = new ComboBox;
+        list->addItem("E-DISTRICT");
+        const QList<QWidget*> controls{new Button("FIRST", Button::Outlined), new Button("Home", Button::Nav), new RingCard(3), new CheckBox("Enable Overlay"), new Slider, list};
         QWidget window;
-        QVBoxLayout layout(&window);
-        Button* first = new Button("FIRST", Button::Outlined);
-        Button* second = new Button("SECOND", Button::Outlined);
-        layout.addWidget(first);
-        layout.addWidget(second);
+        QVBoxLayout* down = new QVBoxLayout(&window);
+        for (QWidget* w : controls) down->addWidget(w);
+        Button* last = new Button("LAST", Button::Quiet);
+        down->addWidget(last);
         window.move(400, 300);
         window.show();
         window.activateWindow();
         QVERIFY(QTest::qWaitForWindowActive(&window));
-        first->setFocus(Qt::MouseFocusReason);
-        const QImage before = painted(*second);
-        QVERIFY(!whitish(before.pixelColor(0, before.height() / 2)));
-        QTest::keyClick(&window, Qt::Key_Tab);
-        QVERIFY(second->hasFocus());
-        const QImage after = painted(*second);
-        QVERIFY2(whitish(after.pixelColor(0, after.height() / 2)), "a white frame where the keyboard is");
-        QSignalSpy clicked(second, &Button::clicked);
-        QTest::keyClick(second, Qt::Key_Space);
-        QCOMPARE(clicked.count(), 1);
-        QTest::keyClick(second, Qt::Key_Return);
-        QCOMPARE(clicked.count(), 2);
+        // the frame's upper edge: a row that is white nearly from one end to the other
+        const auto framed = [](QWidget& w) {
+            const QImage shot = painted(w);
+            for (int y = 0; y < shot.height() / 2; y++) {
+                int white = 0;
+                for (int x = 0; x < shot.width(); x++) white += whitish(shot.pixelColor(x, y));
+                if (white > shot.width() / 2) return true;
+            }
+            return false;
+        };
+        QTest::mouseClick(last, Qt::LeftButton);
+        for (QWidget* w : controls) {
+            const char* what = w->metaObject()->className();
+            QVERIFY2(!framed(*w), what);
+            QTest::keyClick(&window, Qt::Key_Tab);                       // from the last one round to the first
+            QVERIFY2(w->hasFocus(), what);
+            QVERIFY2(framed(*w), what);
+        }
+        for (QWidget* w : controls) {
+            const char* what = w->metaObject()->className();
+            QTest::keyClick(&window, Qt::Key_Tab);
+            QTest::mousePress(w, Qt::LeftButton, Qt::NoModifier, QPoint(6, w->height() / 2));
+            if (w == list) list->hidePopup();
+            QTest::mouseRelease(w, Qt::LeftButton, Qt::NoModifier, QPoint(6, w->height() / 2));
+            QVERIFY2(w->hasFocus(), what);
+            QVERIFY2(!framed(*w), what);
+        }
+    }
+
+    void whatCanBePressedLightsUpAndShowsTheHand() {
+        ComboBox box;
+        box.addItem("E-DISTRICT");
+        Button filled("UPLOAD SCREENSHOT", Button::Filled), outlined("TAP THE MAP", Button::Outlined), quiet("CLOSE", Button::Quiet), choice("OLYMPUS", Button::Choice);
+        RingCard card(2);
+        CheckBox check("Enable Overlay");
+        for (QWidget* w : QList<QWidget*>{&filled, &outlined, &quiet, &choice, &card, &check, &box}) {
+            const char* what = w->metaObject()->className();
+            w->resize(w->sizeHint());
+            const QImage rest = picture(*w);
+            QCOMPARE(w->cursor().shape(), Qt::PointingHandCursor);
+            w->setAttribute(Qt::WA_UnderMouse);                          // what Qt notes when the pointer comes
+            QVERIFY2(painted(*w) != rest, what);
+            w->setAttribute(Qt::WA_UnderMouse, false);
+            QVERIFY2(painted(*w) == rest, what);
+            QVERIFY2(w->testAttribute(Qt::WA_Hover), what);              // so that it is painted anew when that happens
+        }
+        filled.setEnabled(false);                                        // nothing to press
+        QCOMPARE(filled.cursor().shape(), Qt::ArrowCursor);
+        filled.setEnabled(true);
+        QCOMPARE(filled.cursor().shape(), Qt::PointingHandCursor);
     }
 
     // ---- Ring cards
@@ -222,18 +286,6 @@ private slots:
         QCOMPARE(card.accessibleName(), QString("RING 3. Right 51% of the time, within 50 m"));
         card.setCaption(QString());
         QCOMPARE(card.accessibleName(), QString("RING 3"));
-    }
-
-    void aRingCardIsChosenFromTheKeyboardToo() {
-        RingCard card(4);
-        QSignalSpy clicked(&card, &RingCard::clicked);
-        for (int key : {Qt::Key_Return, Qt::Key_Enter, Qt::Key_Space}) {
-            card.setChecked(false);
-            clicked.clear();
-            QTest::keyClick(&card, Qt::Key(key));
-            QCOMPARE(clicked.count(), 1);
-            QVERIFY(card.isChecked());
-        }
     }
 
     // Walking in from the icon's left edge to its middle crosses several circle lines; this card's own is the red one

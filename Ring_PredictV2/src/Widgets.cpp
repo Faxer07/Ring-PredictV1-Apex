@@ -30,8 +30,6 @@ int wrappedHeight(const QFont& font, const QString& text, int width) {
     return QFontMetrics(font).boundingRect(QRect(0, 0, std::max(1, width), 100000), Qt::TextWordWrap | Qt::AlignLeft, text).height();
 }
 
-void forgetKeyboardFocus(QWidget* w) { w->window()->setAttribute(Qt::WA_KeyboardFocusChange, false); }
-
 QLabel* labelIn(const QFont& font, const QString& text, Tone tone, bool wrap) {
     QLabel* label = new QLabel(text);
     label->setFont(font);
@@ -86,6 +84,13 @@ QLabel* makeLabel(const QString& text, double pixels, bool bold, Tone tone, bool
 QLabel* makeHeading(const QString& text, double pixels, Tone tone, bool wrap) { return labelIn(Theme::display(pixels), text, tone, wrap); }
 
 bool showsKeyboardFocus(const QWidget* widget) { return widget->hasFocus() && widget->window()->testAttribute(Qt::WA_KeyboardFocusChange); }
+void forgetKeyboardFocus(QWidget* widget) { widget->window()->setAttribute(Qt::WA_KeyboardFocusChange, false); }
+
+void makeReachable(QWidget* control) {
+    control->setAttribute(Qt::WA_Hover);
+    control->setFocusPolicy(Qt::StrongFocus);                        // not Qt::WheelFocus: the wheel is the page's
+    control->setCursor(Qt::PointingHandCursor);
+}
 
 // ---- Painting
 
@@ -307,18 +312,30 @@ int ColumnsLayout::place(const QRect& rect, bool move) const {
     return top[rows - 1] + tall[rows - 1] - rect.top() + m.bottom();
 }
 
+// ---- Pressable
+
+Pressable::Pressable(const QString& text, QWidget* parent) : QAbstractButton(parent) {
+    setText(text);
+    makeReachable(this);
+}
+void Pressable::keyPressEvent(QKeyEvent* e) {
+    if (e->key() != Qt::Key_Return && e->key() != Qt::Key_Enter) QAbstractButton::keyPressEvent(e);
+    else if (!e->isAutoRepeat()) click();
+}
+void Pressable::mousePressEvent(QMouseEvent* e) { forgetKeyboardFocus(this); QAbstractButton::mousePressEvent(e); }
+void Pressable::changeEvent(QEvent* e) {
+    if (e->type() == QEvent::EnabledChange) setCursor(isEnabled() ? Qt::PointingHandCursor : Qt::ArrowCursor);
+    QAbstractButton::changeEvent(e);
+}
+
 // ---- Button
 
 namespace {
 const int kAroundText = 8;                                           // the least between a button's text and its edge
 }
 
-Button::Button(const QString& text, Style style, QWidget* parent) : QAbstractButton(parent), style_(style) {
-    setText(text);
+Button::Button(const QString& text, Style style, QWidget* parent) : Pressable(text, parent), style_(style) {
     setCheckable(style == Choice || style == Nav);
-    setAttribute(Qt::WA_Hover);
-    setFocusPolicy(Qt::StrongFocus);
-    setCursor(Qt::PointingHandCursor);
     setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
     setCompact(style == Nav || style == OnMap);
 }
@@ -337,16 +354,6 @@ QSize Button::sizeHint() const {
 }
 // The least that shows all of the text. Choices stand side by side and may come closer to their edges than the others.
 QSize Button::minimumSizeHint() const { return {style_ == Choice ? QFontMetrics(font()).horizontalAdvance(text()) + 2 * kAroundText : sizeHint().width(), sizeHint().height()}; }
-
-void Button::keyPressEvent(QKeyEvent* e) {
-    if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && !e->isAutoRepeat()) { click(); return; }
-    QAbstractButton::keyPressEvent(e);
-}
-void Button::mousePressEvent(QMouseEvent* e) { forgetKeyboardFocus(this); QAbstractButton::mousePressEvent(e); }
-void Button::changeEvent(QEvent* e) {
-    if (e->type() == QEvent::EnabledChange) setCursor(isEnabled() ? Qt::PointingHandCursor : Qt::ArrowCursor);
-    QAbstractButton::changeEvent(e);
-}
 
 void Button::paintEvent(QPaintEvent*) {
     QPainter p(this);
@@ -394,12 +401,8 @@ QFont cardTitleFont() { return Theme::display(19); }
 QFont cardCaptionFont() { return Theme::font(13); }
 }
 
-RingCard::RingCard(int ring, QWidget* parent) : QAbstractButton(parent), ring_(ring) {
-    setText(QStringLiteral("RING %1").arg(ring));
+RingCard::RingCard(int ring, QWidget* parent) : Pressable(QStringLiteral("RING %1").arg(ring), parent), ring_(ring) {
     setCheckable(true);
-    setAttribute(Qt::WA_Hover);
-    setFocusPolicy(Qt::StrongFocus);
-    setCursor(Qt::PointingHandCursor);
     QSizePolicy policy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     policy.setHeightForWidth(true);
     setSizePolicy(policy);
@@ -431,12 +434,6 @@ int RingCard::heightForWidth(int width) const {
 }
 QSize RingCard::sizeHint() const { return {220, heightForWidth(220)}; }
 QSize RingCard::minimumSizeHint() const { return {150, heightForWidth(150)}; }
-
-void RingCard::keyPressEvent(QKeyEvent* e) {
-    if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && !e->isAutoRepeat()) { click(); return; }
-    QAbstractButton::keyPressEvent(e);
-}
-void RingCard::mousePressEvent(QMouseEvent* e) { forgetKeyboardFocus(this); QAbstractButton::mousePressEvent(e); }
 
 void RingCard::paintEvent(QPaintEvent*) {
     QPainter p(this);
@@ -859,17 +856,12 @@ QWidget* makeLegend() {
 
 namespace { const int kCheck = 20; }
 
-CheckBox::CheckBox(const QString& text, QWidget* parent) : QAbstractButton(parent) {
-    setText(text);
+CheckBox::CheckBox(const QString& text, QWidget* parent) : Pressable(text, parent) {
     setCheckable(true);
     setFont(Theme::font(16));
-    setAttribute(Qt::WA_Hover);
-    setFocusPolicy(Qt::StrongFocus);
-    setCursor(Qt::PointingHandCursor);
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 }
 QSize CheckBox::sizeHint() const { return {kCheck + 12 + QFontMetrics(font()).horizontalAdvance(text()) + 8, 28}; }
-void CheckBox::mousePressEvent(QMouseEvent* e) { forgetKeyboardFocus(this); QAbstractButton::mousePressEvent(e); }
 void CheckBox::paintEvent(QPaintEvent*) {
     QPainter p(this);
     const ThemeColors& t = colors();
@@ -894,9 +886,7 @@ void CheckBox::paintEvent(QPaintEvent*) {
 namespace { const int kHandle = 18; }
 
 Slider::Slider(QWidget* parent) : QSlider(Qt::Horizontal, parent) {
-    setAttribute(Qt::WA_Hover);
-    setFocusPolicy(Qt::StrongFocus);
-    setCursor(Qt::PointingHandCursor);
+    makeReachable(this);
     setPageStep(10);
 }
 QSize Slider::sizeHint() const { return {260, 34}; }
@@ -939,9 +929,7 @@ void Slider::paintEvent(QPaintEvent*) {
 ComboBox::ComboBox(QWidget* parent) : QComboBox(parent) {
     setFont(Theme::font(15));
     view()->setFont(Theme::font(15));
-    setAttribute(Qt::WA_Hover);
-    setFocusPolicy(Qt::StrongFocus);                                 // by default the wheel would give it the keyboard
-    setCursor(Qt::PointingHandCursor);
+    makeReachable(this);
     setSizeAdjustPolicy(QComboBox::AdjustToContents);
 }
 QSize ComboBox::sizeHint() const {
