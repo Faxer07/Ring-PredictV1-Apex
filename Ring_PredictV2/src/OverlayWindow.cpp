@@ -74,10 +74,11 @@ OverlayWindow::OverlayWindow(GameState* state, SettingsManager* settings, QWidge
     connect(reset, &QAction::triggered, this, &OverlayWindow::resetPlacement);
 
     messageTimer_.setSingleShot(true);
-    connect(&messageTimer_, &QTimer::timeout, this, [this] { message_.clear(); refresh(); });
+    connect(&messageTimer_, &QTimer::timeout, this, [this] { say(QString()); });
     connect(state_, &GameState::changed, this, &OverlayWindow::refresh);
     connect(settings_, &SettingsManager::changed, this, [this] {
-        if (!settings_->settings().overlayEnabled && isVisible()) setShown(false);
+        if (!settings_->settings().overlayEnabled && wanted_) setShown(false);
+        introducing_ = false;
         applyOpacity();
     });
     applyOpacity();
@@ -122,7 +123,7 @@ void OverlayWindow::applyNative() {
 
 void OverlayWindow::applyOpacity() {
     const double chosen = std::clamp(settings_->settings().overlayOpacity, 0, 100) / 100.0;
-    const double level = concealed_ ? 0.0 : adjusting_ ? std::max(kAdjustOpacity, chosen) : chosen;
+    const double level = concealed_ ? 0.0 : introducing_ ? kSolid : adjusting_ ? std::max(kAdjustOpacity, chosen) : chosen;
     setWindowOpacity(std::min(level, kSolid));
     update();                                      // the opacity goes to the screen with the window's picture
 }
@@ -135,13 +136,21 @@ void OverlayWindow::place() {
 }
 
 void OverlayWindow::setShown(bool on) {
+    wanted_ = on;
+    if (on && !placed_) place();                   // whoever asks where it lies gets an answer, even while it makes way
+    follow();
+    if (!on && adjusting_) setAdjusting(false);
+}
+
+// On the screen while it is wanted, unless it has to make way
+void OverlayWindow::follow() {
+    const bool on = wanted_ && (adjusting_ || !makingWay_);
     if (on == isVisible()) return;
     if (on) {
         place();
         show();
     } else {
         hide();
-        if (adjusting_) setAdjusting(false);
     }
     emit shownChanged(on);
 }
@@ -158,6 +167,11 @@ void OverlayWindow::toggle() {
 
 void OverlayWindow::reveal() {
     if (settings_->settings().overlayEnabled) setShown(true);
+}
+
+void OverlayWindow::setMakingWay(bool on) {
+    makingWay_ = on;
+    follow();
 }
 
 void OverlayWindow::setConcealed(bool on) {
@@ -183,6 +197,7 @@ void OverlayWindow::setAdjusting(bool on) {
     applyOpacity();
     refresh();
     emit adjustingChanged(on);
+    follow();                                      // once it is no longer moved, it may have to make way
 }
 
 void OverlayWindow::resetPlacement() {
@@ -260,8 +275,16 @@ void OverlayWindow::mouseReleaseEvent(QMouseEvent* e) {
 void OverlayWindow::say(const QString& text, bool problem, int milliseconds) {
     message_ = text;
     messageIsProblem_ = problem;
+    introducing_ = false;
     if (text.isEmpty()) messageTimer_.stop(); else messageTimer_.start(std::max(1, milliseconds));
+    applyOpacity();
     refresh();
+}
+
+void OverlayWindow::introduce(const QString& text, int milliseconds) {
+    say(text, false, milliseconds);
+    introducing_ = true;
+    applyOpacity();
 }
 
 void OverlayWindow::setNote(const QString& note) {

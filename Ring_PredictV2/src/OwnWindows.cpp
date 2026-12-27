@@ -91,4 +91,12 @@ QList<QRect> visibleParts(const QWidget* window) {
 #endif
 }
 
+bool canBeSeenIn(const QRect& place, const QWidget* window) {
+    if (!window || !window->isVisible() || window->isMinimized() || !window->frameGeometry().intersects(place)) return false;
+    if (window->isActiveWindow()) return true;
+    if (QGuiApplication::platformName() != QLatin1String("windows")) return QGuiApplication::applicationState() == Qt::ApplicationActive;
+    for (const QRect& part : visibleParts(window)) if (part.intersects(place)) return true;
+    return false;
+}
+
 } // namespace rp

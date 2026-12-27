@@ -22,4 +22,9 @@ QList<QRect> toDesktopUnits(const QList<QRect>& parts, const QRect& pixels, cons
 // is asked from the system; elsewhere it cannot be, and the whole window is given.
 QList<QRect> visibleParts(const QWidget* window);
 
+// Whether some of a top-level window can be seen in this place on the desktop. The active window is in front; for any
+// other the order of the windows decides. Where that cannot be asked, this app's windows count as seen while it is the
+// active program.
+bool canBeSeenIn(const QRect& place, const QWidget* window);
+
 } // namespace rp

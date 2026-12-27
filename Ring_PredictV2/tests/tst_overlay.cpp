@@ -151,6 +151,120 @@ private slots:
         QVERIFY(r.overlay->isVisible());
     }
 
+    // What it says about itself at launch lies on the app's own page, where two sets of words would mix
+    void whatItSaysAboutItselfStandsOnSolidGround() {
+        Rig r(data_);
+        r.show();
+        const auto opacity = [&] { return r.overlay->windowOpacity(); };
+        QVERIFY(qAbs(opacity() - .70) < .01);
+        r.overlay->introduce("This is the overlay.", 300);
+        QVERIFY(r.all().contains("This is the overlay."));
+        QVERIFY(opacity() > .95 && opacity() < 1);                   // a hair under 1 keeps the clicks going through
+        QTRY_VERIFY_WITH_TIMEOUT(!r.all().contains("This is the overlay."), 2000);
+        QVERIFY(qAbs(opacity() - .70) < .01);
+
+        r.overlay->introduce("This is the overlay.", 60000);
+        r.overlay->say("Reading the map...");                        // the game goes on: as see-through as ever
+        QVERIFY(qAbs(opacity() - .70) < .01);
+        r.overlay->introduce("This is the overlay.", 60000);
+        r.overlay->setConcealed(true);
+        QCOMPARE(opacity(), 0.0);
+        r.overlay->setConcealed(false);
+        QVERIFY(opacity() > .95);
+        r.overlay->say(QString());
+        QVERIFY(qAbs(opacity() - .70) < .01);
+
+        r.overlay->introduce("This is the overlay.", 60000);
+        r.settings.setOverlayOpacity(40);                           // who picks another one wants to see that
+        QVERIFY(qAbs(opacity() - .40) < .01);
+        QVERIFY(r.all().contains("This is the overlay."));
+    }
+
+    void itMakesWayAndIsBackWhereItWas() {
+        Rig r(data_);
+        r.overlay->reveal();
+        const QRect place = r.overlay->geometry();
+        r.overlay->setMakingWay(true);
+        QVERIFY(!r.overlay->isVisible());
+        r.overlay->setMakingWay(true);
+        QVERIFY(!r.overlay->isVisible());
+        r.overlay->setMakingWay(false);
+        QVERIFY(r.overlay->isVisible());
+        QCOMPARE(r.overlay->geometry(), place);
+    }
+
+    void hiddenItDoesNotComeBackAfterMakingWay() {
+        Rig r(data_);
+        r.overlay->setMakingWay(true);                               // never shown
+        r.overlay->setMakingWay(false);
+        QVERIFY(!r.overlay->isVisible());
+        r.overlay->toggle();
+        r.overlay->toggle();                                         // shown, and hidden again
+        r.overlay->setMakingWay(true);
+        r.overlay->setMakingWay(false);
+        QVERIFY(!r.overlay->isVisible());
+        r.overlay->toggle();
+        r.overlay->setMakingWay(true);
+        r.settings.setOverlayEnabled(false);                         // switched off while it made way
+        r.overlay->setMakingWay(false);
+        QVERIFY(!r.overlay->isVisible());
+        r.settings.setOverlayEnabled(true);
+        QVERIFY(!r.overlay->isVisible());
+    }
+
+    // Whether it is in the way depends on where it lies, so that has to be known before it is on the screen
+    void whileItMakesWayItHasItsPlaceAlready() {
+        Rig seen(data_), unseen(data_);
+        seen.show();
+        unseen.overlay->setMakingWay(true);
+        unseen.overlay->reveal();
+        QVERIFY(!unseen.overlay->isVisible());
+        QCOMPARE(unseen.overlay->geometry(), seen.overlay->geometry());
+    }
+
+    void aScreenThatIsGoneDoesNotTakeItAlong() {
+        Rig r(data_);
+        r.show();
+        const auto onAScreen = [&] { return QGuiApplication::primaryScreen()->availableGeometry().contains(r.overlay->geometry()); };
+        QVERIFY(onAScreen());
+        r.overlay->toggle();
+        r.overlay->move(9000, 200);                                  // where a second screen was
+        r.overlay->toggle();
+        QVERIFY(onAScreen());
+        r.overlay->setMakingWay(true);
+        r.overlay->move(9000, 200);
+        r.overlay->setMakingWay(false);
+        QVERIFY(onAScreen());
+    }
+
+    void shownWhileItMakesWayItIsThereAfterwards() {
+        for (const bool byHotkey : {true, false}) {
+            Rig r(data_);
+            r.overlay->setMakingWay(true);
+            if (byHotkey) r.overlay->toggle(); else r.overlay->reveal();
+            QVERIFY(!r.overlay->isVisible());
+            r.overlay->setMakingWay(false);
+            QVERIFY(r.overlay->isVisible());
+        }
+    }
+
+    void whileItIsMovedItMakesNoWay() {
+        Rig r(data_);
+        r.overlay->reveal();
+        r.overlay->setMakingWay(true);
+        r.overlay->setAdjusting(true);
+        QVERIFY(r.overlay->isVisible());
+        r.overlay->setAdjusting(false);
+        QVERIFY(!r.overlay->isVisible());
+        // Whoever hears that the moving is over may let it stay, and it does not go out for a moment first
+        r.overlay->setAdjusting(true);
+        connect(r.overlay.get(), &OverlayWindow::adjustingChanged, this, [&r](bool on) { if (!on) r.overlay->setMakingWay(false); });
+        QSignalSpy shown(r.overlay.get(), &OverlayWindow::shownChanged);
+        r.overlay->setAdjusting(false);
+        QVERIFY(r.overlay->isVisible());
+        QCOMPARE(shown.count(), 0);
+    }
+
     void itSaysTheRingTheBestSpotAndTheNextBest() {
         Rig r(data_);
         r.state.placeRing(2, 1534.6, 947.1);

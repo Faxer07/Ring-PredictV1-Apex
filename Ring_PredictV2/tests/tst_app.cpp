@@ -21,6 +21,7 @@
 #include "GameState.h"
 #include "HomePage.h"
 #include "HotkeyManager.h"
+#include "MakeWay.h"
 #include "MapRenderer.h"
 #include "MapsPage.h"
 #include "OverlayWindow.h"
@@ -236,6 +237,7 @@ private slots:
         QCOMPARE(r.app->hotkeys()->binding(HotkeyAction::Overlay).toString(), QString("ALT+Y"));
         QVERIFY(r.app->settings()->settings().overlayEnabled);
         QCOMPARE(r.app->settings()->settings().overlayOpacity, 70);
+        r.app->overlay()->say(QString());                            // it has said what it is
         QVERIFY(qAbs(r.app->overlay()->windowOpacity() - .70) < .01);
         QCOMPARE(r.app->state()->mapName(), QString("E-DISTRICT"));
         QCOMPARE(r.app->state()->stage(), 2);
@@ -284,6 +286,102 @@ private slots:
         r.app->settings()->setOverlayEnabled(false);
         r.start();
         QVERIFY(r.app->window()->isVisible());
+        QVERIFY(!r.app->overlay()->isVisible());
+    }
+
+    // ---- The overlay and the app's own window, which it would lie on
+
+    void atLaunchTheOverlaySaysWhatItIsAndThenMakesWay() {
+        Rig r;
+        OverlayWindow* overlay = r.app->overlay();
+        const QString what = "This is the overlay for your game. It steps aside where it would cover Ring Predictor.";
+        QVERIFY(r.app->window()->geometry().intersects(overlay->geometry()));
+        QVERIFY(overlay->isVisible());
+        QVERIFY(overlay->lines().contains(what));
+        QVERIFY(overlay->windowOpacity() > .95);                     // to be read on top of the page
+        QTest::qWait(MakeWay::kAtLaunch - 2500);
+        QVERIFY(overlay->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(!overlay->isVisible(), 6000);
+        QTRY_VERIFY(!overlay->lines().contains(what));
+        QVERIFY(qAbs(overlay->windowOpacity() - .70) < .01);
+        QVERIFY(r.app->window()->isVisible());
+    }
+
+    void theHotkeysBringTheOverlayUpOverTheWindow() {
+        Rig r;
+        OverlayWindow* overlay = r.app->overlay();
+        r.app->makeWay()->stayFor(0);                                // the moment at launch is over
+        QVERIFY(!overlay->isVisible());
+        QVERIFY(r.system->press("ALT+Y"));
+        QVERIFY(overlay->isVisible());
+        QVERIFY(r.system->press("ALT+Y"));
+        QVERIFY(!overlay->isVisible());
+        emit qGuiApp->applicationStateChanged(Qt::ApplicationActive);
+        QVERIFY(!overlay->isVisible());
+        r.capture(ring2_);                                           // in the app the answer is on the page
+        QVERIFY(!overlay->isVisible());
+        emit qGuiApp->applicationStateChanged(Qt::ApplicationInactive);
+        r.capture(ring2_);                                           // elsewhere it is wanted on the overlay
+        QVERIFY(overlay->isVisible());
+        QVERIFY(overlay->lines().contains(r.app->state()->results().spots[0].location));
+        emit qGuiApp->applicationStateChanged(Qt::ApplicationActive);
+        QVERIFY(!overlay->isVisible());
+    }
+
+    void anOverlayThatLiesElsewhereNeedsNoIntroduction() {
+        QTemporaryDir dir;
+        App::Options options;
+        options.dataDir = dir.filePath("data");
+        options.settingsFile = dir.filePath("config.json");
+        options.hotkeyBackend = [](QWidget*) { return std::make_unique<FakeSystem>(); };
+        App fresh(options);
+        fresh.window()->setGeometry(0, 500, 1000, 700);              // below the overlay
+        fresh.show();
+        QVERIFY(!fresh.window()->frameGeometry().intersects(fresh.overlay()->geometry()));
+        QVERIFY(fresh.overlay()->isVisible());
+        QVERIFY(!fresh.overlay()->lines().join(' ').contains("steps aside"));
+        QVERIFY(qAbs(fresh.overlay()->windowOpacity() - .70) < .01);
+        QTest::qWait(MakeWay::kAtLaunch + 500);
+        QVERIFY(fresh.overlay()->isVisible());                       // nothing to make way for
+    }
+
+    void whatIsChangedAboutTheOverlayCanBeSeen() {
+        Rig r;
+        OverlayWindow* overlay = r.app->overlay();
+        const auto afterAMoment = [&] { r.app->makeWay()->stayFor(0); };
+        r.app->window()->showPage(AppWindow::Settings);
+        afterAMoment();
+        QVERIFY(!overlay->isVisible());
+        r.app->settings()->setHotkeys("F6", "F7");
+        QVERIFY(!overlay->isVisible());
+        r.app->settings()->setOverlayOpacity(40);
+        QVERIFY(overlay->isVisible());
+        afterAMoment();
+        QVERIFY(!overlay->isVisible());
+        r.app->settings()->setHotkeys("F8", "F9");                   // nothing about how it looks
+        QVERIFY(!overlay->isVisible());
+        r.app->settings()->setOverlayEnabled(false);
+        QVERIFY(!overlay->isVisible());
+        r.app->settings()->setOverlayEnabled(true);
+        QVERIFY(overlay->isVisible());
+        afterAMoment();
+        QVERIFY(!overlay->isVisible());
+
+        overlay->setAdjusting(true);
+        QVERIFY(overlay->isVisible());
+        QSignalSpy shown(overlay, &OverlayWindow::shownChanged);
+        overlay->setAdjusting(false);                                // it can still be seen where it was put
+        QVERIFY(overlay->isVisible());
+        QCOMPARE(shown.count(), 0);
+        afterAMoment();
+        QVERIFY(!overlay->isVisible());
+    }
+
+    void anOverlayTheUserHidStaysHiddenWhenItsOpacityChanges() {
+        Rig r;
+        QVERIFY(r.system->press("ALT+Y"));
+        QVERIFY(!r.app->overlay()->isVisible());
+        r.app->settings()->setOverlayOpacity(40);
         QVERIFY(!r.app->overlay()->isVisible());
     }
 
@@ -786,6 +884,7 @@ private slots:
         r.app->settings()->setOverlayOpacity(45);
         r.start();
         QCOMPARE(r.app->overlay()->geometry(), put);
+        r.app->overlay()->say(QString());
         QVERIFY(qAbs(r.app->overlay()->windowOpacity() - .45) < .01);
     }
 
@@ -798,6 +897,20 @@ private slots:
         QVERIFY(!r.app->window()->isVisible());
         QVERIFY(!r.app->overlay()->isVisible());
         QVERIFY(r.system->registered.isEmpty());                     // the combinations are free for other programs again
+        emit qGuiApp->applicationStateChanged(Qt::ApplicationInactive);              // nothing is in its way any more
+        QVERIFY(!r.app->overlay()->isVisible());
+    }
+
+    // A window that goes can make this app stop being the active program, and that would send MakeWay to the overlay
+    void whatWatchesTheOverlayGoesBeforeIt() {
+        Rig r;
+        const QPointer<MakeWay> way = r.app->makeWay();
+        QVERIFY(way);
+        bool overlayWent = false, wayWasThere = false;
+        connect(r.app->overlay(), &QObject::destroyed, this, [&] { overlayWent = true; wayWasThere = !way.isNull(); });
+        r.app.reset();
+        QVERIFY(overlayWent);
+        QVERIFY(!wayWasThere);
     }
 
     void closingWhileAHotkeyFieldWaitsIsSafe() {

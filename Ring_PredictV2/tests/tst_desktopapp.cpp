@@ -30,6 +30,7 @@
 #include "GameState.h"
 #include "HomePage.h"
 #include "HotkeyManager.h"
+#include "MakeWay.h"
 #include "MapRenderer.h"
 #include "OverlayWindow.h"
 #include "RealScreens.h"
@@ -46,7 +47,8 @@ using realscreens::kScreens;
 namespace {
 
 // ---- The stand-in for the game. It runs in a process of its own and does what it is told on its standard input:
-// "show <file>" paints a picture over the whole screen, "front" brings it to the front with the keyboard.
+// "show <file>" paints a picture over the whole screen, "front" brings it to the front with the keyboard, and
+// "hand over to <window>" brings another program's window to the front, which only the program in front may do.
 
 int playGame(int argc, char** argv) {
     QGuiApplication game(argc, argv);
@@ -63,6 +65,8 @@ int playGame(int argc, char** argv) {
         } else if (order == QLatin1String("front")) {
             window.raise();
             SetForegroundWindow(reinterpret_cast<HWND>(window.winId()));
+        } else if (order.startsWith(QLatin1String("hand over to "))) {
+            SetForegroundWindow(reinterpret_cast<HWND>(order.mid(13).toLongLong()));
         }
     };
     std::thread orders([&] {
@@ -338,6 +342,7 @@ private slots:
         if (QTest::currentTestFailed()) return;
         OverlayWindow* overlay = r.overlay();
         QVERIFY(overlay->isVisible());
+        overlay->say(QString());                                 // what it says at launch would go away in the middle of this
         const QRect place = placeOf(handleOf(overlay));
         const QImage behind = game.picture.copy(place);
         qInfo() << "The overlay lies at" << place;
@@ -368,12 +373,50 @@ private slots:
         QVERIFY(agreement("The overlay is there", expected, behind) < .6);
     }
 
+    // On the app's own window the overlay would only be in the way
+    void theOverlayMakesWayForTheMainWindowAndIsBackInTheGame() {
+        Rig r;
+        const HWND window = handleOf(r.app->window());
+        const auto appIsInFront = [&] { return GetForegroundWindow() == window; };
+        SetForegroundWindow(window);
+        QTRY_VERIFY(appIsInFront());
+        QVERIFY(placeOf(window).intersects(placeOf(handleOf(r.overlay()))));
+        QVERIFY(r.overlay()->isVisible());                       // for a moment at launch
+        r.app->makeWay()->stayFor(0);
+        QTRY_VERIFY_WITH_TIMEOUT(!r.overlay()->isVisible(), 2000);
+
+        Game game(gameWithoutMap());
+        if (QTest::currentTestFailed()) return;
+        for (int i = 0; i < 3; i++) {
+            QTRY_VERIFY_WITH_TIMEOUT(r.overlay()->isVisible(), 2000);
+            QTest::qWait(600);
+            QVERIFY(r.overlay()->isVisible());
+            QVERIFY(isAbove(handleOf(r.overlay()), game.window));
+            QVERIFY(game.hasKeyboard());
+
+            game.order(QStringLiteral("hand over to %1").arg(qint64(window)));       // back to the app, as with ALT+TAB
+            QTRY_VERIFY_WITH_TIMEOUT(appIsInFront(), 5000);
+            QTRY_VERIFY_WITH_TIMEOUT(!r.overlay()->isVisible(), 2000);
+            QTest::qWait(600);
+            QVERIFY(!r.overlay()->isVisible());
+
+            AllowSetForegroundWindow(DWORD(game.process.processId()));
+            game.order(QStringLiteral("front"));                 // and to the game again
+            QTRY_VERIFY_WITH_TIMEOUT(game.hasKeyboard(), 5000);
+        }
+        // The answer to a capture is on the overlay, whatever is in front
+        game.show(gameScreen("storm-point-2-closing"));
+        QVERIFY2(r.capture(), qPrintable(r.app->home()->status()));
+        QVERIFY(r.overlay()->isVisible());
+        QVERIFY(game.hasKeyboard());
+    }
+
     void theMainWindowOpensWholeAndShowsWhatItPainted() {
         Rig r;
         AppWindow* window = r.app->window();
         SetForegroundWindow(handleOf(window));
         QTRY_COMPARE(programOf(GetForegroundWindow()), QCoreApplication::applicationPid());
-        r.overlay()->setConcealed(true);
+        r.app->makeWay()->stayFor(0);                            // the overlay's moment at launch is over
         QTest::qWait(600);
         const QRect room = window->screen()->availableGeometry();
         qInfo() << "The window opens at" << window->frameGeometry() << "on" << room;

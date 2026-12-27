@@ -80,6 +80,7 @@ add_library(ringui STATIC
   src/DesktopDuplication.cpp src/DesktopDuplication.h
   src/ScreenshotManager.cpp src/ScreenshotManager.h
   src/OwnWindows.cpp src/OwnWindows.h
+  src/MakeWay.cpp src/MakeWay.h
   src/CaptureCards.cpp src/CaptureCards.h
   src/CaptureFlow.cpp src/CaptureFlow.h
   src/AppWindow.cpp src/AppWindow.h

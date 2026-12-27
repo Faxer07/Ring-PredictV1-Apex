@@ -28,6 +28,9 @@ public:
     void toggle();
     // Shows it if it is hidden, so the answer to a capture can be read. Not while it is switched off.
     void reveal();
+    // Off the screen while it would be in the way of the app's own window, and back afterwards unless it was hidden
+    // meanwhile. While it is being moved it stays. When to make way is up to MakeWay.
+    void setMakingWay(bool on);
 
     // Adjust mode: the overlay takes the mouse, shows a dashed frame and a DONE button, and can be dragged
     // by its body and resized by its bottom-right corner. Where it ends up is remembered.
@@ -37,6 +40,9 @@ public:
 
     // A line that shows for a while (a capture's progress or its failure), in front of the note
     void say(const QString& text, bool problem = false, int milliseconds = 6000);
+    // The same for what it says about itself at launch, on top of the app's own page: solid as long as that is there,
+    // or until another opacity is chosen, which is then the one to be seen
+    void introduce(const QString& text, int milliseconds);
     // A line that stays until it is replaced or cleared, such as how sure the last reading is
     void setNote(const QString& note);
     QString note() const { return note_; }
@@ -90,14 +96,16 @@ private:
     void place();
     void refresh();
     void setShown(bool on);
+    void follow();
     void setOverDone(bool on);
     QRect cornerRect() const;
 
     GameState* state_;
     SettingsManager* settings_;
-    bool adjusting_ = false, concealed_ = false, placed_ = false;
+    bool wanted_ = false;              // it was shown and not hidden since; it may be off the screen to make way
+    bool makingWay_ = false, adjusting_ = false, concealed_ = false, placed_ = false;
     QString note_, message_, idle_;
-    bool messageIsProblem_ = false;
+    bool messageIsProblem_ = false, introducing_ = false;
     QTimer messageTimer_;
 
     enum class Drag { None, Move, Resize } drag_ = Drag::None;

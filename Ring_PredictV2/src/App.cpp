@@ -19,6 +19,7 @@
 #include "GameState.h"
 #include "HomePage.h"
 #include "HotkeyBackends.h"
+#include "MakeWay.h"
 #include "MapsPage.h"
 #include "OverlayWindow.h"
 #include "PoiDetailPage.h"
@@ -47,6 +48,7 @@ App::App(const Options& options, QObject* parent) : QObject(parent) {
     settings_->load();
     const Settings& chosen = settings_->settings();
     overlayEnabled_ = chosen.overlayEnabled;
+    overlayOpacity_ = chosen.overlayOpacity;
 
     store_ = new DataStore(options.dataDir.isEmpty() ? DataStore::defaultDataDir() : options.dataDir, this);
     const bool dataIsGood = store_->load();                         // on a bad file: the built-in data, and a line that says so
@@ -71,6 +73,7 @@ App::App(const Options& options, QObject* parent) : QObject(parent) {
     window_->setPage(AppWindow::Settings, settingsPage_);
 
     overlay_ = new OverlayWindow(state_, settings_);
+    makeWay_ = new MakeWay(window_, overlay_, this);
     shots_ = new ScreenshotManager(data, &pictures_, this);
     flow_ = new CaptureFlow(state_, shots_, window_->home(), overlay_, this);
 
@@ -89,6 +92,7 @@ App::App(const Options& options, QObject* parent) : QObject(parent) {
 }
 
 App::~App() {
+    delete makeWay_;                   // it hears of windows that go, and would turn to the overlay
     delete flow_;                      // gives the confirm card back before the page it sits on goes
     delete hotkeys_;                   // releases the hotkeys while the window they may hang on is still there
     delete overlay_;
@@ -106,15 +110,24 @@ HomePage* App::home() const { return window_->home(); }
 void App::show() {
     if (!window_->testAttribute(Qt::WA_Resized)) window_->setGeometry(AppWindow::startPlace(window_->screen()->availableGeometry()));
     window_->show();
-    if (settings_->settings().overlayEnabled) overlay_->reveal();   // on top of everything, without taking the keyboard
+    if (!settings_->settings().overlayEnabled) return;
+    makeWay_->stayFor(MakeWay::kAtLaunch);
+    overlay_->reveal();                                             // on top of everything, without taking the keyboard
+    if (overlay_->geometry().intersects(window_->frameGeometry()))  // and soon off the screen again, so it says why
+        overlay_->introduce(QStringLiteral("This is the overlay for your game. It steps aside where it would cover Ring Predictor."), MakeWay::kAtLaunch);
 }
 
 void App::wire() {
     // The two hotkeys
     connect(hotkeys_, &HotkeyManager::triggered, this, [this](HotkeyAction action) {
         if (closed_) return;
-        if (action == HotkeyAction::Capture) flow_->captureScreen();
-        else overlay_->toggle();                                    // does nothing while the overlay is switched off
+        if (action == HotkeyAction::Capture) {
+            flow_->captureScreen();
+            makeWay_->askedForAnAnswer();
+        } else {
+            overlay_->toggle();                                     // does nothing while the overlay is switched off
+            makeWay_->askedFor();
+        }
     });
     connect(hotkeys_, &HotkeyManager::bindingsChanged, this, &App::refreshHints);
     connect(hotkeys_, &HotkeyManager::registrationChanged, this, &App::refreshHints);
@@ -147,11 +160,12 @@ void App::wire() {
 
     // Settings
     connect(settings_, &SettingsManager::changed, this, [this] {
-        followOverlaySwitch();
+        followOverlaySettings();
         refreshHints();
     });
     connect(settingsPage_, &SettingsPage::adjustOverlayRequested, overlay_, &OverlayWindow::setAdjusting);
     connect(overlay_, &OverlayWindow::adjustingChanged, settingsPage_, &SettingsPage::setOverlayAdjusting);
+    connect(overlay_, &OverlayWindow::adjustingChanged, this, [this](bool on) { if (!on) makeWay_->stayFor(MakeWay::kAfterAChange); });
 
     connect(window_, &AppWindow::closing, this, &App::shutDown);
 }
@@ -235,11 +249,15 @@ void App::reportDataProblem(const QString& problem, bool atLaunch) {
 
 // ---- Settings
 
-void App::followOverlaySwitch() {
-    const bool enabled = settings_->settings().overlayEnabled;
-    if (enabled == overlayEnabled_) return;
-    overlayEnabled_ = enabled;
-    if (enabled && !closed_) overlay_->reveal();                    // switched off, the overlay takes itself down
+// What is changed about the overlay can be seen on it. Switched off, it takes itself down.
+void App::followOverlaySettings() {
+    const Settings& now = settings_->settings();
+    const bool switchedOn = now.overlayEnabled && !overlayEnabled_, otherOpacity = now.overlayOpacity != overlayOpacity_;
+    overlayEnabled_ = now.overlayEnabled;
+    overlayOpacity_ = now.overlayOpacity;
+    if (closed_ || (!switchedOn && !otherOpacity)) return;
+    makeWay_->stayFor(MakeWay::kAfterAChange);
+    if (switchedOn) overlay_->reveal();
 }
 
 // The hotkeys that work are named on the Home page and on the overlay. One the system refused is a problem instead.
@@ -270,6 +288,7 @@ void App::refreshHints() {
 void App::shutDown() {
     if (closed_) return;
     closed_ = true;
+    makeWay_->stop();
     hotkeys_->suspend();                                            // the combinations go back to the system
     overlay_->setAdjusting(false);
     overlay_->hide();

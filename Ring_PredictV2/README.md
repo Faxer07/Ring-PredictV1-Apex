@@ -65,6 +65,7 @@ The parts, each a class or a small group of them in `src/`:
 | `MapsPage`, `PoiDetailPage` | The five maps with their locations, and the page of one location. |
 | `SettingsPage` | Hotkey fields, overlay options, data actions. |
 | `OverlayWindow` | The HUD. |
+| `MakeWay` | Takes the overlay off the screen where it would cover the main window, and brings it back in the game. |
 | `PredictionEngine` | The odds: where the last ring closes, given the map and the rings placed so far. A C++ port of V1's `rings.js`, checked against V1's own output. |
 | `GameState` | The session: map, rings, the overlap check, the result and every sentence about it. |
 | `PoiStats`, `PoiCopy` | The figures and sentences of a location's page. |
@@ -75,7 +76,7 @@ The parts, each a class or a small group of them in `src/`:
 | `ScreenGrab`, `DesktopDuplication` | A picture of every screen as it looks at this moment, taken in two ways, so that one covers for the other. |
 | `ScreenshotManager` | Looks at the screens three times within a second, or opens the uploaded file, and runs the detector off the main thread. |
 | `CaptureFlow`, `CaptureCards` | From a capture or an upload to rings on the page: the card that shows what was read, with its confidence, and lets the user correct it before confirming; and the card that shows what the screen looked like when no map was found. |
-| `OwnWindows` | Which parts of the app's own windows are visible, so that they can be left out of a capture. |
+| `OwnWindows` | Which parts of the app's own windows are visible, so that they can be left out of a capture and the overlay can make way for them. |
 | `HotkeyManager`, `Hotkey`, `HotkeyBackends` | The two bindings, the conflict rules, and the registration with Windows. |
 | `SettingsManager` | `config.json`: hotkeys, overlay options and placement. |
 | `DataModels` | The data schema, its validation, and `DataStore`, which loads, watches, imports, exports and resets the JSON files. |
@@ -220,7 +221,14 @@ again.
 **The overlay.** Shows the ring and map, the predicted closing location with its probability as a ring that
 has closed that far, how far it is from the ring's center, and the next two alternatives. A warning, or what
 came of a capture, stands below and makes the panel longer. The overlay appears at launch when it is enabled,
-and ALT+Y shows or hides it. To move or resize it, click `Move or Resize Overlay` in Settings: the overlay then takes
+and ALT+Y shows or hides it.
+
+The main window opens in the same part of the screen. So that the overlay does not lie on what you are working
+with, it goes off the screen while it would cover a part of the main window that shows, and is back as soon as the
+game is in front. It lies on top of the main window only for six seconds at launch, for four after you change
+something about it in Settings, and when you ask for it with ALT+Y.
+
+To move or resize it, click `Move or Resize Overlay` in Settings: the overlay then takes
 the mouse, is dragged by its body and resized by its lower right corner; `DONE` on the overlay, its
 right-click menu, or the same Settings button ends the mode. Position, size and opacity are remembered.
 
@@ -348,7 +356,7 @@ stand-in for the game, at 100% and at 150% scaling. "Windows" marks what only th
 | --- | --- |
 | Launches on Windows; main window and overlay appear with the specified layout | Tests for the layout and for launch (`tst_app`, `tst_appwindow`, `tst_home`, `tst_overlay`, `tst_desktopapp`). Windows: checklist step 1. |
 | All V1 features function | Tests: the odds are compared with V1's own output on recorded games (`tst_engine`), the screenshot reader on seven real screenshots of the game (`tst_realscreens`) and on generated ones (`tst_detector`, `tst_rings`); upload, tap, ring and map selection, zoom, warning and results in `tst_home`, `tst_maprenderer`, `tst_gamestate`, `tst_captureflow`, `tst_app`. |
-| Overlay toggles with ALT+Y, stays on top, is draggable and resizable in adjust mode, does not interfere with game input | Tests for toggling, the window flags, dragging, resizing and persistence (`tst_overlay`, `tst_app`), and for lying on top, clicks reaching the program under it and the keyboard staying there (`tst_desktopapp`). Windows: the same over the game, checklist step 8. |
+| Overlay toggles with ALT+Y, stays on top, is draggable and resizable in adjust mode, does not interfere with game input | Tests for toggling, the window flags, dragging, resizing and persistence (`tst_overlay`, `tst_app`), for making way for the main window (`tst_makeway`), and for lying on top of the game, clicks reaching the program under it and the keyboard staying there (`tst_desktopapp`). Windows: the same over the game, checklist step 8. |
 | ALT+Z captures the map or shows the "No map detected" message | Tests with pictures of a desktop, with and without a map (`tst_capture`, `tst_captureflow`, `tst_app`), and with the seven real screenshots on a Windows screen (`tst_desktopapp`). Windows: the game itself, checklist step 7. |
 | Hotkeys can be rebound; invalid bindings are rejected; defaults can be restored | `tst_hotkeys`, `tst_settingspage`, `tst_app`. |
 | JSON files load names and stats; edits and imports update the app | `tst_datamodels`, `tst_settingspage`, `tst_app`. |
@@ -403,6 +411,9 @@ happen is what the program does.
   Settings, and the overlay then has a context menu.
 - The overlay first appears centered in the upper part of the screen rather than at its exact center, where
   it would cover the crosshair.
+- The specification has the overlay on at launch and near the middle of the screen, where the main window opens too.
+  It therefore shows at launch, and after that leaves the main window clear, as described under
+  [Using the app](#using-the-app).
 - "Capture the screen (primary monitor or full desktop)": every monitor is captured and searched, and the
   monitor with the strongest match wins.
 - A capture or upload is applied at once and then confirmed or discarded, rather than held back until

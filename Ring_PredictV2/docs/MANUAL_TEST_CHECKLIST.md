@@ -31,7 +31,10 @@ Start `Ring_PredictV2`.
 - [ ] The headline reads `CALL THE LAST RING BEFORE IT CLOSES`.
 - [ ] The subtext reads `UPLOAD A SCREENSHOT OF YOUR MAP, OR TAP THE MIDDLE OF YOUR NEWEST RING.`
 - [ ] `RING 2` and `E-DISTRICT` are the selected (red) ring card and map button.
-- [ ] The overlay is on the screen, in the upper middle, see-through, on top of other windows.
+- [ ] The overlay is on the screen, in the upper middle, on top of the main window, and reads `This is the overlay
+      for your game. It steps aside where it would cover Ring Predictor.` After six seconds it is gone.
+- [ ] Bring another program to the front that fills the screen: the overlay is back, now see-through, on top of
+      it. Click the main window in the taskbar: the overlay goes away again.
 
 ### 2. Upload a screenshot
 
@@ -130,13 +133,14 @@ Press ALT+Y while the game (or any other program) has the keyboard.
 - [ ] The overlay disappears; ALT+Y again brings it back. The other program keeps the keyboard throughout.
 - [ ] Clicking on the overlay clicks what is underneath it.
 - [ ] The overlay stays on top of the game (Borderless Window mode).
+- [ ] With the main window in front, ALT+Y shows the overlay on top of it, and pressed again hides it.
 
 In Settings click `Move or Resize Overlay`.
 
 - [ ] The overlay shows `Drag to move. Drag the corner to resize.` and a `DONE` button. Dragging its body
       moves it; dragging its lower right corner resizes it; right-clicking it offers `Done` and
       `Reset Position and Size`.
-- [ ] After `DONE`, clicks go through it again.
+- [ ] After `DONE`, clicks go through it again. If it lies on the main window, it goes away after four seconds.
 - [ ] Press ALT+Y: it hides. Close and restart the app: the overlay comes back where you left it, at the
       size you gave it.
 
@@ -157,9 +161,9 @@ In Settings click the `Capture Hotkey:` field and press ALT+X.
 In Settings untick `Enable Overlay`.
 
 - [ ] The overlay disappears, and ALT+Y does nothing.
-- [ ] Tick it again: the overlay is back, and ALT+Y toggles it.
-- [ ] Move the `Overlay Opacity` slider: the overlay becomes more or less see-through at once. The default is
-      70%.
+- [ ] Tick it again: the overlay is back (over the main window for four seconds), and ALT+Y toggles it.
+- [ ] Move the `Overlay Opacity` slider: the overlay shows and becomes more or less see-through at once. The default
+      is 70%.
 
 ### 11. Maps and a location's page
 

@@ -20,6 +20,7 @@ class CaptureFlow;
 class DataStore;
 class GameState;
 class HomePage;
+class MakeWay;
 class MapsPage;
 class OverlayWindow;
 class PoiDetailPage;
@@ -52,6 +53,7 @@ public:
     PoiDetailPage* detail() const { return detail_; }
     SettingsPage* settingsPage() const { return settingsPage_; }
     OverlayWindow* overlay() const { return overlay_; }
+    MakeWay* makeWay() const { return makeWay_; }
     GameState* state() const { return state_; }
     SettingsManager* settings() const { return settings_; }
     DataStore* store() const { return store_; }
@@ -73,7 +75,7 @@ private:
     void applyData();
     void reportDataProblem(const QString& problem, bool atLaunch);
     void refreshHints();
-    void followOverlaySwitch();
+    void followOverlaySettings();
     bool takePicture(const QMimeData* from, const QString& name);
     void shutDown();
 
@@ -87,10 +89,12 @@ private:
     HotkeyManager* hotkeys_;
     SettingsPage* settingsPage_;
     OverlayWindow* overlay_;
+    MakeWay* makeWay_;                 // keeps the overlay off the main window
     ScreenshotManager* shots_;
     CaptureFlow* flow_;
 
     bool overlayEnabled_ = true, closed_ = false;
+    int overlayOpacity_ = 0;
     QString dataProblem_;              // what the Home page says about a data file, while it says it
     QString lastFolder_;               // where the last screenshot was picked from
 };

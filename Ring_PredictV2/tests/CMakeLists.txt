@@ -32,6 +32,7 @@ rp_test(tst_maps ringui)
 rp_test(tst_settingspage ringui)
 rp_test(tst_hotkeybackend ringui)
 rp_test(tst_overlay ringui)
+rp_test(tst_makeway ringui)
 rp_test(tst_screengrab ringui)
 if(WIN32)
   # On the desktop itself, one after the other. tst_desktop: is what was painted there in the picture? tst_desktopapp: the
