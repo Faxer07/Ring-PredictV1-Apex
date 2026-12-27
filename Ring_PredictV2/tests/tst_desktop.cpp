@@ -2,6 +2,7 @@
 // taken. Needs a desktop, so CTest runs it on Windows only, and on the "windows" platform instead of the "offscreen" one.
 #include <QtTest>
 
+#include <array>
 #include <cmath>
 #include <random>
 
@@ -28,16 +29,32 @@ QImage scene(int number, QSize size) {
     return out;
 }
 
-// The share of two pictures that agrees
-double agreement(const QImage& a, const QImage& b) {
-    if (a.size() != b.size()) return 0;
-    int same = 0, all = 0;
-    for (int y = 0; y < a.height(); y += 5) for (int x = 0; x < a.width(); x += 5) {
-        const QColor p = a.pixelColor(x, y), q = b.pixelColor(x, y);
-        same += std::abs(p.red() - q.red()) <= 8 && std::abs(p.green() - q.green()) <= 8 && std::abs(p.blue() - q.blue()) <= 8;
-        all++;
+// The share of a picture that agrees with what was painted. Where that is little, the log gets a map of it.
+double agreement(const char* what, const QImage& got, const QImage& painted) {
+    const int across = 48, down = 18;
+    std::array<int, across * down> same{}, all{};
+    int agreeing = 0, looked = 0;
+    if (got.size() == painted.size()) {
+        for (int y = 0; y < got.height(); y += 5) for (int x = 0; x < got.width(); x += 5) {
+            const QColor p = got.pixelColor(x, y), q = painted.pixelColor(x, y);
+            const bool agrees = std::abs(p.red() - q.red()) <= 8 && std::abs(p.green() - q.green()) <= 8 && std::abs(p.blue() - q.blue()) <= 8;
+            const size_t cell = size_t(y * down / got.height() * across + x * across / got.width());
+            same[cell] += agrees; all[cell]++;
+            agreeing += agrees; looked++;
+        }
     }
-    return double(same) / all;
+    const double share = looked ? double(agreeing) / looked : 0;
+    if (share > .9) return share;
+    qInfo().noquote() << what << "agrees by" << share << "| picture" << got.size() << (isOneColor(got) ? "in one color" : "with shapes in it") << "| painted" << painted.size();
+    for (int y = 0; looked && y < down; y++) {
+        QString line;
+        for (int x = 0; x < across; x++) {
+            const size_t cell = size_t(y * across + x);
+            line += same[cell] * 10 >= all[cell] * 9 ? '#' : same[cell] * 10 >= all[cell] * 2 ? '+' : '.';
+        }
+        qInfo().noquote() << "   " << line;
+    }
+    return share;
 }
 
 class Picture : public QRasterWindow {
@@ -72,6 +89,14 @@ class TestDesktop : public QObject {
             [&] { QVERIFY(QTest::qWaitForWindowExposed(&window)); }();
             show(1);
         }
+        QString describe() const {
+            QStringList screens;
+            for (const QScreen* s : QGuiApplication::screens()) {
+                const QRect r = s->geometry();
+                screens << QStringLiteral("%1 %2x%3 at %4,%5 ratio %6").arg(s->name()).arg(r.width()).arg(r.height()).arg(r.x()).arg(r.y()).arg(s->devicePixelRatio());
+            }
+            return screens.join(QStringLiteral("; "));
+        }
         void show(int number) {
             window.image = scene(number, pixels);
             const int before = window.paints;
@@ -84,22 +109,23 @@ class TestDesktop : public QObject {
 private slots:
     void whatIsOnTheScreenIsInThePicture() {
         Stage stage;
+        qInfo().noquote() << "Screens:" << stage.describe();
         ScreenGrabber grabber;
         ScreenGrab grab = grabber.grab({});
         QCOMPARE(grab.pictures.size(), QGuiApplication::screens().size());
-        double share = agreement(grab.pictures[stage.here], stage.window.image);
+        double share = agreement("The first picture", grab.pictures[stage.here], stage.window.image);
         QVERIFY2(share > .9, qPrintable(QString::number(share)));
 
         // The next picture shows what is there by then, and leaves out what it is told to
         stage.show(2);
         grab = grabber.grab({QRect(stage.screen->geometry().topLeft(), QSize(200, 100))});
-        share = agreement(grab.pictures[stage.here], stage.window.image);
+        share = agreement("The picture after a change", grab.pictures[stage.here], stage.window.image);
         QVERIFY2(share > .85, qPrintable(QString::number(share)));
         QCOMPARE(grab.pictures[stage.here].pixelColor(50, 50).alpha(), 0);
 
         // Nothing has changed since: the picture is as good as before
         grab = grabber.grab({});
-        share = agreement(grab.pictures[stage.here], stage.window.image);
+        share = agreement("The picture of an unchanged screen", grab.pictures[stage.here], stage.window.image);
         QVERIFY2(share > .9, qPrintable(QString::number(share)));
     }
 
@@ -113,7 +139,7 @@ private slots:
             // A PC may have no such frames; then the other way is all there is, and the test above speaks for it
             for (const DesktopDuplication::Frame& frame : frames) {
                 if (frame.corner != stage.screen->geometry().topLeft()) continue;
-                const double share = agreement(frame.picture, stage.window.image);
+                const double share = agreement(number == 3 ? "The graphics card's first frame" : "Its frame after a change", frame.picture, stage.window.image);
                 QVERIFY2(share > .9, qPrintable(QString::number(share)));
             }
         }

@@ -64,12 +64,12 @@ jobs:
           -DOpenCV_DIR=C:/tools/opencv/build
       - name: Build
         run: cmake --build build
+      - name: Test the screen capture on the desktop    # its output says which of the two ways gave a picture
+        run: ctest --test-dir build -V -R tst_desktop
       - name: Test
         run: ctest --test-dir build --output-on-failure -E tst_desktop
         env:
           QT_QPA_PLATFORM: offscreen
-      - name: Test the screen capture on the desktop    # its output says which of the two ways gave a picture
-        run: ctest --test-dir build -V -R tst_desktop
       - name: Package
         run: cmake --install build --prefix package
       - name: Upload the program

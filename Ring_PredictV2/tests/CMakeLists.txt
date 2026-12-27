@@ -1,6 +1,8 @@
 find_package(Qt6 REQUIRED COMPONENTS Test)
 
 # One executable per test file. Tests read the shipped data straight from the source tree.
+# On Windows, Qt sends a test's words to the debugger when there is no console, as under CTest: the last variable
+# brings them to where they can be read.
 function(rp_test name)
   add_executable(${name} ${name}.cpp)
   target_link_libraries(${name} PRIVATE ringcore Qt6::Test ${ARGN})
@@ -10,7 +12,7 @@ function(rp_test name)
     RP_IMAGES_DIR="${PROJECT_SOURCE_DIR}/resources/images"
     RP_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
   add_test(NAME ${name} COMMAND ${name})
-  set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1")
 endfunction()
 
 rp_test(tst_datamodels)
@@ -33,7 +35,7 @@ rp_test(tst_overlay ringui)
 rp_test(tst_screengrab ringui)
 if(WIN32)
   rp_test(tst_desktop ringui)                      # on the desktop itself: is what was painted there in the picture?
-  set_tests_properties(tst_desktop PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows")
+  set_tests_properties(tst_desktop PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows;QT_FORCE_STDERR_LOGGING=1")
 endif()
 rp_test(tst_capture ringui)
 rp_test(tst_captureflow ringui)
