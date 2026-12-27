@@ -45,7 +45,7 @@ public:
     // Lets go of a reading that waits, keeping what it filled in. For when the data files change under it.
     void dismiss();
 
-    // How long an overlay that would be in the picture is given to leave the screen
+    // How long the overlay is given to leave the screen before the first look
     int settleMilliseconds = 80;
     // SAVE PICTURE: where to. Opens a file dialog unless replaced; an empty answer means nowhere.
     std::function<QString(const QString& suggested)> chooseSaveFile;
@@ -56,6 +56,7 @@ signals:
 
 private:
     void grab();
+    void bringOverlayBack();
     void refreshBusy();
     void followTheMap();
     void finished(const ScreenRead& read);
@@ -77,6 +78,7 @@ private:
     QPointer<ConfirmCard> card_;
     QPointer<MissCard> miss_;
     bool pending_ = false, waiting_ = false, busy_ = false;
+    bool aside_ = false;               // the overlay has stepped out of the picture and is not back yet
     bool applying_ = false;            // the flow itself is changing the session
     int wanted_ = -1;                  // the map the user named last, while the picture is read again
     GameState::Snapshot before_;       // the session before the reading, for DISCARD

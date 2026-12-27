@@ -103,8 +103,9 @@ until part of Ring 3 is outside Ring 2.
 
 With the game's full map open (or a sample picture shown full screen), press ALT+Z.
 
-- [ ] The main window does not need to be in front. The overlay says `Reading the map...`, then shows the
-      prediction with the note `Match nn% (...). Not confirmed yet.`
+- [ ] The main window does not need to be in front. The overlay goes off the screen for just under a second,
+      comes back with `Reading the map...`, then shows the prediction with the note
+      `Match nn% (...). Not confirmed yet.`
 - [ ] In the main window, the status reads `<Map>, Ring n read off your screen. Check it, then confirm.`
       and the card `Read off your screen` shows the map, the ring and their confidence.
 - [ ] Open the map only for a moment and press ALT+Z while it is up: it is read all the same.

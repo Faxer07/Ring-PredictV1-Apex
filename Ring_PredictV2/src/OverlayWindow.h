@@ -9,7 +9,6 @@
 #include <QColor>
 #include <QFont>
 #include <QList>
-#include <QOperatingSystemVersion>
 #include <QRectF>
 #include <QStringList>
 #include <QTimer>
@@ -44,14 +43,9 @@ public:
     // What to say while no ring has been placed
     void setIdleText(const QString& text);
 
-    // For the moment a capture is taken: fully transparent, so it is not in the picture
+    // For the moment the screen is looked at: fully transparent, so that it is not in the picture. Nothing else keeps
+    // it out of one: like any window it is in screenshots, recordings and streams of the whole screen.
     void setConcealed(bool on);
-    bool isConcealed() const { return concealed_; }
-    // True when the system leaves this window out of screen captures by itself (Windows 10 2004 and later)
-    bool isExcludedFromCapture() const { return excluded_; }
-    // Whether a system can do that. Windows 10 before version 2004 accepts the request too, but then shows the window
-    // as a black box in every capture.
-    static bool canExcludeFromCapture(const QOperatingSystemVersion& system);
 
     QStringList lines() const;         // everything it says, top to bottom
 
@@ -101,7 +95,7 @@ private:
 
     GameState* state_;
     SettingsManager* settings_;
-    bool adjusting_ = false, concealed_ = false, excluded_ = false, placed_ = false;
+    bool adjusting_ = false, concealed_ = false, placed_ = false;
     QString note_, message_, idle_;
     bool messageIsProblem_ = false;
     QTimer messageTimer_;

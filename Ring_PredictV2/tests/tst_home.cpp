@@ -57,6 +57,7 @@ class TestHome : public QObject {
         h.pictures = std::make_unique<MapPictures>();
         h.page = std::make_unique<HomePage>(h.state.get(), h.pictures.get());
         h.page->map()->setAnimated(false);
+        h.page->setMinimumSize(1, 1);                                // in the app's window the page takes the size it is given
         h.page->resize(size);
         h.page->show();
         [&] { QVERIFY(QTest::qWaitForWindowExposed(h.page.get())); }();
@@ -299,6 +300,10 @@ private slots:
         QVERIFY(meters->isVisibleTo(p));
         QCOMPARE(meters->count(), 3);
         QVERIFY(meters->accessibleName().contains("Spot 1: 60%"));
+        // the third is what guessing the middle would get: the one to beat is not in the predictor's color
+        const QImage drawn = meters->grab().toImage();
+        const auto isRed = [&](int row) { const QColor c = drawn.pixelColor(meters->fillRect(row).center().toPoint()); return c.red() > 200 && c.green() < 60; };
+        QVERIFY(isRed(0) && isRed(1) && !isRed(2));
         QVERIFY(shows(p, labelMatching(p, QRegularExpression("^Tested on 4,022 recorded games"))));
         // each on a card of its own, under its heading
         for (QWidget* w : {static_cast<QWidget*>(chart), static_cast<QWidget*>(meters)}) {
@@ -331,6 +336,10 @@ private slots:
         QVERIFY(!gauge(p)->isVisibleTo(p));
         QVERIFY(shows(p, labelMatching(p, QRegularExpression("^N/A \\(PLACEHOLDER\\)"))));
         QVERIFY(!p->findChildren<MeterList*>().first()->isVisibleTo(p));
+        // far from the pull center there is still something to say, but no figure to say it with
+        h.state->placeRing(2, 1700, 1400);
+        QVERIFY(shows(p, labelMatching(p, QRegularExpression("^By the pull rule alone, lean "))));
+        QVERIFY(!gauge(p)->isVisibleTo(p));
     }
 
     // ---- Choosing
@@ -428,6 +437,49 @@ private slots:
         QVERIFY(at.top() > h.map()->height() / 2);                       // in a bottom corner
     }
 
+    void noPlaceNameIsWrittenUnderTheMapsButtons() {
+        int inTheWay = 0;
+        for (int i = 0; i < int(data_->maps.size()); i++) {
+            Home h = home({1440, 884});
+            h.map()->setPicturesShown(false);
+            h.state->setMap(i);
+            h.state->placeRing(2, 1000, 1000);                           // for UNDO in the other corner
+            h.map()->setZoomedIn(false);
+            const QList<QRect> places{button(h.page.get(), "ZOOM IN")->geometry(), button(h.page.get(), "UNDO")->geometry()};
+            const auto map = [&] {                                       // without the buttons that lie on it
+                QImage out(h.map()->size(), QImage::Format_RGB32);
+                h.map()->render(&out, QPoint(), QRegion(), QWidget::DrawWindowBackground);
+                return out;
+            };
+            const QImage page = map();
+            h.map()->setCoveredAreas({QRectF(h.map()->rect())});
+            const QImage noNames = map();
+            h.map()->setCoveredAreas({});
+            const QImage allNames = map();
+            for (const QRect& at : places) {
+                QVERIFY2(page.copy(at) == noNames.copy(at), qPrintable(h.state->mapName()));
+                inTheWay += allNames.copy(at) != noNames.copy(at);
+            }
+        }
+        QVERIFY(inTheWay > 0);                                           // there are names that would stand there
+    }
+
+    // In the one column the wheel is for the page, and the map lies in its way
+    void theWheelZoomsTheMapOnlyWhereThePageDoesNotScroll() {
+        for (const QSize size : {QSize(1440, 884), QSize(760, 900)}) {
+            Home h = home(size);
+            h.state->placeRing(2, 1000, 1000);
+            h.map()->setZoomedIn(false);
+            const QPointF middle(h.map()->rect().center());
+            for (int turn : {120, -120}) {
+                QWheelEvent wheel(middle, h.map()->mapToGlobal(middle), QPoint(), QPoint(0, turn), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+                QApplication::sendEvent(h.map(), &wheel);
+                QCOMPARE(h.map()->isZoomedIn(), h.page->isWide() && turn > 0);
+                QCOMPARE(wheel.isAccepted(), h.page->isWide());          // what the map leaves alone, Qt gives to the page
+            }
+        }
+    }
+
     void newGameClearsTheRings() {
         Home h = home();
         QWidget* p = h.page.get();
@@ -500,6 +552,28 @@ private slots:
         h.page->setConfirmCard(nullptr);
         delete card;
     }
+
+    void aNewCardIsBroughtIntoView() {
+        for (const QSize size : {QSize(760, 640), QSize(1400, 600)}) {   // in the one column, and in the answer's
+            Home h = home(size);
+            QWidget* p = h.page.get();
+            QScrollBar* bar = nullptr;
+            for (QScrollArea* area : p->findChildren<QScrollArea*>()) if (area->isVisible()) bar = area->verticalScrollBar();
+            for (int i = 0; i < 12; i++) QApplication::processEvents();
+            QVERIFY(bar && bar->maximum() > 0);
+            bar->setValue(bar->maximum());
+            QLabel card("CHECK THIS");
+            card.setFixedHeight(60);
+            h.page->setConfirmCard(&card);
+            for (int i = 0; i < 12; i++) QApplication::processEvents();
+            QVERIFY2(p->rect().contains(placeOf(p, &card)), qPrintable(QString("%1 wide: %2 to %3").arg(size.width()).arg(placeOf(p, &card).top()).arg(placeOf(p, &card).bottom())));
+            // an answered one takes nobody away from what they read
+            bar->setValue(bar->maximum());
+            h.page->setConfirmCard(nullptr);
+            QVERIFY(bar->value() > 0);
+        }
+    }
+
     void theHotkeysAreShownAsKeys() {
         Home h = home();
         QWidget* p = h.page.get();
@@ -562,6 +636,31 @@ private slots:
         QCOMPARE(tap.right(), last.right());
         QCOMPARE(card.top(), names.top());
         QVERIFY(map.width() >= 520);
+    }
+    // Other hotkeys take more or less room beside the headline, and nobody has to resize the window for that
+    void otherHotkeysFindTheirRoomAtOnce() {
+        const QList<KeyHint> hints{{"CTRL+SHIFT+F11", "Read the map off your screen"}, {"CTRL+SHIFT+F12", "Show or hide the overlay"}};
+        int moved = 0;
+        for (int wide = 1040; wide <= 1480; wide += 40) {
+            Home h = home({wide, 884});
+            QWidget* p = h.page.get();
+            const auto places = [&] {
+                for (int i = 0; i < 12; i++) QApplication::processEvents();
+                QList<QRect> out;
+                for (QWidget* w : {static_cast<QWidget*>(label(p, "CALL THE LAST RING BEFORE IT CLOSES")), static_cast<QWidget*>(button(p, "UPLOAD SCREENSHOT")),
+                                   static_cast<QWidget*>(h.map()), static_cast<QWidget*>(button(p, "RING 2"))}) out << placeOf(p, w);
+                return out;
+            };
+            const QList<QRect> before = places();
+            h.page->setHotkeyHints("In a match", hints);
+            const QList<QRect> with = places();
+            p->resize(wide + 1, 884);
+            places();
+            p->resize(wide, 884);
+            QVERIFY2(places() == with, qPrintable(QString("%1 wide").arg(wide)));
+            moved += with[0].size() != before[0].size() || with[2] != before[2];
+        }
+        QVERIFY(moved > 0);
     }
     // Where that would leave the map small, the introduction makes way and tops the answer's column
     void aLowWindowKeepsTheMapBig() {
@@ -631,6 +730,19 @@ private slots:
         QVERIFY(h.state->ring(2).has_value());                           // nothing of the session is lost on the way
         QVERIFY(shows(h.page.get(), button(h.page.get(), "UPLOAD SCREENSHOT")));
     }
+    // Whatever moves to another place is there in the next picture of the page, not in the one after it
+    void nothingBlinksWhenTheLayoutChanges() {
+        Home h = home({1440, 884});
+        QWidget* p = h.page.get();
+        for (const QSize size : {QSize(1400, 720), QSize(1440, 884), QSize(760, 900), QSize(1400, 720), QSize(760, 900), QSize(1440, 884)}) {
+            h.page->resize(size);
+            QCOMPARE(p->size(), size);
+            for (const char* text : {"UPLOAD SCREENSHOT", "RING 2", "E-DISTRICT", "NEW GAME"})
+                QVERIFY2(button(p, text)->isVisible(), qPrintable(QString("%1 at %2x%3").arg(text).arg(size.width()).arg(size.height())));
+            QVERIFY(gauge(p)->isVisible() && h.map()->isVisible() && label(p, "CALL THE LAST RING BEFORE IT CLOSES")->isVisible());
+            QCoreApplication::processEvents();
+        }
+    }
     // Moved to the other layout, what is being said stays on the page and what is hidden stays hidden
     void aMessageOutlivesAChangeOfTheLayout() {
         Home h = home({1440, 884});
@@ -643,6 +755,7 @@ private slots:
         for (const QSize size : {QSize(760, 900), QSize(1400, 720), QSize(1440, 884)}) {
             h.page->resize(size);
             QCoreApplication::processEvents();
+            QCOMPARE(p->size(), size);
             QVERIFY(label(p, none)->isVisible());
             QVERIFY(warning->isVisible());
         }
@@ -651,6 +764,7 @@ private slots:
         for (const QSize size : {QSize(760, 900), QSize(1400, 720), QSize(1440, 884)}) {
             h.page->resize(size);
             QCoreApplication::processEvents();
+            QCOMPARE(p->size(), size);
             QVERIFY(!warning->isVisible());
             for (Notice* n : p->findChildren<Notice*>()) QVERIFY(!n->isVisible());
         }

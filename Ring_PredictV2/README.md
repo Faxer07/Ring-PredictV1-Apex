@@ -96,7 +96,7 @@ Ring_PredictV2/
     fonts/                      Barlow and Barlow Semi Condensed (SIL Open Font License)
     stylesheets/theme.qss       the colors and the style rules
     app.ico, app.rc             the program's icon
-  tests/                        23 test programs, with real screenshots of the game in fixtures/screens
+  tests/                        24 test programs, with real screenshots of the game in fixtures/screens
   tools/                        scripts that rebuild the data, the test references and the icon
   docs/
     MANUAL_TEST_CHECKLIST.md    the step-by-step manual test
@@ -195,8 +195,9 @@ it is and reads the rings drawn on it. PNG, JPG, BMP and WebP files are accepted
 
 **Reading the screen.** ALT+Z does the same with a picture of every screen. It looks at once, and again 0.3
 and 0.8 seconds later, because the map is often open for less than a second and slides in when it opens; the
-first look that shows the map with a ring counts. The app's own windows and the overlay are left out of the
-picture, so only the game's map can be found.
+first look that shows the map with a ring counts. The overlay goes off the screen while the app looks, for just
+under a second, and what shows of the app's other windows is cut out of the picture, so only the game's map can
+be found.
 
 **Confirming.** What was read is put on the map at once and shown on a card: a cut-out of the picture with
 the circles that were found, the map with how well it matched (`Match 87% (high)`), and the ring with the
@@ -335,16 +336,17 @@ entry and the reason, and the last good data stays in use. `Import Data...` copi
 ## Acceptance criteria
 
 How each criterion of the build specification is covered. "Tests" are the automated tests in `tests/`: 22
-programs with 730 test cases that run without a display, on Linux and on Windows, and `tst_desktop`, which
-captures the real desktop of a Windows machine. "Windows" marks what depends on Windows itself (see
-[Limits](#limits)); the manual checklist covers it.
+programs with 743 test cases that run without a display, on Linux and on Windows, and two that need the desktop
+of a Windows machine. Of those, `tst_desktop` captures it and `tst_desktopapp` runs the whole app beside a
+stand-in for the game, at 100% and at 150% scaling. "Windows" marks what only the game and a PC for playing can show
+(see [Limits](#limits)); the manual checklist covers it.
 
 | Criterion | Covered by |
 | --- | --- |
-| Launches on Windows; main window and overlay appear with the specified layout | Tests for the layout and for launch (`tst_app`, `tst_appwindow`, `tst_home`, `tst_overlay`). Windows: checklist step 1. |
+| Launches on Windows; main window and overlay appear with the specified layout | Tests for the layout and for launch (`tst_app`, `tst_appwindow`, `tst_home`, `tst_overlay`, `tst_desktopapp`). Windows: checklist step 1. |
 | All V1 features function | Tests: the odds are compared with V1's own output on recorded games (`tst_engine`), the screenshot reader on seven real screenshots of the game (`tst_realscreens`) and on generated ones (`tst_detector`, `tst_rings`); upload, tap, ring and map selection, zoom, warning and results in `tst_home`, `tst_maprenderer`, `tst_gamestate`, `tst_captureflow`, `tst_app`. |
-| Overlay toggles with ALT+Y, stays on top, is draggable and resizable in adjust mode, does not interfere with game input | Tests for toggling, the window flags, dragging, resizing and persistence (`tst_overlay`, `tst_app`). Windows: that clicks reach the game and focus stays with it, checklist step 8. |
-| ALT+Z captures the map or shows the "No map detected" message | Tests with pictures of a desktop, with and without a map (`tst_capture`, `tst_captureflow`, `tst_app`). Windows: the real hotkey and the real game, checklist step 7. |
+| Overlay toggles with ALT+Y, stays on top, is draggable and resizable in adjust mode, does not interfere with game input | Tests for toggling, the window flags, dragging, resizing and persistence (`tst_overlay`, `tst_app`), and for lying on top, clicks reaching the program under it and the keyboard staying there (`tst_desktopapp`). Windows: the same over the game, checklist step 8. |
+| ALT+Z captures the map or shows the "No map detected" message | Tests with pictures of a desktop, with and without a map (`tst_capture`, `tst_captureflow`, `tst_app`), and with the seven real screenshots on a Windows screen (`tst_desktopapp`). Windows: the game itself, checklist step 7. |
 | Hotkeys can be rebound; invalid bindings are rejected; defaults can be restored | `tst_hotkeys`, `tst_settingspage`, `tst_app`. |
 | JSON files load names and stats; edits and imports update the app | `tst_datamodels`, `tst_settingspage`, `tst_app`. |
 | Maps page lists the five maps and their locations; detail pages show the four sections | `tst_maps`, `tst_poistats`. |
@@ -357,20 +359,21 @@ happen is what the program does.
 
 ## Limits
 
-- **Not tried with the game by its author.** Every push is built with Visual Studio and tested on a Windows
-  Server 2022 machine at GitHub, taking a picture of a real Windows desktop included. The program itself was
-  used under Wine 9.0, which runs Windows programs on Linux, beside a stand-in for the game: both hotkeys while
-  the stand-in had the keyboard, clicks through the overlay, moving and resizing it, reading the map off the
-  screen, upload, paste, rebinding, and the data files. Still open is what only a PC for playing can show: the
-  game itself, HDR, display scaling, and several or turned monitors. The manual checklist is the test for those.
+- **Not tried with the game by its author.** Every push is built with Visual Studio and run on the desktop of a
+  Windows Server 2022 machine at GitHub, at 100% and at 150% scaling, beside a stand-in for the game: another
+  program that fills the screen with the real screenshots and has the keyboard. There the capture hotkey reads each
+  of the seven off the screen, clicks go past the overlay, and the keyboard stays with the game. The hotkeys are
+  sent there as Windows' own message; pressed on a keyboard they were tried under Wine 9.0, which runs Windows
+  programs on Linux, along with moving and resizing the overlay, upload, paste, rebinding, and the data files. Still
+  open is what only a PC for playing can show: the game itself, HDR, and several or turned monitors. The manual
+  checklist is the test for those.
 - **The overlay needs the game in Borderless Window or Windowed mode.** No ordinary window can be shown over an
   exclusive-fullscreen game. The capture hotkey asks the graphics card for the frame on the screen and so may
   read the map there as well; that has not been tried.
 - **A game running as administrator** only passes ALT+Z and ALT+Y on when Ring_PredictV2 runs as
   administrator too. That is how Windows separates privilege levels.
-- **The overlay is left out of screen captures** on Windows 10 version 2004 and newer, so that the app
-  never reads its own overlay. Streaming and recording software does not show it either. On older Windows
-  the overlay is hidden for a moment while the picture is taken.
+- **The overlay shows in screenshots, recordings and streams** of the whole screen, as any window does. Windows can
+  be asked to keep a window out of them, but on the tested version it refuses that for a see-through one.
 - **The screenshot reader is verified on seven real screenshots and on generated ones.** The real ones are from
   Season 31, on Storm Point and World's Edge, from a game stretched to a wider screen. On 300 generated screens in
   eight sizes, stretched and not, half of them zoomed in, it named the map every time, missed 16 of 504 rings and

@@ -190,8 +190,10 @@ void ScreenshotManager::look() {
     job.source = ScreenRead::Source::Screen;
     job.pictures = grab.pictures;
     request_->jobs << job;
-    if (!request_->looks.isEmpty()) nextLook_.start(int(std::max<qint64>(0, request_->looks.takeFirst() - request_->since.elapsed())));
+    const bool last = request_->looks.isEmpty();
+    if (!last) nextLook_.start(int(std::max<qint64>(0, request_->looks.takeFirst() - request_->since.elapsed())));
     if (!request_->reading) readNext();
+    if (last) emit lastLookTaken();
 }
 
 void ScreenshotManager::readNext() {

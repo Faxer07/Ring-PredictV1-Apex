@@ -72,6 +72,7 @@ struct Rig {
         store = std::make_unique<DataStore>(dir.filePath("data"));
         store->load();
         page = std::make_unique<SettingsPage>(settings.get(), hotkeys.get(), store.get());
+        page->setMinimumSize(1, 1);                                  // in the app's window the page takes the size it is given
         page->resize(1100, 900);
         page->move(300, 200);
         page->show();
@@ -141,6 +142,7 @@ private slots:
 
         r.page->resize(800, 860);                                        // one under the other where there is no room
         settle();
+        QCOMPARE(r.page->size(), QSize(800, 860));
         at = cards();
         QCOMPARE(at["OVERLAY"].left(), at["HOTKEYS"].left());
         QVERIFY(at["OVERLAY"].top() > at["HOTKEYS"].bottom());
@@ -199,6 +201,7 @@ private slots:
             for (const QSize& size : {QSize(760, 504), QSize(900, 700), QSize(1060, 740), QSize(1280, 656), QSize(1440, 796), QSize(1920, 950), QSize(2560, 1300)}) {
                 r.page->resize(size);
                 settle();
+                QVERIFY(r.page->size() == size);
                 const QString found = crowded::trouble(r.page.get());
                 QVERIFY2(found.isEmpty(), qPrintable(QString("%1, %2x%3: %4").arg(what).arg(size.width()).arg(size.height()).arg(found)));
             }

@@ -17,9 +17,6 @@
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
-#ifndef WDA_EXCLUDEFROMCAPTURE
-#define WDA_EXCLUDEFROMCAPTURE 0x00000011
-#endif
 #endif
 
 namespace rp {
@@ -106,8 +103,7 @@ void OverlayWindow::applyFlags() {
     }
 }
 
-// What Qt's flags stand for on Windows, set once more by name, and the window left out of screen captures so
-// that the overlay is never in the picture this app reads.
+// What Qt's flags stand for on Windows, set once more by name
 void OverlayWindow::applyNative() {
 #ifdef Q_OS_WIN
     // Only Qt's "windows" platform puts a real window behind a widget; the tests run on the "offscreen" one
@@ -121,14 +117,7 @@ void OverlayWindow::applyNative() {
     else if (style & WS_EX_LAYERED) style |= WS_EX_TRANSPARENT;
     if (style != before) SetWindowLongPtrW(window, GWL_EXSTYLE, style);
     SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    DWORD affinity = 0;                            // read back: what counts is what the system made of it
-    excluded_ = canExcludeFromCapture(QOperatingSystemVersion::current()) && SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE)
-             && GetWindowDisplayAffinity(window, &affinity) && affinity == WDA_EXCLUDEFROMCAPTURE;
 #endif
-}
-
-bool OverlayWindow::canExcludeFromCapture(const QOperatingSystemVersion& system) {
-    return system.type() == QOperatingSystemVersion::Windows && system >= QOperatingSystemVersion(QOperatingSystemVersion::Windows, 10, 0, 19041);
 }
 
 void OverlayWindow::applyOpacity() {
@@ -355,14 +344,9 @@ OverlayWindow::Scene OverlayWindow::scene() const {
     Scene out;
 
     // The strip takes what its text needs. Where that is more than the window has left, the block above it gets shorter.
-    double block = 118 * s, strip = 0, print = small;
+    double block = 118 * s, strip = 0;
     const double words = W - 2 * side - (v.footIsProblem ? 11 * s : 0);
-    if (!v.foot.isEmpty()) {
-        const double most = H - 2 * above - 64 * s;
-        const auto needs = [&] { return heightOf(v.foot, Theme::font(print), words) + 12 * s; };
-        while (needs() > most && print > 9) print -= .5;
-        strip = std::min(needs(), most);
-    }
+    if (!v.foot.isEmpty()) strip = std::min(heightOf(v.foot, Theme::font(small), words) + 12 * s, H - 2 * above - 64 * s);
     block = std::min(block, H - 2 * above - strip);
     out.panel = QRectF(0, 0, W, block + 2 * above + strip);
     if (!v.foot.isEmpty()) {
@@ -421,7 +405,7 @@ OverlayWindow::Scene OverlayWindow::scene() const {
         }
     }
 
-    if (!v.foot.isEmpty()) out.texts << Text{v.foot, QRectF(W - side - words, out.strip.top() + 6 * s, words, strip - 12 * s), Theme::font(print), v.footIsProblem ? t.text : t.textSecondary, true};
+    if (!v.foot.isEmpty()) out.texts << Text{v.foot, QRectF(W - side - words, out.strip.top() + 6 * s, words, strip - 12 * s), Theme::font(small), v.footIsProblem ? t.text : t.textSecondary, true};
     return out;
 }
 

@@ -54,6 +54,32 @@ class TestWidgets : public QObject {
 private slots:
     void initTestCase() { Theme::install(*qApp); }
 
+    // ---- A line of text
+
+    void aLineOfTextStandsWhereItIsToldTo() {
+        // from the first to the last bright column
+        const auto drawn = [](const QString& text, Qt::Alignment across) {
+            QImage flat(200, 30, QImage::Format_RGB32);
+            flat.fill(Qt::black);
+            QPainter p(&flat);
+            p.setFont(Theme::font(15));
+            p.setPen(Qt::white);
+            paintLine(p, QRectF(20, 0, 160, 30), text, across);
+            p.end();
+            int first = -1, last = -1;
+            for (int x = 0; x < flat.width(); x++) for (int y = 0; y < flat.height(); y++)
+                if (flat.pixelColor(x, y).lightness() > 60) { if (first < 0) first = x; last = x; break; }
+            return std::pair(first, last);
+        };
+        const auto left = drawn("16.7%", Qt::AlignLeft), right = drawn("16.7%", Qt::AlignRight), middle = drawn("16.7%", Qt::AlignHCenter);
+        QVERIFY(left.first >= 20 && left.first <= 23);
+        QVERIFY2(right.second >= 176 && right.second <= 180, qPrintable(QString::number(right.second)));
+        QVERIFY(std::abs((middle.first + middle.second) / 2 - 100) <= 2);
+        QCOMPARE(right.second - right.first, left.second - left.first);
+        const auto cut = drawn("Between Shipyard Arcade and Humbert Labs", Qt::AlignLeft);
+        QVERIFY(cut.second > 150 && cut.second <= 181);                  // too long: it ends in dots, inside its place
+    }
+
     // ---- Buttons
 
     void aFilledButtonIsRedWithWhiteText() {
@@ -193,7 +219,21 @@ private slots:
         shot = painted(card);
         QCOMPARE(shot.pixelColor(6, shot.height() / 2), colors().accentFill);
         QVERIFY(count(shot, whitish) > 200);                             // everything on it is white
-        QVERIFY(card.accessibleName().contains("RING 3"));
+        QCOMPARE(card.accessibleName(), QString("RING 3. Right 51% of the time, within 50 m"));
+        card.setCaption(QString());
+        QCOMPARE(card.accessibleName(), QString("RING 3"));
+    }
+
+    void aRingCardIsChosenFromTheKeyboardToo() {
+        RingCard card(4);
+        QSignalSpy clicked(&card, &RingCard::clicked);
+        for (int key : {Qt::Key_Return, Qt::Key_Enter, Qt::Key_Space}) {
+            card.setChecked(false);
+            clicked.clear();
+            QTest::keyClick(&card, Qt::Key(key));
+            QCOMPARE(clicked.count(), 1);
+            QVERIFY(card.isChecked());
+        }
     }
 
     // Walking in from the icon's left edge to its middle crosses several circle lines; this card's own is the red one
@@ -349,7 +389,41 @@ private slots:
         QCOMPARE(chart.tipText(0), QString("Energy Bank: 16.7% of the games"));
     }
 
+    // ---- Items in a row that wrap like words
+
+    void flowingItemsWrapLikeWords() {
+        QWidget box;
+        FlowLayout* layout = new FlowLayout(&box, 12, 6);
+        QList<QWidget*> items;
+        for (int i = 0; i < 4; i++) { QWidget* w = new QWidget; w->setFixedSize(100, i == 1 ? 30 : 20); items << w; layout->addWidget(w); }
+        items[2]->hide();
+        QCOMPARE(layout->heightForWidth(400), 30);                       // one line, and no gap for the hidden one
+        QCOMPARE(layout->sizeHint(), QSize(3 * 100 + 2 * 12, 30));
+        QCOMPARE(layout->heightForWidth(230), 30 + 6 + 20);              // two and one
+        QCOMPARE(layout->heightForWidth(90), 20 + 6 + 30 + 6 + 20);      // narrower than an item: one a line
+        box.resize(230, layout->heightForWidth(230));
+        box.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&box));
+        QCOMPARE(items[0]->pos(), QPoint(0, 0));
+        QCOMPARE(items[1]->pos(), QPoint(112, 0));
+        QCOMPARE(items[3]->pos(), QPoint(0, 36));                        // below the taller of the two
+    }
+
     // ---- Columns
+
+    void aHiddenItemTakesNoColumn() {
+        QWidget box;
+        ColumnsLayout* layout = new ColumnsLayout(&box, 200, 12, 8);
+        QList<QWidget*> items;
+        for (int i = 0; i < 3; i++) { QWidget* w = new QWidget; w->setFixedHeight(40); items << w; layout->addWidget(w); }
+        items[1]->hide();
+        box.resize(424, 40);
+        box.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&box));
+        QCOMPARE(layout->columnsFor(5000), 2);
+        QCOMPARE(layout->heightForWidth(424), 40);
+        QCOMPARE(items[2]->pos(), QPoint(206 + 12, 0));                  // where the hidden one would have been
+    }
 
     void columnsShareTheWidthEqually() {
         QWidget box;
@@ -426,8 +500,12 @@ private slots:
 
     void aLabelTooLongForItsMeterWraps() {
         MeterList list;
-        list.setMeters({{.22, "22%", "Just guessing the middle of Ring 2, every time, on every map"}});
+        const QString label = "Just guessing the middle of Ring 2, every time, on every map";
+        list.setMeters({{.22, "22%", label}});
         QVERIFY(list.heightForWidth(180) > list.heightForWidth(700) + 10);
+        // it has only the room beside the figure
+        const int letters = QFontMetrics(Theme::font(14)).horizontalAdvance(label);
+        QVERIFY(list.heightForWidth(letters + 10) > list.heightForWidth(700) + 10);
     }
 
     // ---- The gauge: a ring that closes with the odds
@@ -613,6 +691,26 @@ private slots:
         QTest::keyClick(&slider, Qt::Key_Right);
         QCOMPARE(slider.value(), 71);
         QTest::keyClick(&slider, Qt::Key_End);
+        QCOMPARE(slider.value(), 100);
+    }
+
+    void theSliderGoesWhereItIsClickedAndDragged() {
+        Slider slider;
+        slider.setRange(0, 100);
+        slider.setValue(70);
+        slider.resize(318, slider.sizeHint().height());                  // the handle's middle runs from 9 to 309
+        picture(slider);
+        const int y = slider.height() / 2;
+        QTest::mousePress(&slider, Qt::LeftButton, Qt::NoModifier, QPoint(159, y));
+        QCOMPARE(slider.value(), 50);
+        QTest::mouseMove(&slider, QPoint(69, y));
+        QCOMPARE(slider.value(), 20);
+        QTest::mouseMove(&slider, QPoint(900, y));                       // past its end
+        QCOMPARE(slider.value(), 100);
+        QTest::mouseRelease(&slider, Qt::LeftButton, Qt::NoModifier, QPoint(9, y));
+        QTest::mouseMove(&slider, QPoint(69, y));                        // let go: it stays
+        QCOMPARE(slider.value(), 100);
+        QTest::mouseClick(&slider, Qt::RightButton, Qt::NoModifier, QPoint(159, y));
         QCOMPARE(slider.value(), 100);
     }
 

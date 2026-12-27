@@ -170,10 +170,7 @@ void paintGauge(QPainter& painter, const QRectF& rect, double share, const QStri
         painter.drawArc(circle, 90 * 16, -std::max(1, qRound(turn * 16)));
     }
     if (!figure.isEmpty()) {
-        // as big as fits into the ring with some air, and never so big that a short figure shouts
-        const QRectF letters = QFontMetricsF(Theme::display(100)).tightBoundingRect(figure);
-        const double room = radius - line / 2 - side * .05;
-        painter.setFont(Theme::display(std::floor(std::min(side * .36, 100 * room / std::hypot(letters.width() / 2, letters.height() / 2)))));
+        painter.setFont(Theme::display(std::floor(side * .36)));             // "100%" fits into the ring with some air
         painter.setPen(t.text);
         paintLine(painter, circle, figure);
     }

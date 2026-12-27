@@ -17,10 +17,6 @@
 #include "Theme.h"
 #include "Widgets.h"
 
-#ifdef Q_OS_WIN
-#include <qt_windows.h>
-#endif
-
 using namespace rp;
 
 namespace {
@@ -272,6 +268,32 @@ private slots:
             QCOMPARE(after.strip.width(), after.panel.width());
             QCOMPARE(trouble(*r.overlay), QString());
         }
+    }
+
+    void aProblemHasARedLineBesideIt() {
+        Rig r(data_);
+        r.show();
+        const QString message = QString::fromUtf8("No map detected — open the map and try again.");
+        for (const bool problem : {true, false}) {
+            r.overlay->say(message, problem);
+            const OverlayWindow::Scene scene = r.overlay->scene();
+            const QImage strip = r.overlay->grab().toImage().copy(scene.strip.toAlignedRect());
+            QCOMPARE(count(strip, reddish) > 20, problem);
+        }
+    }
+
+    void theHeaderEndsBeforeTheButton() {
+        // a map the user added can have a name of any length
+        Rig r(data_);
+        r.state.placeRing(2, 1534.6, 947.1);
+        r.show();
+        const QRectF before = r.overlay->scene().texts[0].box;
+        QCOMPARE(r.overlay->scene().texts[0].text, QString("Ring 2 on E-District"));
+        r.overlay->setAdjusting(true);
+        QVERIFY(r.overlay->doneRect().isValid() && r.overlay->doneRect().left() < before.right());
+        QVERIFY(r.overlay->scene().texts[0].box.right() < r.overlay->doneRect().left());
+        r.overlay->setAdjusting(false);
+        QCOMPARE(r.overlay->scene().texts[0].box, before);
     }
 
     void nothingIsCutAtAnySize_data() {
@@ -591,34 +613,6 @@ private slots:
         QVERIFY(painted());
         r.settings.setOverlayOpacity(35);
         QVERIFY(painted());
-    }
-
-    void onlyNewerWindowsLeavesItOutOfCaptures_data() {
-        QTest::addColumn<int>("major"); QTest::addColumn<int>("minor"); QTest::addColumn<int>("build"); QTest::addColumn<bool>("can");
-        QTest::newRow("Windows 8.1") << 6 << 3 << 9600 << false;
-        QTest::newRow("Windows 10, version 1809") << 10 << 0 << 17763 << false;
-        QTest::newRow("Windows 10, version 1909") << 10 << 0 << 18363 << false;
-        QTest::newRow("Windows 10, version 2004") << 10 << 0 << 19041 << true;
-        QTest::newRow("Windows 11") << 10 << 0 << 22000 << true;
-    }
-    void onlyNewerWindowsLeavesItOutOfCaptures() {
-        QFETCH(int, major); QFETCH(int, minor); QFETCH(int, build);
-        QTEST(OverlayWindow::canExcludeFromCapture(QOperatingSystemVersion(QOperatingSystemVersion::Windows, major, minor, build)), "can");
-    }
-
-    void itCountsAsLeftOutOfCapturesOnlyWhenTheSystemConfirmsIt() {
-        // otherwise nobody makes it step aside, and it ends up in the picture that is read
-        Rig r(data_);
-        r.show();
-        bool confirmed = false;
-#ifdef Q_OS_WIN
-        if (QGuiApplication::platformName() == QLatin1String("windows")) {
-            DWORD affinity = 0;
-            QVERIFY(GetWindowDisplayAffinity(HWND(r.overlay->winId()), &affinity));
-            confirmed = affinity == 0x11;                             // WDA_EXCLUDEFROMCAPTURE
-        }
-#endif
-        QCOMPARE(r.overlay->isExcludedFromCapture(), confirmed);
     }
 
     void itIsBlackWithARedGaugeWhiteWordsAndNoYellow() {

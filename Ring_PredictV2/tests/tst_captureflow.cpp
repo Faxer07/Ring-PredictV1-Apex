@@ -48,6 +48,7 @@ class TestCaptureFlow : public QObject {
             : state(kit.data), home(&state, &pictures), overlay(&state, &settings), shots(kit.data, &pictures), flow(&state, &shots, &home, &overlay) {
             settings.load();
             home.map()->setAnimated(false);
+            home.setMinimumSize(1, 1);                               // in the app's window the page takes the size it is given
             home.resize(1280, 800);
             home.move(40, 40);
             home.show();
@@ -389,8 +390,8 @@ private slots:
 
     void theOverlayStepsAsideWhileTheScreenIsGrabbed() {
         Rig r(*kit_);
-        r.overlay.toggle();                                          // showing, and on this system captures include it
-        QVERIFY(r.overlay.isVisible() && !r.overlay.isExcludedFromCapture());
+        r.overlay.toggle();
+        QVERIFY(r.overlay.isVisible());
         r.capture(ring2_);
         QCOMPARE(r.opacityAtGrab, 0.0);
         QVERIFY(qAbs(r.overlay.windowOpacity() - .70) < .01);        // and it is back afterwards
@@ -404,6 +405,37 @@ private slots:
         QCOMPARE(r.grabs, 1);                                        // grabbed at once
         r.settle();
         QVERIFY(r.overlay.isVisible());
+    }
+
+    void anOverlayHiddenWhileTheMapIsReadStaysHidden() {
+        Rig r(*kit_);
+        r.overlay.toggle();
+        r.screens = {ring2_};
+        r.flow.captureScreen();
+        QTRY_VERIFY(r.overlay.lines().contains("Reading the map..."));
+        r.overlay.toggle();                                          // ALT+Y: it is in the way
+        QVERIFY(!r.overlay.isVisible());
+        r.settle();
+        QVERIFY(r.flow.isPending());
+        QVERIFY(!r.overlay.isVisible());
+        r.overlay.toggle();
+        QVERIFY(qAbs(r.overlay.windowOpacity() - .70) < .01);
+    }
+
+    void aCaptureThatCannotStartBringsTheOverlayBack() {
+        Rig r(*kit_);
+        r.overlay.toggle();
+        r.capture(ring2_);
+        r.flow.settleMilliseconds = 100;
+        r.flow.captureScreen();
+        QVERIFY(r.flow.isWaiting());
+        r.state.setMapByName("OLYMPUS");                             // meanwhile: the picture from before is read again as this map
+        QVERIFY(r.shots.isBusy());
+        QTRY_VERIFY(!r.flow.isWaiting());
+        QVERIFY(qAbs(r.overlay.windowOpacity() - .70) < .01);
+        r.settle();
+        QCOMPARE(r.grabs, 1);
+        QVERIFY(qAbs(r.overlay.windowOpacity() - .70) < .01);
     }
 
     void withTheOverlaySwitchedOffItStaysOff() {
@@ -438,26 +470,63 @@ private slots:
         QVERIFY(!r.missShows());
     }
 
-    void anOverlayThatIsBackForALaterLookIsCutOutOfIt() {
-        Rig r(*kit_);
-        r.shots.moreLooks = {150};
-        QList<QList<QRect>> own;
-        QList<double> opacity;
-        r.shots.grabScreens = [&](const QList<QRect>& covered) {
+    // What each look found of the overlay: how see-through it was, and whether its place was cut out
+    static void watchTheLooks(Rig& r, const QImage& screen, QList<double>& opacity, QList<QList<QRect>>& own) {
+        r.shots.grabScreens = [&r, &opacity, &own, screen](const QList<QRect>& covered) {
             r.grabs++;
             own << covered;
             opacity << r.overlay.windowOpacity();
-            return QList<QImage>{desktop_};
+            return QList<QImage>{screen};
         };
+    }
+
+    void theOverlayStaysAwayUntilTheLastLook() {
+        Rig r(*kit_);
+        r.shots.moreLooks = {60, 150};
+        QList<double> opacity;
+        QList<QList<QRect>> own;
+        watchTheLooks(r, desktop_, opacity, own);
         r.overlay.toggle();
         r.flow.captureScreen();
+        QTRY_COMPARE(r.grabs, 3);
+        QVERIFY(qAbs(r.overlay.windowOpacity() - .70) < .01);        // back at once, and it says what is going on
+        QVERIFY(r.overlay.lines().contains("Reading the map..."));
         r.settle();
-        QCOMPARE(own.size(), 2);
-        QCOMPARE(opacity[0], 0.0);                                   // the first look: not there, so nothing to cut out
-        QVERIFY(!own[0].contains(r.overlay.frameGeometry()));
-        QVERIFY(opacity[1] > .5);                                    // the second: it says "Reading the map..."
-        QVERIFY(own[1].contains(r.overlay.frameGeometry()));
-        QVERIFY(own[1].contains(r.home.frameGeometry()));
+        QCOMPARE(opacity, QList<double>({0, 0, 0}));
+        for (const QList<QRect>& covered : own) {
+            QVERIFY(covered.contains(r.home.frameGeometry()));
+            QVERIFY(!covered.contains(r.overlay.frameGeometry()));   // the map is seen whole where the overlay lies
+        }
+    }
+
+    void anOverlayTurnedOnBetweenTwoLooksIsNotInThePictureEither() {
+        Rig r(*kit_);
+        r.shots.moreLooks = {120};
+        QList<double> opacity;
+        QList<QList<QRect>> own;
+        watchTheLooks(r, desktop_, opacity, own);
+        r.flow.captureScreen();
+        QCOMPARE(r.grabs, 1);
+        QVERIFY(!r.overlay.isVisible());                             // it was off, and comes after the last look
+        r.overlay.toggle();
+        QTRY_COMPARE(r.grabs, 2);
+        QCOMPARE(opacity[1], 0.0);
+        QVERIFY(!own[1].contains(r.overlay.frameGeometry()));
+        QVERIFY(qAbs(r.overlay.windowOpacity() - .70) < .01);
+        r.settle();
+    }
+
+    void anAnswerBeforeTheLastLookBringsTheOverlayBack() {
+        for (const bool shown : {true, false}) {
+            Rig r(*kit_);
+            r.shots.moreLooks = {60000};
+            if (shown) r.overlay.toggle();
+            r.capture(ring2_);
+            QCOMPARE(r.grabs, 1);
+            QVERIFY(r.overlay.isVisible());
+            QVERIFY(qAbs(r.overlay.windowOpacity() - .70) < .01);
+            QVERIFY(r.overlay.lines().contains(r.state.results().spots[0].location));
+        }
     }
 
     // ---- A capture without a map: the user gets to see what the app saw

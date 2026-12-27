@@ -38,9 +38,6 @@
 #include "Theme.h"
 
 #include <qt_windows.h>
-#ifndef WDA_EXCLUDEFROMCAPTURE
-#define WDA_EXCLUDEFROMCAPTURE 0x00000011
-#endif
 
 using namespace rp;
 using desktopkit::agreement;
@@ -116,14 +113,10 @@ void settle(int milliseconds) {
     pictureOfTheScreen();
     QTest::qWait(300);
 }
-// The same with the overlay in it, the way a person sees the screen
-QImage screenAsSeen(const OverlayWindow* overlay) {
-    SetWindowDisplayAffinity(handleOf(overlay), WDA_NONE);
+// The way a person sees it, once everything has been drawn
+QImage screenAsSeen() {
     settle(300);
-    const QImage out = pictureOfTheScreen();
-    if (overlay->isExcludedFromCapture()) SetWindowDisplayAffinity(handleOf(overlay), WDA_EXCLUDEFROMCAPTURE);
-    QTest::qWait(100);
-    return out;
+    return pictureOfTheScreen();
 }
 void keep(const QString& name, const QImage& picture) {
     const QString folder = qEnvironmentVariable("RP_PICTURES");
@@ -256,7 +249,7 @@ private slots:
         if (QTest::currentTestFailed()) return;
         QVERIFY(r.overlay()->isVisible());                       // it lies over the map, as in a match
         const bool found = r.capture();
-        if (qEnvironmentVariableIsSet("RP_PICTURES")) keep(QStringLiteral("game-") + QLatin1String(screen.file), screenAsSeen(r.overlay()));
+        if (qEnvironmentVariableIsSet("RP_PICTURES")) keep(QStringLiteral("game-") + QLatin1String(screen.file), screenAsSeen());
         QVERIFY2(found, qPrintable(r.app->home()->status()));
 
         const GameState* state = r.app->state();
@@ -296,8 +289,10 @@ private slots:
         const QString map = game.file(gameScreen("storm-point-2-closing"));
         QTimer::singleShot(420, &game.process, [&] { game.order(QStringLiteral("show ") + map); });
         QVERIFY2(r.capture(), qPrintable(r.app->home()->status()));
-        QCOMPARE(r.app->state()->mapName(), QStringLiteral("STORM POINT"));
+        // all of the map was to be seen: the overlay stays away until the last look
+        QCOMPARE(r.app->home()->status(), QStringLiteral("Storm Point, Ring 2 read off your screen. Check it, then confirm."));
         QVERIFY(r.app->state()->ring(2));
+        QVERIFY(r.overlay()->windowOpacity() > .6);
     }
 
     void theOverlayLiesOnTopOfTheGameAndTakesNothingFromIt() {
@@ -330,7 +325,7 @@ private slots:
             QVERIFY2(underTheMouse(at) == handle(), qPrintable(QStringLiteral("a click at %1, %2 goes past it").arg(at.x()).arg(at.y())));
         }
         QVERIFY(game.hasKeyboard());
-        keep(QStringLiteral("overlay-adjusting"), screenAsSeen(r.overlay()));
+        keep(QStringLiteral("overlay-adjusting"), screenAsSeen());
         r.overlay()->setAdjusting(false);
         QTest::qWait(200);
         QVERIFY(game.getsAClickAt(middle()));
@@ -345,21 +340,15 @@ private slots:
         QVERIFY(overlay->isVisible());
         const QRect place = placeOf(handleOf(overlay));
         const QImage behind = game.picture.copy(place);
-        qInfo() << "The overlay lies at" << place << (overlay->isExcludedFromCapture() ? "and Windows leaves it out of captures" : "and steps aside for a capture");
-        // Wine says yes and does nothing
-        if (!isWine()) QCOMPARE(overlay->isExcludedFromCapture(), OverlayWindow::canExcludeFromCapture(QOperatingSystemVersion::current()));
-
-        // Windows leaves it out of the app's picture: the game shows where it lies
-        double share = 0;
-        if (overlay->isExcludedFromCapture()) {
-            share = agreement("The app's picture, with the overlay left out of it", pictureOfTheScreen().copy(place), behind);
-            QVERIFY2(share > .97, qPrintable(QString::number(share)));
-        }
-        // Where Windows cannot do that, it steps aside for as long as a capture gives it
-        SetWindowDisplayAffinity(handleOf(overlay), WDA_NONE);
+        qInfo() << "The overlay lies at" << place;
+        // It hides from no screenshot, recording or stream ...
+        DWORD affinity = 1;
+        QVERIFY(GetWindowDisplayAffinity(handleOf(overlay), &affinity));
+        QCOMPARE(affinity, DWORD(WDA_NONE));
+        // ... and is gone from the screen by the time the app looks at it
         overlay->setConcealed(true);
         settle(r.app->flow()->settleMilliseconds);
-        share = agreement("The app's picture, with the overlay stepped aside", pictureOfTheScreen().copy(place), behind);
+        double share = agreement("The app's picture, with the overlay stepped aside", pictureOfTheScreen().copy(place), behind);
         QVERIFY2(share > .97, qPrintable(QString::number(share)));
         overlay->setConcealed(false);
 
@@ -372,7 +361,7 @@ private slots:
         p.setOpacity(.7);
         p.drawImage(0, 0, drawn);
         p.end();
-        const QImage screen = screenAsSeen(overlay);
+        const QImage screen = screenAsSeen();
         keep(QStringLiteral("overlay"), screen);
         share = agreement("The overlay as it is seen", screen.copy(place), expected);
         QVERIFY2(share > .97, qPrintable(QString::number(share)));
@@ -384,7 +373,7 @@ private slots:
         AppWindow* window = r.app->window();
         SetForegroundWindow(handleOf(window));
         QTRY_COMPARE(programOf(GetForegroundWindow()), QCoreApplication::applicationPid());
-        if (!r.overlay()->isExcludedFromCapture()) r.overlay()->setConcealed(true);
+        r.overlay()->setConcealed(true);
         QTest::qWait(600);
         const QRect room = window->screen()->availableGeometry();
         qInfo() << "The window opens at" << window->frameGeometry() << "on" << room;

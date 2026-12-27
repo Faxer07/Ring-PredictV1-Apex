@@ -81,6 +81,9 @@ public:
 
 signals:
     void busyChanged(bool busy);
+    // A capture has looked at the screens for the last time: from here on nothing is in its way. Not sent when the
+    // answer is there before that.
+    void lastLookTaken();
     void finished(const rp::ScreenRead& read);
 
 private:

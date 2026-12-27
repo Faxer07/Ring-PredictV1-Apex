@@ -75,6 +75,11 @@ CaptureFlow::CaptureFlow(GameState* state, ScreenshotManager* shots, HomePage* h
     card_->hide();
     miss_->hide();
     connect(shots_, &ScreenshotManager::finished, this, &CaptureFlow::finished);
+    connect(shots_, &ScreenshotManager::lastLookTaken, this, [this] {
+        if (!overlay_) return;
+        bringOverlayBack();
+        overlay_->say(QStringLiteral("Reading the map..."), false, 60000);
+    });
     connect(shots_, &ScreenshotManager::busyChanged, this, &CaptureFlow::refreshBusy);
     // While a reading waits, the map chosen on the page says which map the picture shows
     connect(state_, &GameState::changed, this, &CaptureFlow::followTheMap);
@@ -130,12 +135,10 @@ int CaptureFlow::newestRing() const {
     return newest;
 }
 
-// What can be seen of this app's windows. The overlay only counts where it is in the picture: not when the system
-// leaves it out, and not while it has stepped aside for the first look.
+// What can be seen of this app's windows. Not the overlay: it steps aside while the screens are looked at.
 QList<QRect> CaptureFlow::ownWindows() const {
     QList<QRect> out;
-    for (const QWidget* window : QApplication::topLevelWidgets())
-        if (window != overlay_ || !(overlay_->isExcludedFromCapture() || overlay_->isConcealed())) out << visibleParts(window);
+    for (const QWidget* window : QApplication::topLevelWidgets()) if (window != overlay_) out << visibleParts(window);
     return out;
 }
 
@@ -188,11 +191,12 @@ void CaptureFlow::saveMiss() {
 
 void CaptureFlow::captureScreen() {
     if (waiting_ || shots_->isBusy()) return;                       // one at a time
-    const bool inThePicture = overlay_ && overlay_->isVisible() && !overlay_->isExcludedFromCapture();
-    if (!inThePicture) { grab(); return; }
+    // From here to the last look the overlay is out of the picture, even if it is turned on meanwhile
+    aside_ = overlay_ != nullptr;
+    if (aside_) overlay_->setConcealed(true);
+    if (!aside_ || !overlay_->isVisible()) { grab(); return; }
     waiting_ = true;
     refreshBusy();
-    overlay_->setConcealed(true);
     QTimer::singleShot(std::max(0, settleMilliseconds), this, [this] {
         waiting_ = false;
         grab();
@@ -201,15 +205,18 @@ void CaptureFlow::captureScreen() {
 
 void CaptureFlow::grab() {
     const bool started = shots_->captureScreens([this] { return ownWindows(); });      // the first look is taken before this returns
-    if (overlay_) overlay_->setConcealed(false);
     refreshBusy();
-    if (!started) return;
+    if (!started) { bringOverlayBack(); return; }                   // the picture from before is being read again
     closeMiss();
     home_->setStatus(QStringLiteral("Reading the map off your screen..."));
-    if (overlay_) {
-        overlay_->reveal();                                         // the answer is wanted in the game
-        overlay_->say(QStringLiteral("Reading the map..."), false, 60000);
-    }
+}
+
+// Once for each capture: an overlay that the user hides after that stays hidden
+void CaptureFlow::bringOverlayBack() {
+    if (!aside_) return;
+    aside_ = false;
+    overlay_->setConcealed(false);
+    overlay_->reveal();                                             // the answer is wanted in the game
 }
 
 void CaptureFlow::readFile(const QString& path) {
@@ -252,7 +259,10 @@ void CaptureFlow::finished(const ScreenRead& read) {
     wanted_ = -1;
     card_->setBusy(false);
 
-    if (screen && overlay_) overlay_->say(QString());               // "Reading the map..." has had its time
+    if (screen && overlay_) {
+        bringOverlayBack();                                         // the answer may be there before the last look
+        overlay_->say(QString());                                   // "Reading the map..." has had its time
+    }
     if (!read.opened) {
         const QString text = screen ? QStringLiteral("The screen could not be captured. Try again.")
                                     : QStringLiteral("%1 did not open as a picture. Try a PNG or JPG screenshot.").arg(called(read.name));

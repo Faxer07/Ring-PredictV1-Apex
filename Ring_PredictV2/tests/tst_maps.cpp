@@ -85,6 +85,7 @@ class TestMaps : public QObject {
 
     std::unique_ptr<MapsPage> maps(QSize size = {1200, 800}, std::shared_ptr<const DataSet> data = nullptr) {
         auto page = std::make_unique<MapsPage>(data ? data : data_, &pictures_);
+        page->setMinimumSize(1, 1);                                  // in the app's window a page takes the size it is given
         page->resize(size);
         page->show();
         [&] { QVERIFY(QTest::qWaitForWindowExposed(page.get())); }();
@@ -93,6 +94,7 @@ class TestMaps : public QObject {
     std::unique_ptr<PoiDetailPage> detail(const QString& map, const QString& poi, QSize size = {1360, 800}, std::shared_ptr<const DataSet> data = nullptr) {
         auto page = std::make_unique<PoiDetailPage>(data ? data : data_, &pictures_);
         page->map()->setAnimated(false);
+        page->setMinimumSize(1, 1);
         page->resize(size);
         page->showPoi(map, poi);
         page->show();
@@ -356,6 +358,7 @@ private slots:
             for (bool open : {false, true}) {
                 for (MapCard* card : page->cards()) card->setExpanded(open);
                 settle();
+                QCOMPARE(page->size(), size);
                 const QString found = crowded::trouble(page.get());
                 QVERIFY2(found.isEmpty(), qPrintable(QString("%1x%2, %3: %4").arg(size.width()).arg(size.height()).arg(open ? "open" : "closed").arg(found)));
             }
@@ -550,6 +553,7 @@ private slots:
         QVERIFY(top(map) + map->height() <= page->height());
         page->resize(760, 1000);
         QApplication::processEvents();
+        QCOMPARE(page->size(), QSize(760, 1000));
         QVERIFY(!page->isWide());
         QVERIFY(top(withText<QLabel>(page.get(), "COMMON ENDING ZONES")) > top(withText<QLabel>(page.get(), "Energy Bank (on E-DISTRICT)")));
         QVERIFY(left(map) < 100);
@@ -591,6 +595,7 @@ private slots:
         const auto data = withPlaceholders();
         PoiDetailPage page(data, &pictures_);
         page.map()->setAnimated(false);
+        page.setMinimumSize(1, 1);
         page.show();
         QVERIFY(QTest::qWaitForWindowExposed(&page));
         const QList<QPair<QString, QString>> locations{{"E-DISTRICT", "Vibe Isle"}, {"OLYMPUS", "Somers University"}, {"BROKEN MOON", "Experimental Labs"},
@@ -601,6 +606,7 @@ private slots:
             for (const auto& [map, poi] : locations) {
                 page.showPoi(map, poi);
                 settle();
+                QCOMPARE(page.size(), size);
                 const QString found = crowded::trouble(&page);
                 QVERIFY2(found.isEmpty(), qPrintable(QString("%1x%2, %3: %4").arg(size.width()).arg(size.height()).arg(poi, found)));
             }

@@ -339,6 +339,25 @@ private slots:
         QCOMPARE(given, (QList<QList<QRect>>{{QRect(1, 0, 10, 10)}, {QRect(2, 0, 10, 10)}}));
     }
 
+    void theLastLookIsAnnounced() {
+        Rig r(*kit_);
+        r.shots.moreLooks = {40, 80};
+        int looks = 0;
+        QList<int> last;                                             // how many looks there had been by then
+        r.shots.grabScreens = [&](const QList<QRect>&) { looks++; return QList<QImage>{desktop_}; };
+        connect(&r.shots, &ScreenshotManager::lastLookTaken, &r.shots, [&] { last << looks; });
+        QVERIFY(r.shots.captureScreens());
+        r.wait();
+        QCOMPARE(last, QList<int>{3});
+        r.shots.moreLooks = {};
+        QVERIFY(r.shots.captureScreens());
+        QCOMPARE(last, (QList<int>{3, 4}));                          // the only look there is: before the call returns
+        r.wait();
+        QVERIFY(r.shots.readImage(desktop_));                        // a picture is no look at the screen
+        r.wait();
+        QCOMPARE(last.size(), 2);
+    }
+
     void anAnswerEndsTheLooking() {
         Rig r(*kit_);
         r.shots.moreLooks = {3000};
