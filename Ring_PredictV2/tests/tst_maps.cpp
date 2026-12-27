@@ -9,6 +9,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 
+#include "Crowded.h"
 #include "GameState.h"
 #include "MapPictures.h"
 #include "MapRenderer.h"
@@ -48,6 +49,19 @@ int yellow(const QImage& image) {
     return n;
 }
 bool reddish(const QColor& c) { return c.red() > 200 && c.green() < 110 && c.blue() < 110; }
+// Lines that stand in capitals although neither the specification nor a name asks for it
+QStringList shouted(QWidget* root, const QStringList& meant) {
+    QStringList out;
+    for (const QString& text : labelTexts(root)) {
+        bool allowed = text.size() < 12 || text != text.toUpper();
+        for (const QString& part : meant) allowed = allowed || text.contains(part);
+        if (!allowed) out << text;
+    }
+    return out;
+}
+// Nested layouts settle over a few rounds of events
+void settle() { for (int i = 0; i < 12; i++) QApplication::processEvents(); }
+const QList<QSize> kSizes{{760, 504}, {900, 700}, {1060, 740}, {1280, 656}, {1440, 796}, {1920, 950}, {2560, 1300}};
 } // namespace
 
 class TestMaps : public QObject {
@@ -276,6 +290,78 @@ private slots:
         QVERIFY(labelTexts(page.get()).join(' ').contains("Reset Data to Defaults"));
     }
 
+    void aCardIsAGrayPanelWithRoundCorners() {
+        auto page = maps();
+        const MapCard* card = page->card("E-DISTRICT");
+        const QImage shot = page->grab().toImage();
+        const QPoint at = card->mapTo(page.get(), QPoint());
+        for (const QPoint& corner : {QPoint(0, 0), QPoint(card->width() - 1, 0), QPoint(0, card->height() - 1), QPoint(card->width() - 1, card->height() - 1)})
+            QCOMPARE(shot.pixelColor(at + corner), colors().background);
+        QCOMPARE(shot.pixelColor(at + QPoint(card->width() / 2, 0)), colors().line);             // in the thin line all cards have
+        QCOMPARE(shot.pixelColor(at + QPoint(card->width() / 2, 1)), colors().surface);
+        QCOMPARE(shot.pixelColor(at + QPoint(0, card->height() / 2)), colors().line);
+        QCOMPARE(shot.pixelColor(at + QPoint(1, card->height() / 2)), colors().surface);
+    }
+
+    void theCornerAtTheEndOfACardShowsWhichWayItOpens() {
+        auto page = maps();
+        page->setThumbnailsShown(false);
+        MapCard* card = page->card("E-DISTRICT");
+        QAbstractButton* header = card->header();
+        const auto rowsOf = [&] {                                        // where the corner's middle and where its ends stand
+            const QImage shot = page->grab().toImage();
+            const QPoint at = header->mapTo(page.get(), QPoint());
+            int middle = -1, ends = -1, right = 0;
+            for (int x = header->width() - 1; x > header->width() - 80; x--) for (int y = 0; y < header->height(); y++) {
+                const QColor c = shot.pixelColor(at + QPoint(x, y));
+                if (c.lightness() < 120) continue;
+                if (ends < 0) { ends = y; right = x; }
+                if (x == right - 6) middle = y;
+            }
+            return QPoint(middle, ends);
+        };
+        QTest::mouseMove(page.get(), QPoint(3, 3));
+        const QPoint closed = rowsOf();
+        QVERIFY2(closed.x() > closed.y(), qPrintable(QString("%1, %2").arg(closed.x()).arg(closed.y())));       // points down
+        card->setExpanded(true);
+        settle();
+        const QPoint open = rowsOf();
+        QVERIFY2(open.x() < open.y(), qPrintable(QString("%1, %2").arg(open.x()).arg(open.y())));               // points up
+    }
+
+    void anOpenCardSaysWhatItsFiguresAre() {
+        auto page = maps();
+        MapCard* card = page->card("E-DISTRICT");
+        const QString caption = "How often recorded games ended on each location:";
+        QVERIFY(!labelTexts(card).contains(caption));
+        card->setExpanded(true);
+        settle();
+        QVERIFY(labelTexts(card).contains(caption));
+        QVERIFY(top(withText<QLabel>(card, caption)) < top(card->rows()[0]));
+    }
+
+    void aCardSumsUpItsMapInASentence() {
+        auto page = maps({1200, 800}, withPlaceholders());
+        QCOMPARE(page->card("OLYMPUS")->summary(), QString("%1 locations, %2 recorded games").arg(data_->maps[1].pois.size()).arg(GameState::numberText(int(data_->gamesFor("OLYMPUS")->games.size()))));
+        QCOMPARE(page->card("NEW MAP")->summary(), QString("1 location, no recorded games"));
+        QCOMPARE(shouted(page.get(), {}), QStringList());
+        auto none = maps({1000, 700}, std::make_shared<const DataSet>());
+        QCOMPARE(shouted(none.get(), {}), QStringList());
+    }
+
+    void nothingOnTheMapsPageIsCutOrCoveredAtAnySize() {
+        auto page = maps({1200, 800}, withPlaceholders());
+        for (const QSize& size : kSizes) {
+            page->resize(size);
+            for (bool open : {false, true}) {
+                for (MapCard* card : page->cards()) card->setExpanded(open);
+                settle();
+                const QString found = crowded::trouble(page.get());
+                QVERIFY2(found.isEmpty(), qPrintable(QString("%1x%2, %3: %4").arg(size.width()).arg(size.height()).arg(open ? "open" : "closed").arg(found)));
+            }
+        }
+    }
+
     void theMapsPageIsBlackAndRedWithNoYellow() {
         auto page = maps();
         page->card("E-DISTRICT")->setExpanded(true);
@@ -301,15 +387,19 @@ private slots:
     }
 
     void theFourSectionsComeInOrderUnderUppercaseHeadings() {
-        auto page = detail("E-DISTRICT", "Energy Bank", {760, 3200});    // one column, everything on show
-        QList<int> down;
+        auto page = detail("E-DISTRICT", "Energy Bank", {760, 3200});    // everything on show
+        settle();
+        QList<QLabel*> read;
         for (const char* heading : {"COMMON ENDING ZONES", "APPEARANCE FREQUENCY", "PULL CENTER RELATION", "RING TRANSITIONS"}) {
             QLabel* label = withText<QLabel>(page.get(), heading);
             QVERIFY2(label && label->isVisible(), heading);
-            down << top(label);
+            if (!read.isEmpty()) QVERIFY2(top(label) > top(read.last()) || (top(label) == top(read.last()) && left(label) > left(read.last())), heading);
+            read << label;
         }
-        QVERIFY(down[0] < down[1] && down[1] < down[2] && down[2] < down[3]);
-        QVERIFY(down[0] > top(withText<QLabel>(page.get(), "Energy Bank (on E-DISTRICT)")));
+        QVERIFY(top(read[0]) > top(withText<QLabel>(page.get(), "Energy Bank (on E-DISTRICT)")));
+        // what stands inside a section is never larger than its heading, figures and names of places aside
+        for (const char* step : {"From Ring 3 to Ring 4", "From Ring 4 to the last ring"})
+            QVERIFY(withText<QLabel>(page.get(), step)->font().pixelSize() < read[3]->font().pixelSize());
     }
 
     void endingZonesAreThePredictorsAnswerForARing2CenteredThere() {
@@ -322,7 +412,7 @@ private slots:
         const Results& r = page->preview()->results();
         QVERIFY(r.hasPrediction);
         const QStringList texts = labelTexts(page.get());
-        QVERIFY(texts.contains("WHERE THE LAST RING CLOSES WHEN RING 2 IS CENTERED ON VIBE ISLE:"));
+        QVERIFY(texts.contains("Where the last ring closes when Ring 2 is centered on Vibe Isle:"));
         for (const SpotLine& spot : r.spots) {
             QVERIFY2(texts.contains(spot.line), qPrintable(spot.line));
             QVERIFY(QRegularExpression("^\\d+% — .+$").match(spot.line).hasMatch());
@@ -361,17 +451,18 @@ private slots:
         QVERIFY(texts.contains(copy.frequency.lines[0]));
         BarChart* compare = page->findChild<BarChart*>("frequency");
         QVERIFY(compare && compare->rows() == 2);
-        QCOMPARE(compare->rowText(1), QString("EVEN SPLIT: 5.0%"));
+        QCOMPARE(compare->rowText(1), QString("Even split: 5.0%"));
+        QCOMPARE(compare->tipText(1), QString("Even split: 5.0% of the games"));
     }
 
     void pullCenterRelationGivesTheAverageDistance() {
         auto page = detail("E-DISTRICT", "Heights");
         const PoiCopy copy = poiCopy(*data_, 0, data_->maps[0].poiIndex("Heights"));
         const QStringList texts = labelTexts(page.get());
-        QVERIFY(QRegularExpression("^[\\d,]+ M$").match(copy.pull.figure).hasMatch());
+        QVERIFY(QRegularExpression("^[\\d,]+ m$").match(copy.pull.figure).hasMatch());
         QVERIFY(texts.contains(copy.pull.figure));
         QVERIFY(texts.contains(copy.pull.caption));
-        QVERIFY(copy.pull.caption.startsWith("AVERAGE DISTANCE FROM THE PULL CENTER"));
+        QVERIFY(copy.pull.caption.startsWith("Average distance from the pull center"));
         for (const QString& line : copy.pull.lines) QVERIFY2(texts.contains(line), qPrintable(line));
     }
 
@@ -379,8 +470,8 @@ private slots:
         auto page = detail("E-DISTRICT", "Vibe Isle");
         const PoiCopy copy = poiCopy(*data_, 0, data_->maps[0].poiIndex("Vibe Isle"));
         const QStringList texts = labelTexts(page.get());
-        QVERIFY(texts.contains("FROM RING 3 TO RING 4"));
-        QVERIFY(texts.contains("FROM RING 4 TO THE LAST RING"));
+        QVERIFY(texts.contains("From Ring 3 to Ring 4"));
+        QVERIFY(texts.contains("From Ring 4 to the last ring"));
         for (int i = 0; i < 2; i++) {
             QVERIFY(texts.contains(copy.steps[i].lead));
             QVERIFY(texts.contains(copy.steps[i].note));
@@ -397,8 +488,8 @@ private slots:
         const QStringList texts = labelTexts(page.get());
         QCOMPARE(int(texts.count("N/A (PLACEHOLDER)")), 4);              // one per section
         for (const char* heading : {"COMMON ENDING ZONES", "APPEARANCE FREQUENCY", "PULL CENTER RELATION", "RING TRANSITIONS"}) QVERIFY(texts.contains(heading));
-        QVERIFY(texts.join(' ').contains("ZONESTATS.JSON"));
-        QVERIFY(texts.join(' ').contains("MAPS.JSON"));
+        QVERIFY(texts.join(' ').contains("zoneStats.json"));
+        QVERIFY(texts.join(' ').contains("maps.json"));
         QVERIFY(!page->map()->isVisible());                              // there is no ring to draw
         QVERIFY(page->findChildren<Badge*>().isEmpty());
     }
@@ -408,8 +499,8 @@ private slots:
         const QStringList texts = labelTexts(page.get());
         QVERIFY(withText<QLabel>(page.get(), "First Stop (on NEW MAP)"));
         QVERIFY(texts.count("N/A (PLACEHOLDER)") >= 2);                  // no share measured, no ring paths recorded
-        QVERIFY(texts.join(' ').contains("RECORDEDGAMES.JSON"));
-        QVERIFY(texts.join(' ').contains("FROM THE PULL CENTER"));       // its distance is known all the same
+        QVERIFY(texts.join(' ').contains("recordedGames.json"));
+        QVERIFY(texts.join(' ').contains("the pull center"));            // its distance is known all the same
     }
 
     void backToMapsAsksToGoBack() {
@@ -431,7 +522,7 @@ private slots:
         QCOMPARE(int(labelTexts(page.get()).count("COMMON ENDING ZONES")), 1);
         QVERIFY(!page->showPoi("OLYMPUS", "No Such Place"));
         QApplication::processEvents();
-        QVERIFY(labelTexts(page.get()).join(' ').contains("IS NOT IN THE DATA FILES"));
+        QVERIFY(labelTexts(page.get()).contains("No Such Place is not in the data files any more. Go back to Maps for the locations that are."));
         QVERIFY(withText<QAbstractButton>(page.get(), "BACK TO MAPS")->isVisible());
     }
 
@@ -445,7 +536,7 @@ private slots:
         std::erase_if(without.stats, [](const ZoneStat& s) { return s.poi == "Energy Bank"; });
         page->setData(std::make_shared<const DataSet>(without));
         QApplication::processEvents();
-        QVERIFY(labelTexts(page.get()).join(' ').contains("IS NOT IN THE DATA FILES"));
+        QVERIFY(labelTexts(page.get()).join(' ').contains("is not in the data files"));
     }
 
     void aWideWindowKeepsTheMapBesideTheFigures() {
@@ -462,6 +553,58 @@ private slots:
         QVERIFY(!page->isWide());
         QVERIFY(top(withText<QLabel>(page.get(), "COMMON ENDING ZONES")) > top(withText<QLabel>(page.get(), "Energy Bank (on E-DISTRICT)")));
         QVERIFY(left(map) < 100);
+    }
+
+    void theFourSectionsAreCards() {
+        auto page = detail("E-DISTRICT", "Vibe Isle", {1440, 860});
+        settle();
+        QStringList headings;
+        for (Card* card : shown<Card>(page.get())) headings << card->heading();
+        QCOMPARE(headings, (QStringList{"COMMON ENDING ZONES", "APPEARANCE FREQUENCY", "PULL CENTER RELATION", "RING TRANSITIONS"}));
+        const auto cards = shown<Card>(page.get());
+        QCOMPARE(top(cards[1]), top(cards[2]));                          // two short ones share a row
+        QVERIFY(left(cards[2]) > left(cards[1]));
+        QCOMPARE(cards[1]->height(), cards[2]->height());
+        QVERIFY(cards[0]->width() > cards[1]->width() * 2);
+        QVERIFY(left(cards[0]) > left(page->map()) + page->map()->width());
+        QCOMPARE(top(cards[0]), top(page->map()));                       // the figures start where the map does
+        QCOMPARE(shouted(page.get(), {"COMMON ENDING ZONES", "APPEARANCE FREQUENCY", "PULL CENTER RELATION", "RING TRANSITIONS", "BASED ON THE", "OF CENTER", "RIGHT IN THE MIDDLE OF",
+                                      "WHERE IT SHOULD END", "END HERE", "END IN HERE", QString::fromUtf8("% — ")}), QStringList());
+    }
+
+    void whatStandsUnderThePictureOnlyNamesWhatIsInIt() {
+        auto page = detail("E-DISTRICT", "Vibe Isle");
+        const auto legend = [&] { QLabel* l = withText<QLabel>(page.get(), "WHERE IT SHOULD END"); return l && l->isVisible(); };
+        QVERIFY(labelTexts(page.get()).contains("The white circle is Ring 2, centered on Vibe Isle. The numbers mark the likeliest spots."));
+        QVERIFY(legend());
+        page->showPoi("STORM POINT", "The Wall");                        // no recorded game ended inside a Ring 2 centered there
+        settle();
+        QVERIFY(!page->preview()->results().hasPrediction);
+        QVERIFY(labelTexts(page.get()).contains("The white circle is Ring 2, centered on The Wall."));
+        QVERIFY(!legend());
+        page->showPoi("E-DISTRICT", "Vibe Isle");
+        settle();
+        QVERIFY(legend());
+    }
+
+    void nothingOnTheLocationPageIsCutOrCoveredAtAnySize() {
+        const auto data = withPlaceholders();
+        PoiDetailPage page(data, &pictures_);
+        page.map()->setAnimated(false);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        const QList<QPair<QString, QString>> locations{{"E-DISTRICT", "Vibe Isle"}, {"OLYMPUS", "Somers University"}, {"BROKEN MOON", "Experimental Labs"},
+                                                       {"STORM POINT", "The Wall"}, {"E-DISTRICT", "Unknown Yet"}, {"NEW MAP", "First Stop"},
+                                                       {"OLYMPUS", "No Such Place"}};
+        for (const QSize& size : kSizes) {
+            page.resize(size);
+            for (const auto& [map, poi] : locations) {
+                page.showPoi(map, poi);
+                settle();
+                const QString found = crowded::trouble(&page);
+                QVERIFY2(found.isEmpty(), qPrintable(QString("%1x%2, %3: %4").arg(size.width()).arg(size.height()).arg(poi, found)));
+            }
+        }
     }
 
     void theLocationPageIsBlackAndRedWithNoYellow() {

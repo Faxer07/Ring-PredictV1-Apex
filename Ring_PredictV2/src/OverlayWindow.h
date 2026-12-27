@@ -6,7 +6,11 @@
 // is not read, hooked or written to.
 #pragma once
 
+#include <QColor>
+#include <QFont>
+#include <QList>
 #include <QOperatingSystemVersion>
+#include <QRectF>
 #include <QStringList>
 #include <QTimer>
 #include <QWidget>
@@ -50,6 +54,25 @@ public:
     static bool canExcludeFromCapture(const QOperatingSystemVersion& system);
 
     QStringList lines() const;         // everything it says, top to bottom
+
+    // What it shows at its present size, laid out
+    struct Text {
+        QString text;
+        QRectF box;                    // too narrow for the text: the end is cut and marked "..."
+        QFont font;
+        QColor color;
+        bool wraps = false;            // into as many lines as it needs, from the top of the box; else one line, in the middle of its height
+    };
+    struct Scene {
+        QRectF panel;                  // as tall as what it says; the rest of the window is clear
+        QRectF gauge;
+        double share = 0;              // how much of the gauge is filled
+        QString figure;                // the number in it
+        QRectF strip;                  // the panel's lower end, when there is a message or a note
+        bool problem = false;          // the strip says that something went wrong
+        QList<Text> texts;
+    };
+    Scene scene() const;
     double scale() const;              // 1 at the first size; the text grows and shrinks with the window
     QRect doneRect() const;            // the DONE button; not valid outside adjust mode
     static QSize smallest();
@@ -64,6 +87,7 @@ protected:
     void mousePressEvent(QMouseEvent*) override;
     void mouseMoveEvent(QMouseEvent*) override;
     void mouseReleaseEvent(QMouseEvent*) override;
+    void leaveEvent(QEvent*) override;
 
 private:
     void applyFlags();
@@ -72,6 +96,7 @@ private:
     void place();
     void refresh();
     void setShown(bool on);
+    void setOverDone(bool on);
     QRect cornerRect() const;
 
     GameState* state_;
@@ -82,7 +107,7 @@ private:
     QTimer messageTimer_;
 
     enum class Drag { None, Move, Resize } drag_ = Drag::None;
-    bool pressedOnDone_ = false;
+    bool pressedOnDone_ = false, overDone_ = false;        // the DONE button: pressed, and under the mouse
     QPoint pressedAt_;                 // on the screen
     QRect pressedGeometry_;
 };

@@ -1,5 +1,5 @@
 // The page for one location: "[Name] (on [MAP])", then COMMON ENDING ZONES, APPEARANCE FREQUENCY,
-// PULL CENTER RELATION and RING TRANSITIONS. A wide window keeps a close-up of the map beside the figures.
+// PULL CENTER RELATION and RING TRANSITIONS, a card each. A wide window keeps a close-up of the map beside them.
 #pragma once
 
 #include <memory>
@@ -8,8 +8,9 @@
 
 #include "DataModels.h"
 
+class QBoxLayout;
+class QHBoxLayout;
 class QLabel;
-class QScrollArea;
 class QStackedLayout;
 class QVBoxLayout;
 
@@ -51,8 +52,6 @@ private:
     void fill();
     void fit();
     void arrange(bool wide);
-    void addHeading(const QString& text);
-    void addMissing(const QString& reason);
 
     std::shared_ptr<const DataSet> data_;
     std::unique_ptr<GameState> preview_;
@@ -61,13 +60,17 @@ private:
 
     MapRenderer* picture_;
     QWidget* stage_;                   // the picture, its legend and a line about it
+    QWidget* legend_;
     QLabel* about_;
     QWidget* header_;                  // BACK TO MAPS and the title
+    QBoxLayout* headBox_;
     QLabel* title_;
-    QWidget* body_;                    // the four sections
+    QWidget* body_;                    // the four sections, a card each
     QVBoxLayout* sections_;
 
     QStackedLayout* stack_;
+    QVBoxLayout* headerBox_;           // where the header goes in a wide window
+    QHBoxLayout *beside_, *consoleHolder_;
     QWidget* stageColumn_;
     QVBoxLayout *stageBox_, *consoleBox_, *columnBox_;
 };

@@ -1,7 +1,11 @@
 // The app's own controls: what they look like in each state and what they do.
+#include <cmath>
+#include <memory>
+
 #include <QtTest>
 
 #include <QApplication>
+#include <QFontInfo>
 #include <QHelpEvent>
 #include <QLabel>
 #include <QPainter>
@@ -15,7 +19,7 @@ using namespace rp;
 namespace {
 
 bool reddish(const QColor& c) { return c.red() > 200 && c.green() < 110 && c.blue() < 110; }
-bool blackish(const QColor& c) { return c.red() < 40 && c.green() < 40 && c.blue() < 40; }
+bool grayish(const QColor& c) { return c.red() == c.green() && c.green() == c.blue(); }
 bool whitish(const QColor& c) { return c.red() > 200 && c.green() > 200 && c.blue() > 200; }
 
 // What the widget paints, on the page's black. Shown away from the corner, where the pointer rests in a test run.
@@ -52,24 +56,50 @@ private slots:
 
     // ---- Buttons
 
-    void aFilledButtonIsRedWithBlackText() {
+    void aFilledButtonIsRedWithWhiteText() {
         Button b("UPLOAD SCREENSHOT", Button::Filled);
         b.resize(b.sizeHint());
         const QImage shot = picture(b);
-        QVERIFY(reddish(shot.pixelColor(4, shot.height() / 2)));
-        QVERIFY(reddish(shot.pixelColor(shot.width() - 5, 4)));
-        QVERIFY(count(shot, blackish) > 150);                            // the letters
-        QCOMPARE(count(shot, whitish), 0);
+        QCOMPARE(shot.pixelColor(4, shot.height() / 2), colors().accentFill);
+        QCOMPARE(shot.pixelColor(shot.width() / 2, 2), colors().accentFill);
+        QVERIFY(count(shot, whitish) > 150);                             // the letters
     }
 
-    void anOutlinedButtonIsBlackWithARedEdge() {
+    void anOutlinedButtonIsARedLineAroundWhiteText() {
         Button b("TAP THE MAP", Button::Outlined);
         b.resize(b.sizeHint());
         const QImage shot = picture(b);
         QVERIFY(reddish(shot.pixelColor(0, shot.height() / 2)));
         QVERIFY(reddish(shot.pixelColor(shot.width() / 2, 0)));
-        QVERIFY(blackish(shot.pixelColor(5, 5)));
-        QVERIFY(count(shot, whitish) > 100);                             // white letters
+        QCOMPARE(shot.pixelColor(6, shot.height() / 2), colors().background);
+        QVERIFY(count(shot, whitish) > 100);
+    }
+
+    // For what is not the main thing on a page: no red at all
+    void aQuietButtonIsGray() {
+        Button b("Import Data...", Button::Quiet);
+        b.resize(b.sizeHint());
+        const QImage shot = picture(b);
+        QCOMPARE(shot.pixelColor(4, shot.height() / 2), colors().raised);
+        QCOMPARE(shot.pixelColor(0, shot.height() / 2), colors().outline);
+        QVERIFY(count(shot, whitish) > 60);
+        QCOMPARE(count(shot, grayish), shot.width() * shot.height());
+    }
+
+    void controlsHaveRoundedCorners() {
+        Button filled("UPLOAD SCREENSHOT", Button::Filled), outlined("TAP THE MAP", Button::Outlined), quiet("CLOSE", Button::Quiet), choice("OLYMPUS", Button::Choice);
+        choice.setChecked(true);
+        RingCard card(2);
+        card.setChecked(true);
+        card.resize(240, card.heightForWidth(240));
+        ComboBox box;
+        box.addItem("E-DISTRICT");
+        for (QWidget* w : QList<QWidget*>{&filled, &outlined, &quiet, &choice, &card, &box}) {
+            if (w != &card) w->resize(w->sizeHint());
+            const QImage shot = picture(*w);
+            for (const QPoint& corner : {QPoint(0, 0), QPoint(shot.width() - 1, 0), QPoint(0, shot.height() - 1), QPoint(shot.width() - 1, shot.height() - 1)})
+                QVERIFY2(shot.pixelColor(corner).lightness() < 40, qPrintable(w->metaObject()->className() + QString(" ") + shot.pixelColor(corner).name()));
+        }
     }
 
     void aButtonIsWideEnoughForItsText() {
@@ -99,29 +129,26 @@ private slots:
         QVERIFY(b.isCheckable());
         b.resize(b.sizeHint());
         QImage shot = picture(b);
-        QVERIFY(blackish(shot.pixelColor(6, shot.height() / 2)));
-        QCOMPARE(shot.pixelColor(0, shot.height() / 2), colors().accentInactive);     // at rest: a maroon outline
+        QCOMPARE(shot.pixelColor(6, shot.height() / 2), colors().background);
+        QCOMPARE(shot.pixelColor(0, shot.height() / 2), colors().outline);            // at rest: a gray line around it
+        QCOMPARE(count(shot, reddish), 0);
         b.setChecked(true);
         shot = painted(b);
-        QVERIFY(reddish(shot.pixelColor(6, shot.height() / 2)));
-        QCOMPARE(count(shot, whitish), 0);
+        QCOMPARE(shot.pixelColor(6, shot.height() / 2), colors().accentFill);
+        QVERIFY(count(shot, whitish) > 60);
     }
 
-    void theOpenPageInTheNavigationBarIsBlackWithWhiteText() {
-        struct RedBar : QWidget {
-            void paintEvent(QPaintEvent*) override { QPainter(this).fillRect(rect(), colors().accent); }
-        } bar;
-        QVBoxLayout layout(&bar);
-        Button* b = new Button("Maps", Button::Nav);
-        layout.addWidget(b);
-        QImage shot = picture(bar).copy(b->geometry());
-        QVERIFY(reddish(shot.pixelColor(3, 3)));                         // the bar shows through
-        QCOMPARE(count(shot, whitish), 0);                               // black letters on it
-        QVERIFY(count(shot, [](const QColor& c) { return c.red() < 110 && c.green() < 40; }) > 60);
-        b->setChecked(true);
-        shot = painted(bar).copy(b->geometry());
-        QVERIFY(blackish(shot.pixelColor(shot.width() / 2, 4)));
-        QVERIFY(count(shot, whitish) > 40);
+    void theOpenPageInTheNavigationBarIsWhiteOverARedMark() {
+        Button b("Maps", Button::Nav);
+        b.resize(b.sizeHint());
+        QImage shot = picture(b);
+        QCOMPARE(count(shot, whitish), 0);                               // gray letters
+        QCOMPARE(count(shot, reddish), 0);
+        b.setChecked(true);
+        shot = painted(b);
+        QVERIFY(count(shot, whitish) > 30);
+        QVERIFY(reddish(shot.pixelColor(shot.width() / 2, shot.height() - 2)));       // the mark, along the bottom
+        QCOMPARE(count(shot.copy(0, 0, shot.width(), shot.height() - 6), reddish), 0);
     }
 
     void buttonsWorkFromTheKeyboardAndShowWhereItIs() {
@@ -137,11 +164,11 @@ private slots:
         QVERIFY(QTest::qWaitForWindowActive(&window));
         first->setFocus(Qt::MouseFocusReason);
         const QImage before = painted(*second);
-        QVERIFY(!whitish(before.pixelColor(1, before.height() / 2)));
+        QVERIFY(!whitish(before.pixelColor(0, before.height() / 2)));
         QTest::keyClick(&window, Qt::Key_Tab);
         QVERIFY(second->hasFocus());
         const QImage after = painted(*second);
-        QVERIFY2(whitish(after.pixelColor(1, after.height() / 2)), "a white frame where the keyboard is");
+        QVERIFY2(whitish(after.pixelColor(0, after.height() / 2)), "a white frame where the keyboard is");
         QSignalSpy clicked(second, &Button::clicked);
         QTest::keyClick(second, Qt::Key_Space);
         QCOMPARE(clicked.count(), 1);
@@ -156,43 +183,64 @@ private slots:
         QCOMPARE(card.ring(), 3);
         QCOMPARE(card.text(), QString("RING 3"));
         QVERIFY(card.isCheckable());
-        card.setCaption("SPOT 1 IS RIGHT 51% OF THE TIME, TO WITHIN 100 M");
+        card.setCaption("Right 51% of the time, within 50 m");
         card.resize(240, card.heightForWidth(240));
         QImage shot = picture(card);
-        QVERIFY(blackish(shot.pixelColor(5, shot.height() - 6)));
-        QVERIFY(count(shot, whitish) > 150);
+        QCOMPARE(shot.pixelColor(0, shot.height() / 2), colors().outline);
+        QCOMPARE(shot.pixelColor(6, shot.height() / 2), colors().surface);
+        QVERIFY(count(shot, whitish) > 60);
         card.setChecked(true);
         shot = painted(card);
-        QVERIFY(reddish(shot.pixelColor(5, shot.height() - 6)));
-        QCOMPARE(count(shot, whitish), 0);
+        QCOMPARE(shot.pixelColor(6, shot.height() / 2), colors().accentFill);
+        QVERIFY(count(shot, whitish) > 200);                             // everything on it is white
         QVERIFY(card.accessibleName().contains("RING 3"));
     }
 
+    // Walking in from the icon's left edge to its middle crosses several circle lines; this card's own is the red one
     void aRingCardHasConcentricCircles() {
+        QList<int> own;
+        for (int ring : {2, 3, 4}) {
+            RingCard card(ring);
+            card.resize(240, card.heightForWidth(240));
+            const QImage shot = picture(card);
+            const QRect icon = card.iconRect();
+            QVERIFY(icon.width() >= 28);
+            int lines = 0, red = -1;
+            bool on = false;
+            for (int x = icon.left(); x <= icon.center().x(); x++) {
+                const QColor c = shot.pixelColor(x, icon.center().y());
+                const bool lit = c.red() > 70 || c.green() > 70 || c.blue() > 70;
+                if (lit && !on) lines++;
+                if (reddish(c) && red < 0) red = x - icon.left();
+                on = lit;
+            }
+            QVERIFY2(lines >= 3, qPrintable(QString::number(lines)));
+            QVERIFY(red >= 0);
+            own << red;
+        }
+        QVERIFY(own[0] < own[1] && own[1] < own[2]);                     // the later the ring, the smaller its circle
+    }
+
+    // Once the player has put a ring on the map, its middle is known
+    void aPlacedRingHasItsMiddleMarked() {
         RingCard card(2);
         card.resize(240, card.heightForWidth(240));
-        const QImage shot = picture(card);
-        // walking in from the icon's left edge to its middle crosses several circle lines
-        const QRect icon = card.iconRect();
-        QVERIFY(icon.width() >= 28);
-        int lines = 0;
-        bool on = false;
-        for (int x = icon.left(); x <= icon.center().x(); x++) {
-            const QColor c = shot.pixelColor(x, icon.center().y());
-            const bool lit = c.red() > 90 || c.green() > 90 || c.blue() > 90;
-            if (lit && !on) lines++;
-            on = lit;
-        }
-        QVERIFY2(lines >= 3, qPrintable(QString::number(lines)));
+        const QImage before = picture(card);
+        card.setPlaced(true);
+        QVERIFY(card.isPlaced());
+        const QImage after = painted(card);
+        const QPoint middle = card.iconRect().center() + QPoint(1, 1);
+        QCOMPARE(before.pixelColor(middle), colors().surface);
+        QVERIFY(after.pixelColor(middle) != colors().surface);
     }
 
     void aRingCardGrowsWithItsCaption() {
         RingCard card(2);
-        card.setCaption("PLACED");
+        card.setCaption("Placed");
         const int low = card.heightForWidth(220);
-        card.setCaption("PLACED BETWEEN SHIPYARD ARCADE AND HUMBERT LABS, NEAR THE EDGE OF THE MAP");
+        card.setCaption("Placed between Shipyard Arcade and Humbert Labs, near the edge of the map");
         QVERIFY(card.heightForWidth(220) > low);
-        QCOMPARE(card.caption(), QString("PLACED BETWEEN SHIPYARD ARCADE AND HUMBERT LABS, NEAR THE EDGE OF THE MAP"));
+        QCOMPARE(card.caption(), QString("Placed between Shipyard Arcade and Humbert Labs, near the edge of the map"));
     }
 
     // ---- The warning
@@ -211,15 +259,17 @@ private slots:
         QVERIFY(panel->isHidden());
     }
 
-    void theWarningPanelIsRedWithBlackText() {
+    void theWarningPanelIsWhiteTextInARedFrame() {
         WarningPanel panel;
         panel.setText("RING 3 STICKS OUT OF YOUR RING 2 BY ABOUT 345 M, WHICH THE GAME NEVER ALLOWS. ONE OF THE TWO CIRCLES IS OFF.");
         panel.resize(420, panel.heightForWidth(420));
         const QImage shot = picture(panel);
-        QVERIFY(reddish(shot.pixelColor(3, 3)));
-        QVERIFY(reddish(shot.pixelColor(shot.width() - 4, shot.height() - 4)));
-        QVERIFY(count(shot, blackish) > 400);
-        QCOMPARE(count(shot, whitish), 0);
+        QVERIFY(reddish(shot.pixelColor(0, shot.height() / 2)));
+        QVERIFY(reddish(shot.pixelColor(shot.width() / 2, shot.height() - 1)));
+        const QColor ground = shot.pixelColor(shot.width() - 6, shot.height() / 2);
+        QVERIFY(ground.red() > 20 && ground.green() == 0 && ground.blue() == 0);      // a dark red, not the page's black
+        QVERIFY(Theme::contrast(colors().text, ground) > 7);
+        QVERIFY(count(shot, whitish) > 400);
         QVERIFY(panel.heightForWidth(260) > panel.heightForWidth(700));  // the sentence wraps
     }
 
@@ -241,7 +291,7 @@ private slots:
         notice->say("zoneStats.json: row 3 has no map.", true);
         QVERIFY(notice->isProblem());
         const QImage shot = painted(*notice);
-        QVERIFY(reddish(shot.pixelColor(1, shot.height() / 2)));          // a red bar in front of a problem
+        QVERIFY(reddish(shot.pixelColor(1, shot.height() / 2)));          // a red line in front of a problem
         QVERIFY(count(shot, whitish) > 40);                              // and the words stay white
         notice->say(QString());
         QVERIFY(!notice->isVisible());
@@ -252,7 +302,7 @@ private slots:
 
     void barsAreAsLongAsTheirShares() {
         BarChart chart;
-        chart.setBars({{.48, "48%", "ENERGY BANK"}, {.24, "24%", "CITY HALL"}, {.12, "12%", "GALLERIA"}, {.16, "16%", "ELSEWHERE"}});
+        chart.setBars({{.48, "48%", "Energy Bank"}, {.24, "24%", "City Hall"}, {.12, "12%", "Galleria"}, {.16, "16%", "Elsewhere"}});
         chart.resize(520, chart.heightForWidth(520));
         QCOMPARE(chart.rows(), 4);
         const QRectF a = chart.barRect(0), b = chart.barRect(1), c = chart.barRect(2);
@@ -265,32 +315,38 @@ private slots:
         const QImage shot = picture(chart);
         QVERIFY(reddish(shot.pixelColor(a.center().toPoint())));
         QVERIFY(!reddish(shot.pixelColor(QPoint(int(b.right()) + 3, int(b.center().y())))));
+        // square where every bar starts, rounded where it ends
+        QVERIFY(reddish(shot.pixelColor(a.topLeft().toPoint())));
+        QVERIFY(!reddish(shot.pixelColor(a.topRight().toPoint() - QPoint(1, 0))));
+        // what is left over is no location: a dim red, not the bright one
+        const QColor rest = shot.pixelColor(chart.barRect(3).center().toPoint());
+        QCOMPARE(rest, colors().accentInactive);
     }
 
     void aBarChartSaysWhatEachRowIs() {
         BarChart chart;
-        chart.setBars({{.48, "48%", "ENERGY BANK"}, {.52, "52%", "ELSEWHERE"}});
+        chart.setBars({{.48, "48%", "Energy Bank"}, {.52, "52%", "Elsewhere"}});
         chart.resize(520, chart.heightForWidth(520));
-        QCOMPARE(chart.rowText(0), QString("ENERGY BANK: 48%"));
+        QCOMPARE(chart.rowText(0), QString("Energy Bank: 48%"));
         QCOMPARE(chart.rowAt(chart.barRect(1).center().toPoint()), 1);
         QCOMPARE(chart.rowAt(QPoint(5, 2000)), -1);
-        QVERIFY(chart.accessibleDescription().contains("ENERGY BANK: 48%"));
-        QVERIFY(chart.accessibleDescription().contains("ELSEWHERE: 52%"));
+        QVERIFY(chart.accessibleDescription().contains("Energy Bank: 48%"));
+        QVERIFY(chart.accessibleDescription().contains("Elsewhere: 52%"));
         chart.setBars({});
         QCOMPARE(chart.rows(), 0);
     }
 
     void aBarChartCanMarkOneRowAsTheComparison() {
         BarChart chart;
-        chart.setBars({{.167, "16.7%", "ENERGY BANK"}, {.05, "5.0%", "EVEN SPLIT"}}, 1);
+        chart.setBars({{.167, "16.7%", "Energy Bank"}, {.05, "5.0%", "Even split"}}, 1);
         chart.resize(520, chart.heightForWidth(520));
         const QImage shot = picture(chart);
         QVERIFY(reddish(shot.pixelColor(chart.barRect(0).center().toPoint())));
         const QColor other = shot.pixelColor(chart.barRect(1).center().toPoint());
         QVERIFY(!reddish(other));
         QCOMPARE(other, colors().textSecondary);                         // gray: it is there to be compared with
-        chart.setUnit("OF THE GAMES");
-        QCOMPARE(chart.tipText(0), QString("ENERGY BANK: 16.7% OF THE GAMES"));
+        chart.setUnit("of the games");
+        QCOMPARE(chart.tipText(0), QString("Energy Bank: 16.7% of the games"));
     }
 
     // ---- Columns
@@ -350,32 +406,162 @@ private slots:
     }
 
     void metersFillToTheirShare() {
-        MeterRow row;
-        row.setMeters({{.60, "60%", "SPOT 1"}, {.92, "92%", "ANY OF THE THREE SPOTS"}, {.22, "22%", "JUST GUESSING THE MIDDLE OF RING 2"}}, 2);
-        row.resize(660, row.heightForWidth(660));
-        QCOMPARE(row.count(), 3);
+        MeterList list;
+        list.setMeters({{.60, "60%", "Spot 1"}, {.92, "92%", "Any of the three spots"}, {.22, "22%", "Just guessing the middle of Ring 2"}}, 2);
+        list.resize(340, list.heightForWidth(340));
+        QCOMPARE(list.count(), 3);
         for (int i = 0; i < 3; i++) {
             const double share = i == 0 ? .60 : i == 1 ? .92 : .22;
-            QVERIFY(std::abs(row.fillRect(i).width() / row.trackRect(i).width() - share) < .005);
-            QCOMPARE(row.fillRect(i).left(), row.trackRect(i).left());
+            QVERIFY(std::abs(list.fillRect(i).width() / list.trackRect(i).width() - share) < .005);
+            QCOMPARE(list.fillRect(i).left(), list.trackRect(i).left());
+            QCOMPARE(list.trackRect(i).width(), list.trackRect(0).width());           // one scale for all three
+            if (i) QVERIFY(list.trackRect(i).top() > list.trackRect(i - 1).bottom() + 20);
         }
-        const QImage shot = picture(row);
-        QVERIFY(reddish(shot.pixelColor(row.fillRect(0).center().toPoint())));
+        const QImage shot = picture(list);
+        QVERIFY(reddish(shot.pixelColor(list.fillRect(0).center().toPoint())));
         // the comparison figure stands back: its meter is gray, not red
-        QVERIFY(!reddish(shot.pixelColor(row.fillRect(2).center().toPoint())));
-        // narrow, the three stand under one another
-        QVERIFY(row.heightForWidth(300) > row.heightForWidth(660) * 1.5);
+        QCOMPARE(shot.pixelColor(list.fillRect(2).center().toPoint()), colors().textSecondary);
+        QVERIFY(list.accessibleName().contains("Any of the three spots: 92%"));
+    }
+
+    void aLabelTooLongForItsMeterWraps() {
+        MeterList list;
+        list.setMeters({{.22, "22%", "Just guessing the middle of Ring 2, every time, on every map"}});
+        QVERIFY(list.heightForWidth(180) > list.heightForWidth(700) + 10);
+    }
+
+    // ---- The gauge: a ring that closes with the odds
+
+    static QPoint onTheRing(const RingGauge& gauge, double turn) {       // a point on its line, that far around from the top
+        const QRectF line = gauge.lineRect();
+        const double a = turn * 2 * M_PI;
+        return QPointF(line.center().x() + std::sin(a) * line.width() / 2, line.center().y() - std::cos(a) * line.height() / 2).toPoint();
+    }
+
+    void theGaugeFillsClockwiseToTheShare() {
+        RingGauge gauge(160);
+        QCOMPARE(gauge.size(), QSize(160, 160));
+        gauge.setShare(.25, "25%");
+        QCOMPARE(gauge.text(), QString("25%"));
+        QImage shot = picture(gauge);
+        for (double turn : {.02, .10, .20}) QVERIFY2(reddish(shot.pixelColor(onTheRing(gauge, turn))), qPrintable(QString::number(turn)));
+        for (double turn : {.30, .50, .75, .97}) QVERIFY2(!reddish(shot.pixelColor(onTheRing(gauge, turn))), qPrintable(QString::number(turn)));
+        gauge.setShare(.75, "75%");
+        shot = painted(gauge);
+        for (double turn : {.02, .30, .50, .70}) QVERIFY(reddish(shot.pixelColor(onTheRing(gauge, turn))));
+        for (double turn : {.80, .97}) QVERIFY(!reddish(shot.pixelColor(onTheRing(gauge, turn))));
+        // what is not filled is a dim red all around, so that a small share still reads as a part of a ring
+        const QColor rest = shot.pixelColor(onTheRing(gauge, .9));
+        QVERIFY(rest.red() > 40 && rest.red() < 140 && rest.green() < 20 && rest.blue() < 20);
+        QVERIFY(count(shot.copy(40, 40, 80, 80), whitish) > 200);        // the figure in the middle
+        QVERIFY(gauge.accessibleName().contains("75%"));
+    }
+
+    void theGaugeTakesEveryShare() {
+        RingGauge gauge(120);
+        gauge.setShare(0, "0%");
+        QImage shot = picture(gauge);
+        QCOMPARE(count(shot, reddish), 0);
+        gauge.setShare(1, "100%");
+        shot = painted(gauge);
+        for (double turn : {.01, .25, .5, .75, .99}) QVERIFY(reddish(shot.pixelColor(onTheRing(gauge, turn))));
+        gauge.setShare(7, "700%");                                       // nonsense stays inside the ring
+        QCOMPARE(count(painted(gauge), reddish), count(shot, reddish));
+    }
+
+    // The figure is as big as the ring allows and never touches it
+    void theGaugesFigureStaysInsideTheRing() {
+        for (int side : {60, 110, 160}) for (const char* text : {"8%", "43%", "100%"}) {
+            RingGauge gauge(side);
+            gauge.setShare(0, text);
+            const QImage shot = picture(gauge);
+            const double inner = gauge.lineRect().width() / 2 - gauge.thickness() / 2;
+            const QPointF middle = gauge.lineRect().center();
+            int bright = 0;
+            for (int y = 0; y < shot.height(); y++) for (int x = 0; x < shot.width(); x++) {
+                if (!whitish(shot.pixelColor(x, y))) continue;
+                bright++;
+                QVERIFY2(std::hypot(x + .5 - middle.x(), y + .5 - middle.y()) < inner - 1, qPrintable(QString("%1 at %2").arg(text).arg(side)));
+            }
+            QVERIFY(bright > 20);
+        }
+    }
+
+    // ---- Cards
+
+    void aCardIsALighterPanelWithItsHeading() {
+        Card card("ODDS BY LOCATION");
+        QCOMPARE(card.heading(), QString("ODDS BY LOCATION"));
+        card.inside()->addWidget(makeLabel("Energy Bank", 15));
+        card.resize(300, card.sizeHint().height());
+        const QImage shot = picture(card);
+        QCOMPARE(shot.pixelColor(0, shot.height() / 2), colors().line);
+        QCOMPARE(shot.pixelColor(5, shot.height() / 2), colors().surface);
+        QVERIFY(shot.pixelColor(0, 0).lightness() < 20);                 // rounded
+        const QList<QLabel*> labels = card.findChildren<QLabel*>();
+        QCOMPARE(labels.size(), 2);
+        QVERIFY(labels[0]->y() < labels[1]->y());
+        QVERIFY(labels[0]->x() >= 12);
+        card.setHeading("HOW OFTEN IT'S RIGHT");
+        QCOMPARE(labels[0]->text(), QString("HOW OFTEN IT'S RIGHT"));
+        // a card that waits for an answer stands out
+        card.setAsking(true);
+        QVERIFY(reddish(painted(card).pixelColor(0, shot.height() / 2)));
+    }
+
+    void aCardWithoutAHeadingLeavesNoGapForIt() {
+        Card plain, headed("DATA");
+        plain.inside()->addWidget(makeLabel("Energy Bank", 15));
+        headed.inside()->addWidget(makeLabel("Energy Bank", 15));
+        QVERIFY(plain.sizeHint().height() + 15 < headed.sizeHint().height());
+    }
+
+    // What lies in a card shows the card's gray behind it, not a black box of its own
+    void whatIsInACardLetsItShowThrough() {
+        Card card;
+        QWidget* block = new QWidget;
+        QVBoxLayout* v = new QVBoxLayout(block);
+        v->addWidget(makeLabel("Energy Bank", 15));
+        v->addWidget(new QWidget);
+        card.inside()->addWidget(block);
+        card.resize(300, 120);
+        const QImage shot = picture(card);
+        QCOMPARE(shot.pixelColor(card.width() / 2, card.height() - 30), colors().surface);
+        QCOMPARE(shot.pixelColor(block->mapTo(&card, QPoint(2, 2))), colors().surface);
+    }
+
+    // ---- The hotkeys, as keys
+
+    void keyHintsShowEachKeyAndWhatItDoes() {
+        KeyHints hints;
+        hints.setHints("In a match", {{"ALT+Z", "Read the map off your screen"}, {"ALT+Y", "Show or hide the overlay"}});
+        QCOMPARE(hints.accessibleName(), QString("In a match: ALT+Z: Read the map off your screen. ALT+Y: Show or hide the overlay."));
+        QCOMPARE(hints.count(), 2);
+        hints.resize(700, hints.heightForWidth(700));
+        const QImage shot = picture(hints);
+        const QRectF a = hints.keyRect(0), b = hints.keyRect(1);
+        QCOMPARE(a.top(), b.top());                                      // room for both on one line
+        QVERIFY(b.left() > a.right() + 40);
+        for (const QRectF& key : {a, b}) {
+            QCOMPARE(shot.pixelColor(QPointF(key.left(), key.center().y()).toPoint()), colors().outline);
+            QCOMPARE(shot.pixelColor(QPointF(key.left() + 3, key.center().y()).toPoint()), colors().raised);
+        }
+        QVERIFY(hints.heightForWidth(260) > hints.heightForWidth(700));  // one under the other
+        hints.setHints(QString(), {});
+        QCOMPARE(hints.count(), 0);
+        QCOMPARE(hints.heightForWidth(700), 0);
     }
 
     // ---- Small parts
 
-    void aBadgeIsARedSquareWithABlackNumber() {
+    void aBadgeIsARedTileWithAWhiteNumber() {
         Badge badge(1, 38);
         QCOMPARE(badge.size(), QSize(38, 38));
         const QImage shot = picture(badge);
-        QVERIFY(reddish(shot.pixelColor(2, 2)));
-        QVERIFY(reddish(shot.pixelColor(35, 35)));
-        QVERIFY(count(shot, blackish) > 30);
+        QCOMPARE(shot.pixelColor(3, 19), colors().accentFill);
+        QCOMPARE(shot.pixelColor(34, 19), colors().accentFill);
+        QVERIFY(shot.pixelColor(0, 0).lightness() < 40);                 // rounded
+        QVERIFY(count(shot, whitish) > 25);
         QCOMPARE(badge.accessibleName(), QString("Spot 1"));
     }
 
@@ -389,19 +575,17 @@ private slots:
     }
 
     void labelsWearTheirTone() {
-        QLabel* plain = makeLabel("ENERGY BANK", 34, true);
-        QLabel* small = makeLabel("60 M NORTH-WEST OF CENTER", 13, false, Tone::Secondary);
+        std::unique_ptr<QLabel> plain(makeHeading("ENERGY BANK", 34)), small(makeLabel("60 m north-west of center", 13, false, Tone::Secondary));
         QCOMPARE(plain->font().pixelSize(), 34);
-        QVERIFY(plain->font().bold());
+        QCOMPARE(QFontInfo(plain->font()).family(), QString("Barlow Semi Condensed"));
         QCOMPARE(small->font().pixelSize(), 13);
+        QCOMPARE(QFontInfo(small->font()).family(), QString("Barlow"));
         const QImage a = picture(*plain), b = picture(*small);
         QVERIFY(count(a, whitish) > 200);
         QCOMPARE(count(b, whitish), 0);                                  // gray
         int gray = 0;
-        for (int y = 0; y < b.height(); y++) for (int x = 0; x < b.width(); x++) { const QColor c = b.pixelColor(x, y); gray += c.red() > 140 && c.red() < 180 && c.red() == c.green(); }
-        QVERIFY(gray > 40);
-        delete plain;
-        delete small;
+        for (int y = 0; y < b.height(); y++) for (int x = 0; x < b.width(); x++) { const QColor c = b.pixelColor(x, y); gray += c.red() > 130 && c.red() < 180 && c.red() == c.green(); }
+        QVERIFY2(gray > 40, qPrintable(QString::number(gray)));
     }
 
     void settingsControlsKeepTheirValues() {
@@ -411,6 +595,8 @@ private slots:
         box.resize(box.sizeHint());
         QImage shot = picture(box);
         QVERIFY2(count(shot, reddish) > 80, "a red box when ticked");
+        QVERIFY2(reddish(shot.pixelColor(0, shot.height() / 2)), "it starts at the edge, in line with what stands above and below it");
+        QCOMPARE(box.font(), Theme::font(16));                           // the size of the other settings' names
         QTest::mouseClick(&box, Qt::LeftButton, Qt::NoModifier, QPoint(8, box.height() / 2));
         QVERIFY(!box.isChecked());
         shot = painted(box);
@@ -470,25 +656,30 @@ private slots:
     }
 
     void nothingIsYellow() {
-        Button filled("UPLOAD SCREENSHOT", Button::Filled), outlined("TAP THE MAP", Button::Outlined), choice("OLYMPUS", Button::Choice);
+        Button filled("UPLOAD SCREENSHOT", Button::Filled), outlined("TAP THE MAP", Button::Outlined), quiet("CLOSE", Button::Quiet), choice("OLYMPUS", Button::Choice);
         RingCard card(2);
-        card.setCaption("SPOT 1 IS RIGHT 60% OF THE TIME, TO WITHIN 150 M");
+        card.setCaption("Right 60% of the time, within 150 m");
         card.resize(240, card.heightForWidth(240));
         WarningPanel panel;
         panel.setText("RING 3 STICKS OUT OF YOUR RING 2 BY ABOUT 345 M, WHICH THE GAME NEVER ALLOWS. ONE OF THE TWO CIRCLES IS OFF.");
         BarChart chart;
-        chart.setBars({{.48, "48%", "ENERGY BANK"}, {.52, "52%", "ELSEWHERE"}});
+        chart.setBars({{.48, "48%", "Energy Bank"}, {.52, "52%", "Elsewhere"}});
         chart.resize(520, chart.heightForWidth(520));
-        MeterRow row;
-        row.setMeters({{.60, "60%", "SPOT 1"}, {.92, "92%", "ANY OF THE THREE SPOTS"}, {.22, "22%", "JUST GUESSING"}}, 2);
-        row.resize(660, row.heightForWidth(660));
+        MeterList list;
+        list.setMeters({{.60, "60%", "Spot 1"}, {.92, "92%", "Any of the three spots"}, {.22, "22%", "Just guessing"}}, 2);
+        list.resize(340, list.heightForWidth(340));
+        RingGauge gauge(148);
+        gauge.setShare(.43, "43%");
+        KeyHints hints;
+        hints.setHints("In a match", {{"ALT+Z", "Read the map off your screen"}});
+        hints.resize(500, hints.heightForWidth(500));
         Badge badge(2, 26);
         Swatch half(Swatch::Half), most(Swatch::Most);
         CheckBox box("Enable Overlay");
         box.setChecked(true);
         Slider slider;
         slider.setValue(70);
-        for (QWidget* w : QList<QWidget*>{&filled, &outlined, &choice, &card, &panel, &chart, &row, &badge, &half, &most, &box, &slider})
+        for (QWidget* w : QList<QWidget*>{&filled, &outlined, &quiet, &choice, &card, &panel, &chart, &list, &gauge, &hints, &badge, &half, &most, &box, &slider})
             QCOMPARE(yellow(picture(*w)), 0);
     }
 };

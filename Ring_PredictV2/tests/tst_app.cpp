@@ -10,6 +10,7 @@
 #include <QLabel>
 #include <QMimeData>
 #include <QRegularExpression>
+#include <QScreen>
 #include <QTemporaryDir>
 
 #include "App.h"
@@ -63,6 +64,17 @@ template <typename T> T* withText(QWidget* root, const QString& text) {
 template <typename T> bool shows(QWidget* root, const QString& text) {
     for (T* w : root->findChildren<T*>()) if (w->text() == text && w->isVisibleTo(root)) return true;
     return false;
+}
+// What the Home page says about the hotkeys, the way a screen reader says it
+QString hotkeyHint(App* app) {
+    for (KeyHints* k : app->home()->findChildren<KeyHints*>()) if (k->isVisibleTo(app->home())) return k->accessibleName();
+    return {};
+}
+// The problems the Home page reports
+QStringList problems(App* app) {
+    QStringList out;
+    for (Notice* n : app->home()->findChildren<Notice*>()) if (n->isVisibleTo(app->home()) && n->isProblem()) out << n->text();
+    return out;
 }
 QString fileText(const QString& path) {
     QFile f(path);
@@ -148,12 +160,54 @@ private slots:
         QVERIFY(r.app->window()->windowTitle().contains("Ring Predictor"));
     }
 
+    void theWindowOpensAsBigAsThePagesLikeUnlessItWasGivenASize() {
+        Rig r;
+        QCOMPARE(r.app->window()->size(), QSize(1360, 840));             // what the rig asked for
+        QTemporaryDir dir;
+        App::Options options;
+        options.dataDir = dir.filePath("data");
+        options.settingsFile = dir.filePath("config.json");
+        options.hotkeyBackend = [](QWidget*) { return std::make_unique<FakeSystem>(); };
+        App fresh(options);
+        fresh.show();
+        QCOMPARE(fresh.window()->geometry(), AppWindow::startPlace(fresh.window()->screen()->availableGeometry()));
+    }
+
+    void everyPageStartsAtTheLeftEdgeOfTheBar() {
+        Rig r;
+        AppWindow* window = r.app->window();
+        const auto left = [&](QWidget* w) { return w ? w->mapTo(window, QPoint()).x() : -1; };
+        for (const int width : {760, 1060, 1280, 1360, 1440}) {
+            window->resize(width, 840);
+            const auto settle = [] { for (int i = 0; i < 12; i++) QApplication::processEvents(); };
+            QMap<QString, int> at;
+            window->showPage(AppWindow::Home);
+            settle();
+            // in a window that is not tall the headline stands beside the map
+            at["Home"] = std::min(left(withText<QLabel>(r.app->home(), "CALL THE LAST RING BEFORE IT CLOSES")), left(r.app->home()->map()));
+            window->showPage(AppWindow::Maps);
+            settle();
+            at["Maps"] = left(withText<QLabel>(r.app->maps(), "MAPS"));
+            emit r.app->maps()->poiChosen("E-DISTRICT", "Vibe Isle");
+            settle();
+            at["Detail"] = left(withText<QAbstractButton>(r.app->detail(), "BACK TO MAPS"));
+            window->showPage(AppWindow::Settings);
+            settle();
+            at["Settings"] = left(withText<QLabel>(r.app->settingsPage(), "SETTINGS"));
+            const QImage bar = window->navigationBar()->grab().toImage();
+            int tile = 0;                                                // the red tile of the logo
+            while (tile < 100 && bar.pixelColor(tile, bar.height() / 2).red() < 200) tile++;
+            for (const QString& page : at.keys()) QVERIFY2(at[page] == tile, qPrintable(QString("%1 wide: %2 starts at %3, the bar at %4").arg(width).arg(page).arg(at[page]).arg(tile)));
+        }
+    }
+
     void aSecondCopySaysSoInTheLookOfTheApp() {
         // the font Windows keeps for message boxes, which the font of the app does not replace
         QApplication::setFont(QFont(QStringLiteral("DejaVu Serif"), 9), "QMessageBox");
         QStringList said, typefaces;
         int otherColors = 0;
-        QTimer::singleShot(0, this, [&] {
+        QColor ground;
+        QTimer::singleShot(0, this, [&] {                            // looks only: the checks come once the box is closed
             QWidget* box = QApplication::activeModalWidget();
             if (!box) return;
             for (QLabel* l : box->findChildren<QLabel*>()) if (l->isVisible() && !l->text().isEmpty()) { said << l->text(); typefaces << QFontInfo(l->font()).family(); }
@@ -165,12 +219,13 @@ private slots:
                     const QColor c = shot.pixelColor(x, y);
                     if (qAbs(c.green() - c.blue()) > 8 || c.green() > c.red() + 8) otherColors++;
                 }
-            QCOMPARE(shot.pixelColor(2, 2), QColor("#000000"));
+            ground = shot.pixelColor(2, 2);
             box->close();
         });
         App::sayAlreadyRunning();
+        QCOMPARE(ground, colors().surface);
         QCOMPARE(said, QStringList{"Ring Predictor is already running."});
-        QCOMPARE(typefaces, (QStringList{"Cousine", "Cousine"}));
+        QCOMPARE(typefaces, (QStringList{"Barlow", "Barlow"}));
         QCOMPARE(otherColors, 0);
     }
 
@@ -242,7 +297,7 @@ private slots:
         QCOMPARE(r.app->state()->mapName(), QString("E-DISTRICT"));
         QVERIFY(r.app->state()->ring(2).has_value());
         QVERIFY(r.app->flow()->card()->isVisibleTo(r.w()));
-        QVERIFY(r.app->flow()->card()->mapNote().startsWith("MATCH "));
+        QVERIFY(r.app->flow()->card()->mapNote().startsWith("Match "));
         QVERIFY(r.app->overlay()->lines().contains(r.app->state()->results().spots[0].location));
         // the user confirms
         QTest::mouseClick(r.app->flow()->card()->confirmButton(), Qt::LeftButton);
@@ -314,7 +369,7 @@ private slots:
         r.settle();
         QCOMPARE(r.grabs, 0);                                        // the screen is not looked at
         QVERIFY(r.app->flow()->isPending());
-        QCOMPARE(r.app->flow()->card()->title(), QString("READ FROM my screenshot.png"));
+        QCOMPARE(r.app->flow()->card()->title(), QString("Read from my screenshot.png"));
         QVERIFY(r.app->state()->ring(2).has_value());
     }
 
@@ -324,21 +379,21 @@ private slots:
         r.app->chooseScreenshot = [] { return QStringLiteral(RP_SOURCE_DIR "/docs/samples/e-district-ring-2.jpg"); };
         QTest::mouseClick(withText<QAbstractButton>(r.app->home(), "UPLOAD SCREENSHOT"), Qt::LeftButton);
         r.settle();
-        QCOMPARE(r.app->home()->status(), QString("E-DISTRICT, RING 2 READ FROM e-district-ring-2.jpg. CHECK IT, THEN CONFIRM."));
+        QCOMPARE(r.app->home()->status(), QString("E-District, Ring 2 read from e-district-ring-2.jpg. Check it, then confirm."));
         ConfirmCard* card = r.app->flow()->card();
-        QCOMPARE(card->title(), QString("READ FROM e-district-ring-2.jpg"));
-        QVERIFY2(card->mapNote().startsWith("MATCH ") && card->mapNote().endsWith("% (HIGH)"), qPrintable(card->mapNote()));
-        QVERIFY2(card->ringNote().startsWith("CONFIDENCE: "), qPrintable(card->ringNote()));
+        QCOMPARE(card->title(), QString("Read from e-district-ring-2.jpg"));
+        QVERIFY2(card->mapNote().startsWith("Match ") && card->mapNote().endsWith("% (high)"), qPrintable(card->mapNote()));
+        QVERIFY2(card->ringNote().startsWith("Confidence: "), qPrintable(card->ringNote()));
         QCOMPARE(r.app->state()->mapName(), QString("E-DISTRICT"));
         QVERIFY(r.app->state()->ring(2).has_value());                // Ring 1 only anchors the reading: the odds start at Ring 2
         QVERIFY(r.app->state()->results().hasPrediction);            // a prediction is on the page at once
         QTest::mouseClick(card->confirmButton(), Qt::LeftButton);
-        QCOMPARE(r.app->home()->status(), QString("CONFIRMED: RING 2 ON E-DISTRICT."));
+        QCOMPARE(r.app->home()->status(), QString("Confirmed: Ring 2 on E-District."));
 
         r.app->chooseScreenshot = [] { return QStringLiteral(RP_SOURCE_DIR "/docs/samples/storm-point-rings-2-and-3.jpg"); };
         QTest::mouseClick(withText<QAbstractButton>(r.app->home(), "UPLOAD SCREENSHOT"), Qt::LeftButton);
         r.settle();
-        QCOMPARE(r.app->home()->status(), QString("STORM POINT, RINGS 2 AND 3 READ FROM storm-point-rings-2-and-3.jpg. CHECK IT, THEN CONFIRM."));
+        QCOMPARE(r.app->home()->status(), QString("Storm Point, Rings 2 and 3 read from storm-point-rings-2-and-3.jpg. Check them, then confirm."));
         QCOMPARE(r.app->state()->mapName(), QString("STORM POINT"));
         QCOMPARE(r.app->state()->stage(), 3);
         QTest::mouseClick(r.app->flow()->card()->discardButton(), Qt::LeftButton);
@@ -460,7 +515,7 @@ private slots:
         QApplication::sendEvent(r.app->window(), &drop);
         r.settle();
         QVERIFY(r.app->flow()->isPending());
-        QCOMPARE(r.app->flow()->card()->title(), QString("READ FROM THE DROPPED PICTURE"));
+        QCOMPARE(r.app->flow()->card()->title(), QString("Read from the dropped picture"));
     }
 
     void aPictureFileDroppedOnTheWindowIsRead() {
@@ -476,7 +531,7 @@ private slots:
         QApplication::sendEvent(r.app->window(), &drop);
         r.settle();
         QVERIFY(r.app->flow()->isPending());
-        QCOMPARE(r.app->flow()->card()->title(), QString("READ FROM dropped.png"));
+        QCOMPARE(r.app->flow()->card()->title(), QString("Read from dropped.png"));
     }
 
     void textDraggedOverTheWindowIsNotTaken() {
@@ -496,7 +551,7 @@ private slots:
         r.app->paste();
         r.settle();
         QVERIFY(r.app->flow()->isPending());
-        QCOMPARE(r.app->flow()->card()->title(), QString("READ FROM THE PASTED PICTURE"));
+        QCOMPARE(r.app->flow()->card()->title(), QString("Read from the pasted picture"));
     }
 
     void pastingWithoutAPictureSaysSo() {
@@ -504,7 +559,7 @@ private slots:
         QGuiApplication::clipboard()->setText("not a picture");
         r.app->paste();
         QVERIFY(!r.app->flow()->isBusy());
-        QCOMPARE(r.app->home()->status(), QString("THERE IS NO PICTURE ON THE CLIPBOARD. COPY A SCREENSHOT OF YOUR MAP FIRST."));
+        QCOMPARE(r.app->home()->status(), QString("There is no picture on the clipboard. Copy a screenshot of your map first."));
     }
 
     // ---- Pages
@@ -644,8 +699,8 @@ private slots:
         QVERIFY(r.system->press("CTRL+SHIFT+M"));
         r.settle();
         QCOMPARE(r.grabs, 1);
-        QVERIFY(r.app->hotkeyHint().contains("CTRL+SHIFT+M"));
-        QVERIFY(!r.app->hotkeyHint().contains("ALT+Z"));
+        QVERIFY(hotkeyHint(r.app.get()).contains("CTRL+SHIFT+M"));
+        QVERIFY(!hotkeyHint(r.app.get()).contains("ALT+Z"));
 
         r.start();                                                   // the app is closed and opened again
         QCOMPARE(r.app->hotkeys()->binding(HotkeyAction::Capture).toString(), QString("CTRL+SHIFT+M"));
@@ -683,19 +738,29 @@ private slots:
         QVERIFY(!r.app->hotkeys()->registrationError(HotkeyAction::Capture).isEmpty());
         QVERIFY(r.app->settingsPage()->hotkeyNotice()->isProblem());
         QVERIFY(r.app->settingsPage()->hotkeyNotice()->text().contains("ALT+Z"));
-        QVERIFY2(!r.app->hotkeyHint().contains("PRESS ALT+Z"), qPrintable(r.app->hotkeyHint()));
-        QVERIFY2(r.app->hotkeyHint().contains("SETTINGS"), qPrintable(r.app->hotkeyHint()));
-        QVERIFY(shows<QLabel>(r.app->home(), r.app->hotkeyHint()));
+        QCOMPARE(hotkeyHint(r.app.get()), QString("In a match: ALT+Y: Show or hide the overlay."));
+        QCOMPARE(problems(r.app.get()), QStringList{"ALT+Z could not be registered. Pick another hotkey in Settings."});
         QVERIFY(r.system->press("ALT+Y"));                           // the other hotkey works all the same
+        // and what a screenshot has to say does not push the problem away
+        r.app->paste();
+        QVERIFY(problems(r.app.get()).contains("ALT+Z could not be registered. Pick another hotkey in Settings."));
+        emit r.app->settingsPage()->field(HotkeyAction::Capture)->recorded(Hotkey::parse("F8"));
+        QVERIFY(!problems(r.app.get()).join(' ').contains("registered"));
+        QVERIFY(hotkeyHint(r.app.get()).contains("F8"));
+    }
+
+    void bothHotkeysHeldByOthersAreNamedInOneSentence() {
+        Rig r([](Rig& rig) { rig.taken = {"ALT+Z", "ALT+Y"}; });
+        QVERIFY(hotkeyHint(r.app.get()).isEmpty());
+        QCOMPARE(problems(r.app.get()), QStringList{"ALT+Z and ALT+Y could not be registered. Pick other hotkeys in Settings."});
     }
 
     void theHintOnTheHomePageNamesTheHotkeys() {
         Rig r;
-        QCOMPARE(r.app->hotkeyHint(), QString("IN A MATCH, PRESS ALT+Z TO READ THE MAP OFF YOUR SCREEN AND ALT+Y TO SHOW OR HIDE THE OVERLAY."));
-        QVERIFY(shows<QLabel>(r.app->home(), r.app->hotkeyHint()));
+        QCOMPARE(hotkeyHint(r.app.get()), QString("In a match: ALT+Z: Read the map off your screen. ALT+Y: Show or hide the overlay."));
         r.app->settings()->setOverlayEnabled(false);                 // ALT+Y does nothing now, so it is not offered
-        QCOMPARE(r.app->hotkeyHint(), QString("IN A MATCH, PRESS ALT+Z TO READ THE MAP OFF YOUR SCREEN."));
-        QVERIFY(shows<QLabel>(r.app->home(), r.app->hotkeyHint()));
+        QCOMPARE(hotkeyHint(r.app.get()), QString("In a match: ALT+Z: Read the map off your screen."));
+        QVERIFY(problems(r.app.get()).isEmpty());
     }
 
     void theOverlayIsMovedFromSettingsAndSaysWhenItIsDone() {

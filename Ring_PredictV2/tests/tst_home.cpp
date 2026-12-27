@@ -5,7 +5,10 @@
 #include <QApplication>
 #include <QLabel>
 #include <QRegularExpression>
+#include <QScrollArea>
+#include <QScrollBar>
 
+#include "Crowded.h"
 #include "GameState.h"
 #include "HomePage.h"
 #include "MapPictures.h"
@@ -66,6 +69,9 @@ private slots:
         data_ = std::make_shared<const DataSet>(parseDataSet(readText(RP_DATA_DIR "/maps.json"), readText(RP_DATA_DIR "/zoneStats.json"), readText(RP_DATA_DIR "/recordedGames.json")));
     }
 
+    static RingGauge* gauge(QWidget* page) { return page->findChildren<RingGauge*>().value(0); }
+    static QRect placeOf(QWidget* page, QWidget* w) { return {w->mapTo(page, QPoint()), w->size()}; }
+
     // ---- Wording
 
     void everySpecifiedLabelIsThereLetterForLetter() {
@@ -86,6 +92,7 @@ private slots:
         QLabel* subtext = label(h.page.get(), "UPLOAD A SCREENSHOT OF YOUR MAP, OR TAP THE MIDDLE OF YOUR NEWEST RING.");
         QVERIFY(headline->font().pixelSize() >= 34);
         QVERIFY(headline->font().bold());
+        QVERIFY2(headline->height() < 2 * QFontMetrics(headline->font()).height(), "one line");
         QVERIFY(subtext->font().pixelSize() <= 16);
         QVERIFY(headline->mapTo(h.page.get(), QPoint()).y() < subtext->mapTo(h.page.get(), QPoint()).y());
     }
@@ -159,13 +166,14 @@ private slots:
         // no prediction while the rings are wrong
         QVERIFY(!h.state->results().hasPrediction);
         QVERIFY(!labelMatching(p, QRegularExpression("^BASED ON THE ")));
-        QVERIFY(!labelMatching(p, QRegularExpression("^\\d+%$")));
+        QVERIFY(!gauge(p)->isVisibleTo(p));
         QCOMPARE(h.page->findChildren<BarChart*>().first()->isVisibleTo(p), false);
         // moved back inside, the odds return
         h.state->placeRing(3, 1040, 1010);
         QVERIFY(!warning->isVisibleTo(p));
         QVERIFY(labelMatching(p, QRegularExpression("^BASED ON THE ")));
-        QVERIFY(labelMatching(p, QRegularExpression("^\\d+%$")));
+        QVERIFY(gauge(p)->isVisibleTo(p));
+        QCOMPARE(gauge(p)->text(), h.state->results().spots[0].percent);
     }
 
     // ---- The answer
@@ -177,15 +185,25 @@ private slots:
         const Results& r = h.state->results();
         QVERIFY(r.hasPrediction);
         QVERIFY(r.spots.size() >= 3);
-        QLabel* figure = label(p, r.spots[0].percent);
-        QVERIFY(shows(p, figure));
-        QVERIFY2(figure->font().pixelSize() >= 72, "the best spot's figure is the biggest thing on the page");
-        QVERIFY(shows(p, label(p, r.spots[0].location)));
+        // its odds are a ring that has closed that far, and nothing else in the answer is as big
+        RingGauge* ring = gauge(p);
+        QVERIFY(shows(p, ring));
+        QCOMPARE(ring->text(), r.spots[0].percent);
+        QVERIFY(ring->width() >= 140 && ring->height() == ring->width());
+        QLabel* place = label(p, r.spots[0].location);
+        QVERIFY(shows(p, place));
+        QVERIFY(place->font().pixelSize() >= 26);
         QVERIFY(shows(p, label(p, r.spots[0].offset)));
+        QVERIFY(placeOf(p, place).left() > placeOf(p, ring).right());
+        QVERIFY(placeOf(p, place).top() > placeOf(p, ring).top() && placeOf(p, place).bottom() < placeOf(p, ring).bottom());
         QVERIFY(QRegularExpression("^(\\d+ M [A-Z-]+ OF CENTER|RIGHT IN THE MIDDLE OF RING 2)$").match(r.spots[0].offset).hasMatch());
         // rank badges 1, 2 and 3
         QList<int> ranks;
-        for (Badge* b : p->findChildren<Badge*>()) if (b->isVisibleTo(p)) ranks << b->accessibleName().mid(5).toInt();
+        for (Badge* b : p->findChildren<Badge*>()) if (b->isVisibleTo(p)) {
+            ranks << b->accessibleName().mid(5).toInt();
+            // the first one stands before the best spot's name
+            if (ranks.last() == 1) QVERIFY(std::abs(placeOf(p, b).center().y() - placeOf(p, place).center().y()) <= 3 && placeOf(p, b).right() < placeOf(p, place).left());
+        }
         std::sort(ranks.begin(), ranks.end());
         QCOMPARE(ranks, QList<int>({1, 2, 3}));
         // the alternatives: "25% — LOCATION"
@@ -193,10 +211,23 @@ private slots:
             QCOMPARE(r.spots[i].line, r.spots[i].percent + QString::fromUtf8(" \u2014 ") + r.spots[i].location);
             QLabel* line = label(p, r.spots[i].line);
             QVERIFY2(shows(p, line), qPrintable(r.spots[i].line));
-            QVERIFY(line->font().pixelSize() < figure->font().pixelSize());
+            QVERIFY(line->font().pixelSize() < place->font().pixelSize());
+            QVERIFY(shows(p, label(p, r.spots[i].offset)));
         }
         QVERIFY(shows(p, label(p, r.explanation)));
-        QVERIFY(r.explanation.contains("PULL CENTER"));
+        QVERIFY(r.explanation.contains("pull center"));
+    }
+
+    // What the ring and the badges show can also be heard
+    void aScreenReaderHearsTheAnswerAsOneText() {
+        Home h = home();
+        h.state->placeRing(2, 1534.6, 947.1);
+        const Results& r = h.state->results();
+        QStringList names;
+        for (QWidget* w : h.page->findChildren<QWidget*>()) names << w->accessibleName();
+        const QString said = QStringLiteral("Spot 1: %1, %2, %3").arg(r.spots[0].percent, r.spots[0].location, r.spots[0].offset);
+        QVERIFY2(!names.filter(said).isEmpty(), qPrintable(said));
+        QVERIFY(names.filter(said).first().contains("Spot 3: "));
     }
 
     void theBasisAndTheAccuracyHeadingReadAsSpecified() {
@@ -213,6 +244,47 @@ private slots:
         QVERIFY(shows(p, label(p, "HOW OFTEN IT'S RIGHT FROM RING 3 ON OLYMPUS")));
     }
 
+    // No text is cut short, and nothing lies on anything else, in any window and whatever the page has to say
+    void nothingIsCutOrCoveredAtAnySize() {
+        for (const QSize& size : {QSize(760, 504), QSize(900, 700), QSize(1040, 700), QSize(1060, 800), QSize(1280, 664), QSize(1366, 640), QSize(1440, 884), QSize(1920, 976), QSize(2560, 1300)}) {
+            Home h = home(size);
+            const auto check = [&](const char* when) {
+                for (int i = 0; i < 12; i++) QApplication::processEvents();      // a round for every layout in another one
+                const QString found = crowded::trouble(h.page.get());
+                QVERIFY2(found.isEmpty(), qPrintable(QString("%1x%2, %3: %4").arg(size.width()).arg(size.height()).arg(QLatin1String(when), found)));
+            };
+            h.page->setHotkeyHints("In a match", {{"CTRL+SHIFT+F11", "Read the map off your screen"}, {"CTRL+SHIFT+F12", "Show or hide the overlay"}},
+                                   "ALT+Z and ALT+Y could not be registered. Pick other hotkeys in Settings.");
+            check("at the start");
+            for (const char* map : {"WORLD'S EDGE", "OLYMPUS", "E-DISTRICT"}) {
+                h.state->setMapByName(map);
+                h.state->placeRing(2, 1534.6, 947.1);
+                check(map);
+            }
+            h.page->setStatus("E-District, Ring 2 read off your screen. Ring Predictor's window hid part of the map: check the ring, then confirm.");
+            check("with a message");
+            h.state->setStage(3);
+            h.state->placeRing(3, 400, 400);
+            check("with rings that cannot be right");
+        }
+    }
+
+    void theAlternativesStandBesideEachOtherWhereThereIsRoom() {
+        const auto places = [](const Home& h) {
+            QList<QPoint> out;
+            for (int i : {1, 2}) out << label(h.page.get(), h.state->results().spots[i].line)->mapTo(h.page.get(), QPoint());
+            return out;
+        };
+        Home wide = home({1440, 884});
+        wide.state->placeRing(2, 1534.6, 947.1);
+        QCOMPARE(places(wide)[0].y(), places(wide)[1].y());
+        QVERIFY(places(wide)[0].x() + 150 < places(wide)[1].x());
+        Home narrow = home({1060, 800});                                 // a column of 480 pixels, 160 of them the gauge's
+        narrow.state->placeRing(2, 1534.6, 947.1);
+        QCOMPARE(places(narrow)[0].x(), places(narrow)[1].x());
+        QVERIFY(places(narrow)[0].y() + 30 < places(narrow)[1].y());
+    }
+
     void theChartsShowTheSessionsNumbers() {
         Home h = home();
         QWidget* p = h.page.get();
@@ -223,11 +295,18 @@ private slots:
         QCOMPARE(chart->rows(), int(r.histogram.size()));
         QVERIFY(chart->rows() >= 2);
         QCOMPARE(chart->rowText(0), r.histogram[0].label + ": " + r.histogram[0].percent);
-        MeterRow* meters = p->findChildren<MeterRow*>().first();
+        MeterList* meters = p->findChildren<MeterList*>().first();
         QVERIFY(meters->isVisibleTo(p));
         QCOMPARE(meters->count(), 3);
-        QVERIFY(meters->accessibleName().contains("SPOT 1: 60%"));
-        QVERIFY(shows(p, labelMatching(p, QRegularExpression("^TESTED ON 4,022 RECORDED GAMES"))));
+        QVERIFY(meters->accessibleName().contains("Spot 1: 60%"));
+        QVERIFY(shows(p, labelMatching(p, QRegularExpression("^Tested on 4,022 recorded games"))));
+        // each on a card of its own, under its heading
+        for (QWidget* w : {static_cast<QWidget*>(chart), static_cast<QWidget*>(meters)}) {
+            Card* card = nullptr;
+            for (QWidget* up = w->parentWidget(); up && !card; up = up->parentWidget()) card = qobject_cast<Card*>(up);
+            QVERIFY(card);
+            QCOMPARE(card->heading(), w == chart ? QString("ODDS BY LOCATION") : r.accuracyHeading);
+        }
     }
 
     void aMapWithoutNumbersSaysSoInsteadOfGuessing() {
@@ -249,9 +328,9 @@ private slots:
         WarningPanel* warning = p->findChildren<WarningPanel*>().first();
         QVERIFY(warning->isVisibleTo(p));
         QVERIFY(warning->text().contains("PLACEHOLDERS"));
-        QVERIFY(!labelMatching(p, QRegularExpression("^\\d+%$")));
+        QVERIFY(!gauge(p)->isVisibleTo(p));
         QVERIFY(shows(p, labelMatching(p, QRegularExpression("^N/A \\(PLACEHOLDER\\)"))));
-        QVERIFY(!p->findChildren<MeterRow*>().first()->isVisibleTo(p));
+        QVERIFY(!p->findChildren<MeterList*>().first()->isVisibleTo(p));
     }
 
     // ---- Choosing
@@ -291,11 +370,11 @@ private slots:
         RingCard* two = qobject_cast<RingCard*>(button(p, "RING 2"));
         RingCard* three = qobject_cast<RingCard*>(button(p, "RING 3"));
         QVERIFY(two && three);
-        QCOMPARE(two->caption(), QString("SPOT 1 IS RIGHT 60% OF THE TIME, TO WITHIN 100 M"));
+        QCOMPARE(two->caption(), QString("Right 60% of the time"));
         QVERIFY(!two->isPlaced());
         h.state->placeRing(2, 1000, 1000);
         QVERIFY(two->isPlaced());
-        QVERIFY(two->caption().startsWith("PLACED "));
+        QVERIFY(two->caption().startsWith("Placed "));
         QVERIFY(!three->isPlaced());
     }
 
@@ -421,13 +500,32 @@ private slots:
         h.page->setConfirmCard(nullptr);
         delete card;
     }
-    void theHintNamesTheHotkeys() {
+    void theHotkeysAreShownAsKeys() {
         Home h = home();
         QWidget* p = h.page.get();
-        h.page->setHotkeyHint("IN A MATCH, PRESS ALT+Z TO READ THE MAP OFF YOUR SCREEN AND ALT+Y TO SHOW OR HIDE THE OVERLAY.");
-        QVERIFY(shows(p, label(p, "IN A MATCH, PRESS ALT+Z TO READ THE MAP OFF YOUR SCREEN AND ALT+Y TO SHOW OR HIDE THE OVERLAY.")));
-        h.page->setHotkeyHint(QString());
-        QVERIFY(!labelMatching(p, QRegularExpression("ALT\\+Z")));
+        h.page->setHotkeyHints("In a match", {{"ALT+Z", "Read the map off your screen"}, {"ALT+Y", "Show or hide the overlay"}});
+        KeyHints* keys = p->findChildren<KeyHints*>().value(0);
+        QVERIFY(shows(p, keys));
+        QCOMPARE(keys->count(), 2);
+        QVERIFY(keys->accessibleName().contains("ALT+Z: Read the map off your screen"));
+        h.page->setHotkeyHints(QString(), {});
+        QVERIFY(!shows(p, keys));
+    }
+
+    // A hotkey the system refused is a problem, and it is said apart from what happened to a screenshot
+    void aRefusedHotkeyIsAProblemOfItsOwn() {
+        Home h = home();
+        QWidget* p = h.page.get();
+        const QString refused = "ALT+Z could not be registered. Pick another hotkey in Settings.";
+        h.page->setHotkeyHints("In a match", {{"ALT+Y", "Show or hide the overlay"}}, refused);
+        h.page->setStatus("Reading your screen...");
+        QVERIFY(shows(p, label(p, refused)));
+        QVERIFY(shows(p, label(p, "Reading your screen...")));
+        for (Notice* n : p->findChildren<Notice*>()) QCOMPARE(n->isProblem(), n->text() == refused);
+        h.page->setStatus(QString());
+        QVERIFY(shows(p, label(p, refused)));
+        h.page->setHotkeyHints("In a match", {{"ALT+Z", "Read the map off your screen"}, {"ALT+Y", "Show or hide the overlay"}});
+        QVERIFY(!shows(p, label(p, refused)));
     }
 
     // ---- Layout
@@ -440,11 +538,53 @@ private slots:
         QCOMPARE(map.width(), map.height());
         QVERIFY(map.width() >= 520);
         QVERIFY(map.bottom() < p->height());                             // all of the map shows without scrolling
-        QLabel* headline = label(p, "CALL THE LAST RING BEFORE IT CLOSES");
-        QVERIFY(headline->mapTo(p, QPoint()).x() > map.right());
+        for (QWidget* w : {static_cast<QWidget*>(button(p, "RING 2")), static_cast<QWidget*>(gauge(p)), static_cast<QWidget*>(p->findChildren<BarChart*>().first())})
+            QVERIFY(placeOf(p, w).left() > map.right());
         QAbstractButton* fresh = button(p, "NEW GAME");
         QVERIFY(fresh->mapTo(p, QPoint()).y() + fresh->height() <= p->height());
         QVERIFY(fresh->mapTo(p, QPoint()).x() + fresh->width() <= map.right() + 1);
+    }
+
+    // The headline and the two ways in lie across the top, over the map and the answer
+    void aTallWindowHasTheIntroductionAcrossTheTop() {
+        Home h = home({1440, 884});
+        QWidget* p = h.page.get();
+        h.page->setHotkeyHints("In a match", {{"ALT+Z", "Read the map off your screen"}, {"ALT+Y", "Show or hide the overlay"}});
+        QCoreApplication::processEvents();
+        QVERIFY(h.page->isWide());
+        const QRect headline = placeOf(p, label(p, "CALL THE LAST RING BEFORE IT CLOSES")), upload = placeOf(p, button(p, "UPLOAD SCREENSHOT")), tap = placeOf(p, button(p, "TAP THE MAP"));
+        const QRect map = placeOf(p, h.map()), names = placeOf(p, button(p, "E-DISTRICT")), card = placeOf(p, button(p, "RING 2")), last = placeOf(p, button(p, "RING 4"));
+        QVERIFY(headline.bottom() < names.top() && upload.bottom() < names.top());
+        QVERIFY(upload.left() > headline.left() + QFontMetrics(label(p, "CALL THE LAST RING BEFORE IT CLOSES")->font()).horizontalAdvance("CALL THE LAST RING BEFORE IT CLOSES"));
+        QVERIFY(std::abs(upload.center().y() - headline.center().y()) <= 6);
+        // what stands under one another ends on the same line
+        QCOMPARE(headline.left(), map.left());
+        QCOMPARE(tap.right(), last.right());
+        QCOMPARE(card.top(), names.top());
+        QVERIFY(map.width() >= 520);
+    }
+    // Where that would leave the map small, the introduction makes way and tops the answer's column
+    void aLowWindowKeepsTheMapBig() {
+        Home h = home({1400, 720});
+        QWidget* p = h.page.get();
+        QVERIFY(h.page->isWide());
+        const QRect map = placeOf(p, h.map());
+        QVERIFY2(map.width() >= 480, qPrintable(QString::number(map.width())));
+        QVERIFY(placeOf(p, label(p, "CALL THE LAST RING BEFORE IT CLOSES")).left() > map.right());
+        QVERIFY(placeOf(p, button(p, "UPLOAD SCREENSHOT")).bottom() < placeOf(p, button(p, "RING 2")).top());
+    }
+    // The window as the program opens it on an ordinary monitor
+    void theWholePageFitsTheWindowItOpensWith() {
+        for (int i = 0; i < int(data_->maps.size()); i++) {
+            Home h = home({1440, 884});
+            QWidget* p = h.page.get();
+            h.page->setHotkeyHints("In a match", {{"ALT+Z", "Read the map off your screen"}, {"ALT+Y", "Show or hide the overlay"}});
+            h.state->setMap(i);
+            QCoreApplication::processEvents();
+            QVERIFY(h.state->results().hasPrediction);
+            for (QScrollArea* area : p->findChildren<QScrollArea*>())
+                if (area->isVisible()) QVERIFY2(area->verticalScrollBar()->maximum() == 0, qPrintable(QString("%1: %2 px too tall").arg(h.state->mapName()).arg(area->verticalScrollBar()->maximum())));
+        }
     }
 
     void aNarrowWindowStacksEverythingInReadingOrder() {
@@ -458,7 +598,8 @@ private slots:
         QVERIFY(top(button(p, "E-DISTRICT")) < top(h.map()));
         QVERIFY(top(h.map()) < top(label(p, "HALF OF GAMES END HERE")));
         QVERIFY(top(label(p, "HALF OF GAMES END HERE")) < top(button(p, "NEW GAME")));
-        QVERIFY(top(button(p, "NEW GAME")) < top(label(p, "HOW OFTEN IT'S RIGHT FROM RING 2 ON E-DISTRICT")));
+        QVERIFY(top(button(p, "NEW GAME")) < top(gauge(p)));
+        QVERIFY(top(gauge(p)) < top(label(p, "HOW OFTEN IT'S RIGHT FROM RING 2 ON E-DISTRICT")));
         QCOMPARE(h.map()->width(), h.map()->height());
         QVERIFY(h.map()->width() <= 760);
     }
@@ -475,6 +616,30 @@ private slots:
         QVERIFY(h.page->isWide());
         QVERIFY(h.state->ring(2).has_value());                           // nothing of the session is lost on the way
         QVERIFY(shows(h.page.get(), button(h.page.get(), "UPLOAD SCREENSHOT")));
+    }
+    // Moved to the other layout, what is being said stays on the page and what is hidden stays hidden
+    void aMessageOutlivesAChangeOfTheLayout() {
+        Home h = home({1440, 884});
+        QWidget* p = h.page.get();
+        const QString none = QString::fromUtf8("No map detected \u2014 open the map and try again.");
+        h.page->setStatus(none, true);
+        h.state->placeRing(2, 1000, 1000);
+        h.state->placeRing(3, 1600, 1000);
+        WarningPanel* warning = p->findChildren<WarningPanel*>().first();
+        for (const QSize size : {QSize(760, 900), QSize(1400, 720), QSize(1440, 884)}) {
+            h.page->resize(size);
+            QCoreApplication::processEvents();
+            QVERIFY(label(p, none)->isVisible());
+            QVERIFY(warning->isVisible());
+        }
+        h.page->setStatus(QString());
+        h.state->undo();
+        for (const QSize size : {QSize(760, 900), QSize(1400, 720), QSize(1440, 884)}) {
+            h.page->resize(size);
+            QCoreApplication::processEvents();
+            QVERIFY(!warning->isVisible());
+            for (Notice* n : p->findChildren<Notice*>()) QVERIFY(!n->isVisible());
+        }
     }
 
     // ---- Color

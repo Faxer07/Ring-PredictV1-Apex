@@ -2,8 +2,11 @@
 // is likely to close. Its place, size and opacity are remembered.
 #include <QtTest>
 
+#include <algorithm>
+
 #include <QAction>
 #include <QApplication>
+#include <QPainter>
 #include <QScreen>
 #include <QTemporaryDir>
 
@@ -12,6 +15,7 @@
 #include "OverlayWindow.h"
 #include "SettingsManager.h"
 #include "Theme.h"
+#include "Widgets.h"
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -33,6 +37,26 @@ int count(const QImage& image, bool (*is)(const QColor&)) {
 }
 bool reddish(const QColor& c) { return c.red() > 200 && c.green() < 90 && c.blue() < 90; }
 bool whitish(const QColor& c) { return c.red() > 215 && c.green() > 215 && c.blue() > 215; }
+
+// What is cut, stands outside the panel or lies on something else; empty when nothing does
+QString trouble(const OverlayWindow& overlay) {
+    const OverlayWindow::Scene scene = overlay.scene();
+    if (scene.panel.isEmpty()) return "there is no panel";
+    if (!QRectF(overlay.rect()).contains(scene.panel)) return "the panel sticks out of the window";
+    if (!scene.panel.contains(scene.gauge)) return "the gauge sticks out of the panel";
+    QList<QPair<QString, QRectF>> placed{{"the gauge", scene.gauge}};
+    if (overlay.isAdjusting()) placed.append({"the button", QRectF(overlay.doneRect())});
+    for (const OverlayWindow::Text& t : scene.texts) {
+        const QFontMetricsF m(t.font);
+        QRectF ink(t.box.left(), t.box.center().y() - m.capHeight() / 2, m.horizontalAdvance(t.text), m.capHeight());
+        if (t.wraps) ink = m.boundingRect(QRectF(t.box.topLeft(), QSizeF(t.box.width(), 10000)), Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, t.text);
+        if (ink.width() > t.box.width() + .5 || ink.height() > t.box.height() + .5) return QString("\"%1\" is cut: %2x%3 in %4x%5").arg(t.text).arg(ink.width()).arg(ink.height()).arg(t.box.width()).arg(t.box.height());
+        if (!scene.panel.adjusted(-.5, -.5, .5, .5).contains(ink)) return QString("\"%1\" stands outside the panel").arg(t.text);
+        for (const auto& other : placed) if (ink.intersects(other.second)) return QString("\"%1\" lies on %2").arg(t.text, other.first);
+        placed.append({"\"" + t.text + "\"", ink});
+    }
+    return {};
+}
 
 } // namespace
 
@@ -57,6 +81,25 @@ class TestOverlay : public QObject {
         }
         QString all() const { return overlay->lines().join(" | "); }
     };
+
+    // Rings all over three maps, those with the longest location names first: from one word to "BETWEEN TERRAFORMER AND QUARANTINE ZONE"
+    struct Place { const char* map; double x, y; int letters; };
+    QList<Place> places() {
+        QList<Place> out;
+        GameState state(data_);
+        for (const char* map : {"BROKEN MOON", "STORM POINT", "E-DISTRICT"}) {
+            state.setMapByName(map);
+            for (int i = 0; i < 24; i++) {
+                const Place place{map, 650. + 140 * (i % 6), 650. + 190 * (i / 6), 0};
+                state.newGame();
+                state.placeRing(2, place.x, place.y);
+                const Results& r = state.results();
+                if (r.hasPrediction) out << Place{map, place.x, place.y, int(std::max({r.spots[0].location.size() + 6, r.spots.value(1).line.size(), r.spots.value(2).line.size()}))};
+            }
+        }
+        std::sort(out.begin(), out.end(), [](const Place& a, const Place& b) { return a.letters > b.letters; });
+        return out;
+    }
 
 private slots:
     void initTestCase() {
@@ -119,7 +162,7 @@ private slots:
         QVERIFY(res.hasPrediction && res.spots.size() == 3);
         r.show();
         const QStringList lines = r.overlay->lines();
-        QCOMPARE(lines.value(0), QString("RING 2 ON E-DISTRICT"));
+        QCOMPARE(lines.value(0), QString("Ring 2 on E-District"));
         QVERIFY(lines.contains(res.spots[0].percent));               // the probability
         QVERIFY(lines.contains(res.spots[0].location));              // where it closes
         QVERIFY(lines.contains(res.spots[0].offset));
@@ -138,9 +181,11 @@ private slots:
         r.state.setStage(3);
         r.state.placeRing(3, 1500, 1000);
         QVERIFY(r.all() != before);
-        QCOMPARE(r.overlay->lines().value(0), QString("RING 3 ON E-DISTRICT"));
+        QCOMPARE(r.overlay->lines().value(0), QString("Ring 3 on E-District"));
         r.state.setMapByName("OLYMPUS");
-        QVERIFY(r.overlay->lines().value(0).endsWith("ON OLYMPUS"));
+        QCOMPARE(r.overlay->lines().value(0), QString("Ring Predictor"));       // no ring on this map yet
+        r.state.placeRing(2, 1000, 1000);
+        QCOMPARE(r.overlay->lines().value(0), QString("Ring 2 on Olympus"));
     }
 
     void beforeARingIsPlacedItShowsNoOdds() {
@@ -148,10 +193,14 @@ private slots:
         r.show();
         QVERIFY(r.state.isExample());
         const QString all = r.all();
-        QVERIFY2(all.contains("NO RING YET"), qPrintable(all));
+        QVERIFY2(all.contains("No ring yet"), qPrintable(all));
         QVERIFY(!all.contains("%"));                                  // the example ring's odds are not the player's
-        r.overlay->setIdleText("NO RING YET. PRESS ALT+Z WITH THE MAP OPEN.");
-        QVERIFY(r.all().contains("PRESS ALT+Z WITH THE MAP OPEN"));
+        QVERIFY2(!all.contains("E-District"), qPrintable(all));       // and neither is its map
+        QCOMPARE(r.overlay->scene().share, 0.0);
+        QCOMPARE(r.overlay->scene().figure, QString());
+        QCOMPARE(count(r.overlay->grab().toImage(), reddish), 0);
+        r.overlay->setIdleText("No ring yet. Open the map and press ALT+Z.");
+        QVERIFY(r.all().contains("Open the map and press ALT+Z"));
     }
 
     void ringsThatCannotBeRightShowTheWarningInsteadOfOdds() {
@@ -164,6 +213,147 @@ private slots:
         const QString all = r.all();
         QVERIFY2(all.contains("STICKS OUT OF YOUR RING 2"), qPrintable(all));
         QVERIFY(!all.contains(QString::fromUtf8(" — ")));
+        QCOMPARE(r.overlay->scene().figure, QString());               // the gauge stands empty
+        QCOMPARE(trouble(*r.overlay), QString());
+    }
+
+    // ---- How it looks
+
+    void theOddsAreTheGaugeOfTheHomePage() {
+        Rig r(data_);
+        r.state.placeRing(2, 1534.6, 947.1);
+        r.show();
+        const SpotLine best = r.state.results().spots[0];
+        const OverlayWindow::Scene scene = r.overlay->scene();
+        QCOMPARE(scene.share, best.p);
+        QCOMPARE(scene.figure, best.percent);
+        QVERIFY(scene.gauge.width() >= 96 && scene.gauge.width() == scene.gauge.height());
+        const QImage shot = r.overlay->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+        QImage gauge(shot.size(), QImage::Format_ARGB32);
+        gauge.fill(colors().background);
+        QPainter p(&gauge);
+        paintGauge(p, scene.gauge, best.p, best.percent);
+        p.end();
+        QCOMPARE(shot.copy(scene.gauge.toAlignedRect()), gauge.copy(scene.gauge.toAlignedRect()));
+    }
+
+    void thePanelIsRoundedAndOnlyAsTallAsWhatItSays() {
+        Rig r(data_);
+        r.state.placeRing(2, 1534.6, 947.1);
+        r.show();
+        const QRectF panel = r.overlay->scene().panel;
+        QCOMPARE(panel.topLeft(), QPointF(0, 0));
+        QCOMPARE(panel.width(), 440.0);
+        QVERIFY2(panel.height() < 160, qPrintable(QString::number(panel.height())));
+        const QImage shot = r.overlay->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+        QCOMPARE(shot.pixelColor(0, 0).alpha(), 0);                   // the corners are clear
+        QCOMPARE(shot.pixelColor(shot.width() - 1, 0).alpha(), 0);
+        QCOMPARE(shot.pixelColor(0, int(panel.height()) - 1).alpha(), 0);
+        QCOMPARE(shot.pixelColor(shot.width() / 2, int(panel.height()) + 2).alpha(), 0);      // and so is all below the panel
+        QCOMPARE(shot.pixelColor(shot.width() - 8, int(panel.height()) / 2), colors().background);
+        QCOMPARE(shot.pixelColor(shot.width() / 2, 4).alpha(), 255);
+    }
+
+    void aMessageMakesThePanelLongerAndMovesNothing() {
+        Rig r(data_);
+        r.state.placeRing(2, 1534.6, 947.1);
+        r.show();
+        const OverlayWindow::Scene before = r.overlay->scene();
+        QVERIFY(before.strip.isEmpty());
+        for (const QString& message : {QString::fromUtf8("No map detected — open the map and try again."), QString("Broken Moon, but no ring found. Move Ring Predictor's window off the map and read it again.")}) {
+            r.overlay->say(message, true);
+            const OverlayWindow::Scene after = r.overlay->scene();
+            QCOMPARE(after.panel.topLeft(), before.panel.topLeft());
+            QVERIFY(after.panel.height() >= before.panel.height() + 20);
+            QCOMPARE(after.gauge, before.gauge);
+            QCOMPARE(after.texts.size(), before.texts.size() + 1);
+            for (int i = 0; i < before.texts.size(); i++) QCOMPARE(after.texts[i].box, before.texts[i].box);
+            QCOMPARE(after.strip.bottom(), after.panel.bottom());
+            QCOMPARE(after.strip.width(), after.panel.width());
+            QCOMPARE(trouble(*r.overlay), QString());
+        }
+    }
+
+    void nothingIsCutAtAnySize_data() {
+        QTest::addColumn<QSize>("size");
+        for (const QSize& s : {OverlayWindow::smallest(), kOverlaySize, QSize(660, 285), QSize(1760, 760), QSize(900, 152), QSize(352, 500)})
+            QTest::addRow("%dx%d", s.width(), s.height()) << s;
+    }
+    void nothingIsCutAtAnySize() {
+        QFETCH(QSize, size);
+        Rig r(data_);
+        r.show();
+        r.overlay->resize(size);
+        const QString name = "Kings Canyon After Dark";
+        const auto look = [&](const QString& what) {
+            for (const QString& message : {QString(), QString("Reading the map..."), QString::fromUtf8("No map detected — open the map and try again."),
+                                           name + ", but no ring found. Move Ring Predictor's window off the map and read it again, or tap the map to place it."}) {
+                for (bool problem : {false, true}) {
+                    r.overlay->say(message, problem);
+                    const QString found = trouble(*r.overlay);
+                    if (!found.isEmpty()) return QString("%1, with \"%2\": %3").arg(what, message, found);
+                }
+            }
+            r.overlay->say(QString());
+            r.overlay->setNote("Match 86% (high). Part of the map was hidden. Not confirmed yet.");
+            const QString found = trouble(*r.overlay);
+            r.overlay->setNote(QString());
+            return found.isEmpty() ? found : QString("%1, with a note: %2").arg(what, found);
+        };
+        r.overlay->setIdleText("No ring yet. Open the map and press CTRL+SHIFT+F12.");
+        QCOMPARE(look("no ring"), QString());
+        static const QList<Place> all = places();
+        QVERIFY2(all.size() > 40 && all[8].letters > 38, qPrintable(QString("%1 places, letters %2 to %3").arg(all.size()).arg(all.first().letters).arg(all[8].letters)));
+        for (int i = 0; i < 12; i++) {
+            const Place& place = i < 9 ? all[i] : all[all.size() - 1 - (i - 9)];         // the longest names, and the shortest
+            r.state.newGame();
+            r.state.setMapByName(place.map);
+            r.state.placeRing(2, place.x, place.y);
+            QCOMPARE(look(r.all()), QString());
+        }
+        r.state.newGame();
+        r.state.setMapByName("E-DISTRICT");
+        r.state.placeRing(2, 1534.6, 947.1);
+        r.state.setStage(3);
+        r.state.placeRing(3, 400, 400);
+        QVERIFY(!r.state.results().warning.isEmpty());
+        QCOMPARE(look("a warning"), QString());
+        r.overlay->setAdjusting(true);
+        QCOMPARE(look("a warning while it is moved"), QString());
+        r.state.newGame();
+        QCOMPARE(look("no ring while it is moved"), QString());
+        r.state.placeRing(2, 1534.6, 947.1);
+        QCOMPARE(look("odds while it is moved"), QString());
+    }
+
+    void allOfItCanBeGrabbedWhileItIsMoved() {
+        // On Windows a click on a clear pixel of the overlay lands on the window beneath it
+        Rig r(data_);
+        r.state.placeRing(2, 1534.6, 947.1);
+        r.show();
+        r.overlay->resize(500, 320);
+        r.overlay->setAdjusting(true);
+        const QImage shot = r.overlay->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+        int clear = 0;
+        for (int y = 12; y < shot.height() - 12; y++) for (int x = 0; x < shot.width(); x++) clear += shot.pixelColor(x, y).alpha() < 100;
+        QCOMPARE(clear, 0);
+        QVERIFY(shot.pixelColor(shot.width() / 2, 0).alpha() >= 100 && shot.pixelColor(shot.width() / 2, shot.height() - 1).alpha() >= 100);
+    }
+
+    void theButtonThatEndsTheMoveAnswersToTheMouse() {
+        Rig r(data_);
+        r.show();
+        r.overlay->setAdjusting(true);
+        const QRect done = r.overlay->doneRect();
+        const QPoint corner = done.topLeft() + QPoint(6, 4);
+        QTest::mouseMove(r.overlay.get(), QPoint(30, 100));
+        const QColor idle = r.overlay->grab().toImage().pixelColor(corner);
+        QTest::mouseMove(r.overlay.get(), done.center());
+        const QColor under = r.overlay->grab().toImage().pixelColor(corner);
+        QVERIFY(reddish(idle));
+        QVERIFY2(under != idle, "the button looks the same under the mouse");
+        QTest::mouseMove(r.overlay.get(), QPoint(30, 100));
+        QCOMPARE(r.overlay->grab().toImage().pixelColor(corner), idle);
     }
 
     void atFullOpacityItStaysALayeredWindow() {
@@ -223,7 +413,7 @@ private slots:
         QVERIFY(r.overlay->windowFlags() & Qt::WindowDoesNotAcceptFocus);       // still no keyboard
         QVERIFY(r.overlay->windowFlags() & Qt::WindowStaysOnTopHint);
         QCOMPARE(adjusting.count(), 1);
-        QVERIFY(r.all().contains("DRAG"));
+        QVERIFY(r.all().contains("Drag to move"));
 
         const QPoint from = r.overlay->pos();
         QTest::mousePress(r.overlay.get(), Qt::LeftButton, {}, QPoint(60, 70));
@@ -350,10 +540,10 @@ private slots:
         if (odds) r.state.placeRing(2, 1534.6, 947.1);
         r.show();
         r.overlay->resize(size);
-        const QString rest = " AFTER DARK, BUT NO RING FOUND. MOVE RING PREDICTOR'S WINDOW OFF THE MAP AND READ IT AGAIN, OR TAP THE MAP TO PLACE IT.";
-        r.overlay->say("KINGS CANYON" + rest, true);
+        const QString rest = " After Dark, but no ring found. Move Ring Predictor's window off the map and read it again, or tap the map to place it.";
+        r.overlay->say("Kings Canyon" + rest, true);
         const QImage one = r.overlay->grab().toImage();
-        r.overlay->say("KINGS GARDEN" + rest, true);
+        r.overlay->say("Kings Garden" + rest, true);
         QVERIFY(r.overlay->grab().toImage() != one);                 // two names, two pictures: the first words can be read
     }
 
@@ -361,13 +551,14 @@ private slots:
         Rig r(data_);
         r.state.placeRing(2, 1534.6, 947.1);
         r.show();
-        r.overlay->setNote("MATCH 86% (HIGH). NOT CONFIRMED YET.");
-        QVERIFY(r.overlay->lines().contains("MATCH 86% (HIGH). NOT CONFIRMED YET."));
-        r.overlay->say("READING THE MAP...", false, 200);            // a message stands in front of the note
-        QVERIFY(!r.overlay->lines().contains("MATCH 86% (HIGH). NOT CONFIRMED YET."));
-        QTRY_VERIFY_WITH_TIMEOUT(r.overlay->lines().contains("MATCH 86% (HIGH). NOT CONFIRMED YET."), 3000);
+        const QString note = "Match 86% (high). Not confirmed yet.";
+        r.overlay->setNote(note);
+        QVERIFY(r.overlay->lines().contains(note));
+        r.overlay->say("Reading the map...", false, 200);            // a message stands in front of the note
+        QVERIFY(!r.overlay->lines().contains(note));
+        QTRY_VERIFY_WITH_TIMEOUT(r.overlay->lines().contains(note), 3000);
         r.overlay->setNote(QString());
-        QVERIFY(!r.all().contains("NOT CONFIRMED"));
+        QVERIFY(!r.all().contains("Not confirmed"));
     }
 
     void itCanStepOutOfTheWayOfACapture() {
@@ -408,16 +599,13 @@ private slots:
         QCOMPARE(r.overlay->isExcludedFromCapture(), confirmed);
     }
 
-    void itIsBlackWithARedFrameWhiteWordsAndNoYellow() {
+    void itIsBlackWithARedGaugeWhiteWordsAndNoYellow() {
         Rig r(data_);
         r.state.placeRing(2, 1534.6, 947.1);
         r.show();
         const QImage shot = r.overlay->grab().toImage();
         QCOMPARE(count(shot, Theme::isYellow), 0);
-        QVERIFY(reddish(shot.pixelColor(0, shot.height() / 2)));     // the frame
-        QVERIFY(reddish(shot.pixelColor(shot.width() / 2, 0)));
-        QVERIFY(reddish(shot.pixelColor(shot.width() - 1, shot.height() - 1)));
-        QCOMPARE(shot.pixelColor(shot.width() - 8, shot.height() / 2), colors().background);
+        QVERIFY(count(shot, reddish) > 500);                         // the gauge
         QVERIFY(count(shot, whitish) > 800);
         // nothing but black, white, gray and red
         int other = 0;

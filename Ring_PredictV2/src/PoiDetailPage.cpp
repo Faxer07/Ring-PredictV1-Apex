@@ -1,8 +1,9 @@
 #include "PoiDetailPage.h"
 
+#include <algorithm>
+
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QPainter>
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QStackedLayout>
@@ -18,33 +19,11 @@ namespace rp {
 
 namespace {
 
-const int kWideFrom = 1040, kSmallestPicture = 320;
-const int kMargin = 24, kGap = 12;
-const int kColumn = 760, kConsole = 800;
-
-QVBoxLayout* stacked(QWidget* w, int spacing = 0) {
-    QVBoxLayout* v = new QVBoxLayout(w);
-    v->setContentsMargins(0, 0, 0, 0);
-    v->setSpacing(spacing);
-    return v;
-}
-QScrollArea* scroller(QWidget* content) {
-    QScrollArea* area = new QScrollArea;
-    area->setWidgetResizable(true);
-    area->setFrameShape(QFrame::NoFrame);
-    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    area->setFocusPolicy(Qt::NoFocus);
-    area->setWidget(content);
-    return area;
-}
-
-// A thin line between two sections
-class Rule : public QWidget {
-public:
-    Rule() { setFixedHeight(1); }
-protected:
-    void paintEvent(QPaintEvent*) override { QPainter(this).fillRect(rect(), colors().accentInactive); }
-};
+const int kWideFrom = 1040, kSmallestPicture = 340;
+const int kMargin = 24, kGap = 16;
+const int kBetween = 28;                                     // from the map to the figures
+const int kColumn = 760, kConsole = 900, kLeastConsole = 440;
+const int kPart = 300;                                       // two cards, or two halves of one, stand side by side from this width on
 
 // A numbered spot: its badge, "43% — ENERGY BANK", and how far from the middle of the ring it is
 QWidget* spotRow(int number, const SpotLine& spot) {
@@ -52,11 +31,11 @@ QWidget* spotRow(int number, const SpotLine& spot) {
     QHBoxLayout* across = new QHBoxLayout(row);
     across->setContentsMargins(0, 0, 0, 0);
     across->setSpacing(12);
-    across->addWidget(new Badge(number, 28), 0, Qt::AlignTop);
+    across->addWidget(new Badge(number, 26), 0, Qt::AlignTop);
     QVBoxLayout* words = new QVBoxLayout;
-    words->setSpacing(2);
-    words->addWidget(makeLabel(spot.line, 18, true, Tone::Primary, true));
-    words->addWidget(makeLabel(spot.offset, 13, false, Tone::Secondary, true));
+    words->setSpacing(1);
+    words->addWidget(makeHeading(spot.line, 19, Tone::Primary, true));
+    words->addWidget(makeHeading(spot.offset, 14, Tone::Secondary, true));
     across->addLayout(words, 1);
     return row;
 }
@@ -70,6 +49,31 @@ BarChart* chart(const QString& name, const QList<Bar>& bars, const QString& unit
     return c;
 }
 
+QLabel* sentence(const QString& text) { return makeLabel(text, 15, false, Tone::Primary, true); }
+QLabel* remark(const QString& text) { return makeLabel(text, 14, false, Tone::Secondary, true); }
+
+// What stands in a card until its numbers have been measured
+void addMissing(Card* card, const QString& reason) {
+    card->inside()->addWidget(makeHeading(kNotMeasured, 22));
+    card->inside()->addWidget(remark(reason));
+}
+
+void addFigure(Card* card, const PoiCopy::Figure& f) {
+    if (f.placeholder) { addMissing(card, (QStringList{f.caption} + f.lines).join(QLatin1Char(' '))); return; }
+    card->inside()->addWidget(makeHeading(f.figure, 32));
+    card->inside()->addWidget(sentence(f.caption));
+    for (const QString& line : f.lines) card->inside()->addWidget(remark(line));
+}
+
+// Two parts beside each other where there is room, else one under the other
+QWidget* inHalves(const QList<QWidget*>& parts, int across, int down) {
+    QWidget* w = new QWidget;
+    ColumnsLayout* columns = new ColumnsLayout(w, kPart, across, down);
+    columns->setMostColumns(2);
+    for (QWidget* part : parts) columns->addWidget(part);
+    return w;
+}
+
 } // namespace
 
 PoiDetailPage::PoiDetailPage(std::shared_ptr<const DataSet> data, MapPictures* pictures, QWidget* parent) : QWidget(parent), data_(std::move(data)) {
@@ -80,59 +84,54 @@ PoiDetailPage::PoiDetailPage(std::shared_ptr<const DataSet> data, MapPictures* p
     stage_ = new QWidget;
     QVBoxLayout* stage = stacked(stage_, kGap);
     stage->addWidget(picture_);
-    stage->addWidget(makeLegend());
-    about_ = makeLabel(QString(), 13, false, Tone::Secondary, true);
+    legend_ = makeLegend();
+    stage->addWidget(legend_);
+    about_ = remark(QString());
     stage->addWidget(about_);
 
     header_ = new QWidget;
-    QVBoxLayout* head = stacked(header_, 14);
-    Button* back = new Button(QStringLiteral("BACK TO MAPS"), Button::Outlined);
+    headBox_ = new QBoxLayout(QBoxLayout::LeftToRight, header_);
+    headBox_->setContentsMargins(0, 0, 0, 0);
+    Button* back = new Button(QStringLiteral("BACK TO MAPS"), Button::Quiet);
     back->setCompact(true);
     connect(back, &Button::clicked, this, &PoiDetailPage::backRequested);
-    head->addWidget(back, 0, Qt::AlignLeft);
-    title_ = makeLabel(QString(), 40, true, Tone::Primary, true);
-    head->addWidget(title_);
+    title_ = makeHeading(QString(), 34, Tone::Primary, true);
+    headBox_->addWidget(back, 0, Qt::AlignLeft | Qt::AlignVCenter);
+    headBox_->addWidget(title_, 1);
 
     body_ = new QWidget;
-    sections_ = stacked(body_, 10);
+    sections_ = stacked(body_, kGap);
 
-    // wide: the picture's column, and beside it a column that scrolls
-    QWidget* beside = new QWidget;
-    QHBoxLayout* across = new QHBoxLayout(beside);
-    across->setContentsMargins(kMargin, 0, 0, 0);
-    across->setSpacing(0);
+    // wide: the title, and under it the picture's column beside a column that scrolls
+    QWidget* wide = new QWidget;
+    QVBoxLayout* page = stacked(wide);
+    headerBox_ = new QVBoxLayout;
+    page->addLayout(headerBox_);
+    beside_ = new QHBoxLayout;
+    beside_->setSpacing(0);
+    page->addLayout(beside_, 1);
     stageColumn_ = new QWidget;
     stageBox_ = stacked(stageColumn_);
-    stageBox_->setContentsMargins(0, kMargin, 0, kMargin);
+    stageBox_->setContentsMargins(0, 0, 0, kMargin);
     stageBox_->addStretch(1);
-    QWidget* consoleHolder = new QWidget;
-    QHBoxLayout* hold = new QHBoxLayout(consoleHolder);
-    hold->setContentsMargins(32, kMargin, kMargin, kMargin + 8);
+    QWidget* holder = new QWidget;
+    consoleHolder_ = new QHBoxLayout(holder);
     QWidget* console = new QWidget;
-    console->setMaximumWidth(kConsole);
-    consoleBox_ = stacked(console, 22);
+    consoleBox_ = stacked(console);
     consoleBox_->addStretch(1);
-    hold->addWidget(console, 100);
-    hold->addStretch(1);
-    across->addWidget(stageColumn_);
-    across->addWidget(scroller(consoleHolder), 1);
+    consoleHolder_->addWidget(console);
+    beside_->addWidget(stageColumn_);
+    beside_->addWidget(scroller(holder), 1);
 
     // narrow, or nothing to picture: one column
-    QWidget* columnHolder = new QWidget;
-    QHBoxLayout* center = new QHBoxLayout(columnHolder);
-    center->setContentsMargins(16, 20, 16, 28);
     QWidget* column = new QWidget;
-    column->setMaximumWidth(kColumn);
-    columnBox_ = stacked(column, 22);
+    columnBox_ = stacked(column, 20);
     columnBox_->addStretch(1);
-    center->addStretch(1);
-    center->addWidget(column, 100);
-    center->addStretch(1);
 
     stack_ = new QStackedLayout(this);
     stack_->setContentsMargins(0, 0, 0, 0);
-    stack_->addWidget(beside);
-    stack_->addWidget(scroller(columnHolder));
+    stack_->addWidget(wide);
+    stack_->addWidget(columnScroller(column, kColumn, 20, 28));
     fill();
     fit();
 }
@@ -166,20 +165,6 @@ bool PoiDetailPage::showPoi(const QString& map, const QString& poi) {
     return poiIndex >= 0;
 }
 
-void PoiDetailPage::addHeading(const QString& text) {
-    if (sections_->count()) {
-        sections_->addSpacing(14);
-        sections_->addWidget(new Rule);
-        sections_->addSpacing(8);
-    }
-    sections_->addWidget(makeLabel(text, 20, true));
-}
-
-void PoiDetailPage::addMissing(const QString& reason) {
-    sections_->addWidget(makeLabel(kNotMeasured, 22, true));
-    sections_->addWidget(makeLabel(reason, 13, false, Tone::Secondary, true));
-}
-
 void PoiDetailPage::fill() {
     while (QLayoutItem* item = sections_->takeAt(0)) {
         if (QWidget* w = item->widget()) { w->hide(); w->deleteLater(); }
@@ -189,87 +174,85 @@ void PoiDetailPage::fill() {
     const int poiIndex = mapIndex < 0 ? -1 : data_->maps[size_t(mapIndex)].poiIndex(poi_.toStdString());
     const PoiCopy copy = data_ ? poiCopy(*data_, mapIndex, poiIndex) : PoiCopy();
     if (!copy.exists) {
-        title_->setText(poi_.isEmpty() ? QStringLiteral("NO LOCATION CHOSEN") : QStringLiteral("%1 (on %2)").arg(poi_, map_));
-        sections_->addWidget(makeLabel(poi_.isEmpty() ? QStringLiteral("PICK A LOCATION ON THE MAPS PAGE.")
-                                                      : QStringLiteral("%1 IS NOT IN THE DATA FILES ANY MORE. GO BACK TO MAPS FOR THE LOCATIONS THAT ARE.").arg(poi_.toUpper()),
-                                       15, false, Tone::Primary, true));
+        title_->setText(poi_.isEmpty() ? QStringLiteral("No location chosen") : QStringLiteral("%1 (on %2)").arg(poi_, map_));
+        sections_->addWidget(makeLabel(poi_.isEmpty() ? QStringLiteral("Pick a location on the Maps page.")
+                                                      : QStringLiteral("%1 is not in the data files any more. Go back to Maps for the locations that are.").arg(poi_),
+                                       16, false, Tone::Primary, true));
         return;
     }
     title_->setText(copy.title);
-    const QString name = poi_.toUpper();
-    about_->setText(QStringLiteral("THE WHITE CIRCLE IS RING 2, CENTERED ON %1. THE NUMBERS MARK THE LIKELIEST SPOTS.").arg(name));
-    const QString games = QStringLiteral("OF THE GAMES");
-
-    addHeading(QStringLiteral("COMMON ENDING ZONES"));
     const Results& r = preview_->results();
+    about_->setText(QStringLiteral("The white circle is Ring 2, centered on %1.").arg(poi_) + (r.hasPrediction ? QStringLiteral(" The numbers mark the likeliest spots.") : QString()));
+    legend_->setVisible(r.hasPrediction);
+    const QString games = QStringLiteral("of the games");
+
+    Card* zones = new Card(QStringLiteral("COMMON ENDING ZONES"));
     if (!copy.zonesMissing.isEmpty()) {
-        addMissing(copy.zonesMissing);
+        addMissing(zones, copy.zonesMissing);
     } else if (r.hasPrediction) {
-        sections_->addWidget(makeLabel(copy.zonesLead, 15, false, Tone::Primary, true));
-        sections_->addSpacing(4);
-        for (int i = 0; i < r.spots.size(); i++) sections_->addWidget(spotRow(i + 1, r.spots[i]));
-        sections_->addSpacing(6);
-        sections_->addWidget(chart(QStringLiteral("zones"), r.histogram, QStringLiteral("OF THE ODDS"), QStringLiteral("Where the last ring closes, by location")));
-        sections_->addWidget(makeLabel(r.basis, 13, false, Tone::Secondary, true));
-        if (!r.warning.isEmpty())
-            sections_->addWidget(makeLabel(QStringLiteral("A RING 2 HARDLY EVER LANDS CENTERED HERE, SO THESE ODDS REST ON FEW GAMES."), 13, false, Tone::Secondary, true));
+        zones->inside()->addWidget(sentence(copy.zonesLead));
+        QWidget* spots = new QWidget;
+        QVBoxLayout* down = stacked(spots, 12);
+        for (int i = 0; i < r.spots.size(); i++) down->addWidget(spotRow(i + 1, r.spots[i]));
+        down->addStretch(1);
+        zones->inside()->addSpacing(4);
+        zones->inside()->addWidget(inHalves({spots, chart(QStringLiteral("zones"), r.histogram, QStringLiteral("of the odds"), QStringLiteral("Where the last ring closes, by location"))}, 28, 18));
+        zones->inside()->addSpacing(4);
+        zones->inside()->addWidget(makeHeading(r.basis, 13, Tone::Secondary, true));
+        if (!r.warning.isEmpty()) zones->inside()->addWidget(remark(QStringLiteral("A Ring 2 hardly ever lands centered here, so these odds rest on few games.")));
     } else if (preview_->prediction().gamesOnMap == 0) {
-        addMissing(r.warning);                                   // no recorded games and no measured shares to go by
+        addMissing(zones, r.warning);                            // no recorded games and no measured shares to go by
     } else {
-        sections_->addWidget(makeLabel(QStringLiteral("NO RECORDED GAME ON %1 ENDED WHERE A RING 2 CENTERED ON %2 CAN STILL CLOSE, SO THERE ARE NO ODDS TO SHOW.").arg(map_, name),
-                                       15, false, Tone::Primary, true));
+        zones->inside()->addWidget(sentence(QStringLiteral("No recorded game on %1 ended where a Ring 2 centered on %2 can still close, so there are no odds to show.").arg(GameState::mapInWords(map_), poi_)));
     }
 
-    const auto figure = [this](const PoiCopy::Figure& f) {
-        if (f.placeholder) { addMissing((QStringList{f.caption} + f.lines).join(QLatin1Char(' '))); return; }
-        sections_->addWidget(makeLabel(f.figure, 40, true));
-        sections_->addWidget(makeLabel(f.caption, 15, false, Tone::Primary, true));
-        for (const QString& line : f.lines) sections_->addWidget(makeLabel(line, 13, false, Tone::Secondary, true));
-    };
-
-    addHeading(QStringLiteral("APPEARANCE FREQUENCY"));
-    figure(copy.frequency);
+    Card* frequency = new Card(QStringLiteral("APPEARANCE FREQUENCY"));
+    addFigure(frequency, copy.frequency);
     if (!copy.frequencyBars.isEmpty()) {
-        sections_->addSpacing(4);
-        sections_->addWidget(chart(QStringLiteral("frequency"), copy.frequencyBars, games, QStringLiteral("Share of games that end here, beside an even split"), copy.frequencyBars.size() > 1 ? 1 : -1));
+        frequency->inside()->addSpacing(4);
+        frequency->inside()->addWidget(chart(QStringLiteral("frequency"), copy.frequencyBars, games, QStringLiteral("Share of games that end here, beside an even split"), copy.frequencyBars.size() > 1 ? 1 : -1));
     }
+    Card* pull = new Card(QStringLiteral("PULL CENTER RELATION"));
+    addFigure(pull, copy.pull);
 
-    addHeading(QStringLiteral("PULL CENTER RELATION"));
-    figure(copy.pull);
-
-    addHeading(QStringLiteral("RING TRANSITIONS"));
+    Card* transitions = new Card(QStringLiteral("RING TRANSITIONS"));
     if (!copy.transitionsMissing.isEmpty()) {
-        addMissing(copy.transitionsMissing);
+        addMissing(transitions, copy.transitionsMissing);
     } else {
-        QWidget* steps = new QWidget;
-        ColumnsLayout* columns = new ColumnsLayout(steps, 320, 28, 18);
-        columns->setMostColumns(2);
+        QList<QWidget*> steps;
         for (int i = 0; i < copy.steps.size(); i++) {
             const PoiCopy::Step& s = copy.steps[i];
             QWidget* step = new QWidget;
             QVBoxLayout* down = stacked(step, 8);
-            down->addWidget(makeLabel(s.heading, 15, true));
-            down->addWidget(makeLabel(s.lead, 13, false, Tone::Secondary, true));
+            down->addWidget(makeLabel(s.heading, 15, true, Tone::Primary, true));
+            down->addWidget(remark(s.lead));
             if (!s.bars.isEmpty()) down->addWidget(chart(QStringLiteral("step%1").arg(i + 1), s.bars, games, s.heading));
-            if (!s.note.isEmpty()) down->addWidget(makeLabel(s.note, 13, false, Tone::Secondary, true));
+            if (!s.note.isEmpty()) down->addWidget(remark(s.note));
             down->addStretch(1);
-            columns->addWidget(step);
+            steps << step;
         }
-        sections_->addSpacing(2);
-        sections_->addWidget(steps);
+        transitions->inside()->addWidget(inHalves(steps, 28, 22));
     }
+
+    for (Card* card : {zones, frequency, pull, transitions}) card->inside()->addStretch(1);      // side by side they are equally tall
+    sections_->addWidget(zones);
+    sections_->addWidget(inHalves({frequency, pull}, kGap, kGap));
+    sections_->addWidget(transitions);
 }
 
 void PoiDetailPage::fit() {
     // how big can the picture be beside the figures, all of it on screen with its legend?
+    const int inner = width() - 2 * kMargin;
+    const int header = kMargin + std::max(title_->heightForWidth(inner - 180), 40) + 18;
     int side = 0;
     if (hasPicture_ && width() >= kWideFrom) {
-        const int most = std::min(int(width() * .46), width() - kMargin - 32 - kMargin - 440);
+        const int most = std::min(int(width() * .42), inner - kBetween - kLeastConsole);
         side = most;
         for (int pass = 0; pass < 3 && side > 0; pass++) {
-            int around = 2 * kMargin;
+            int around = header + kMargin;
             for (int i = 1; i < stage_->layout()->count(); i++) {
                 const QLayoutItem* item = stage_->layout()->itemAt(i);
+                if (item->isEmpty()) continue;                   // no odds, no legend
                 around += kGap + (item->hasHeightForWidth() ? item->heightForWidth(side) : item->sizeHint().height());
             }
             side = std::min(most, height() - around);
@@ -278,6 +261,11 @@ void PoiDetailPage::fit() {
     const bool wide = side >= kSmallestPicture;
     if (wide != wide_ || !arranged_) arrange(wide);
     if (wide_) {
+        // on a very wide window all of it stands in the middle
+        const int margin = (width() - std::min(inner, side + kBetween + kConsole)) / 2;
+        headerBox_->setContentsMargins(margin, kMargin, margin, 18);
+        beside_->setContentsMargins(margin, 0, 0, 0);
+        consoleHolder_->setContentsMargins(kBetween, 0, margin, kMargin);
         stageColumn_->setFixedWidth(side);
         picture_->setFixedSize(side, side);
     }
@@ -287,10 +275,12 @@ void PoiDetailPage::fit() {
 void PoiDetailPage::arrange(bool wide) {
     wide_ = wide;
     arranged_ = true;
+    headBox_->setDirection(wide ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+    headBox_->setSpacing(wide ? 20 : 12);
     if (wide) {
+        headerBox_->addWidget(header_);
         stageBox_->insertWidget(0, stage_);
-        consoleBox_->insertWidget(0, header_);
-        consoleBox_->insertWidget(1, body_);
+        consoleBox_->insertWidget(0, body_);
     } else {
         picture_->setMinimumSize(0, 0);
         picture_->setMaximumSize(520, 520);

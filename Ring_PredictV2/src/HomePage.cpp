@@ -1,11 +1,9 @@
 #include "HomePage.h"
 
-#include <QAccessible>
 #include <QButtonGroup>
 #include <QEvent>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QPainter>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QStackedLayout>
@@ -22,24 +20,26 @@ namespace {
 
 const int kWideFrom = 1040;        // a narrower window is one scrolling column
 const int kSmallestMap = 360;      // beside the answer the map is never smaller than this; else the column again
-const int kMargin = 24, kGap = 12;
+const int kMapUnderHeader = 480;   // and a header may not press it below this
+const int kMargin = 24, kGap = 16;
+const int kBetween = 28;           // from the map to the answer
 const int kColumn = 760;           // widest the single column gets
-const int kConsole = 780;          // widest the answer's column gets: lines stay readable
+const int kConsole = 860;          // widest the answer's column gets: lines stay readable
+const int kLeastConsole = 440;
+const int kHeaderGap = 18;         // under the header
+const int kBetweenActions = 40;    // from the headline to the buttons beside it
+const int kHeadline = 44, kSmallHeadline = 34;
+const int kUnderHeadline = 4;
+const int kGauge = 164, kAlternative = 170;
 
-QVBoxLayout* stacked(QWidget* w, int spacing = 0) {
-    QVBoxLayout* v = new QVBoxLayout(w);
-    v->setContentsMargins(0, 0, 0, 0);
-    v->setSpacing(spacing);
-    return v;
-}
-QScrollArea* scroller(QWidget* content) {
-    QScrollArea* area = new QScrollArea;
-    area->setWidgetResizable(true);
-    area->setFrameShape(QFrame::NoFrame);
-    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    area->setFocusPolicy(Qt::NoFocus);
-    area->setWidget(content);
-    return area;
+const QString kHeadlineText = QStringLiteral("CALL THE LAST RING BEFORE IT CLOSES");
+
+
+// The headline as big as one line of this width allows. Where not even the smallest fits it takes two.
+QFont headlineFor(int width) {
+    for (int pixels = kHeadline; pixels >= kSmallHeadline; pixels--)
+        if (QFontMetrics(Theme::display(pixels)).horizontalAdvance(kHeadlineText) + 2 <= width) return Theme::display(pixels);
+    return Theme::display(kSmallHeadline);
 }
 
 } // namespace
@@ -51,49 +51,43 @@ HomePage::HomePage(GameState* state, MapPictures* pictures, QWidget* parent) : Q
     stageTop_ = buildStageTop();
     stageBottom_ = buildStageBottom();
     results_ = buildResults();
+    hotkeyTrouble_ = new Notice;
+    status_ = new Notice;
     warning_ = new WarningPanel;
     confirm_ = new QWidget;
     confirmSlot_ = stacked(confirm_);
     confirm_->hide();                                            // until a screenshot has been read
 
-    // wide: the map's column, and beside it a column that scrolls
-    QWidget* beside = new QWidget;
-    QHBoxLayout* across = new QHBoxLayout(beside);
-    across->setContentsMargins(kMargin, 0, 0, 0);
-    across->setSpacing(0);
+    // wide: a place for the header, and under it the map's column beside a column that scrolls
+    QWidget* wide = new QWidget;
+    QVBoxLayout* page = stacked(wide);
+    headerBox_ = new QVBoxLayout;
+    beside_ = new QHBoxLayout;
+    beside_->setSpacing(0);
+    page->addLayout(headerBox_);
+    page->addLayout(beside_, 1);
     stageColumn_ = new QWidget;
     stageBox_ = stacked(stageColumn_, kGap);
-    stageBox_->setContentsMargins(0, kMargin, 0, kMargin);
     stageBox_->addStretch(1);
-    QWidget* consoleHolder = new QWidget;
-    QHBoxLayout* hold = new QHBoxLayout(consoleHolder);
-    hold->setContentsMargins(32, kMargin, kMargin, kMargin + 8);
+    QWidget* holder = new QWidget;
+    consoleHolder_ = new QHBoxLayout(holder);
     console_ = new QWidget;
-    console_->setMaximumWidth(kConsole);
-    consoleBox_ = stacked(console_, 24);
+    consoleBox_ = stacked(console_, kGap);
     consoleBox_->addStretch(1);
-    hold->addWidget(console_, 100);
-    hold->addStretch(1);
-    consoleScroll_ = scroller(consoleHolder);
-    across->addWidget(stageColumn_);
-    across->addWidget(consoleScroll_, 1);
+    consoleHolder_->addWidget(console_);
+    consoleScroll_ = scroller(holder);
+    beside_->addWidget(stageColumn_);
+    beside_->addWidget(consoleScroll_, 1);
 
     // narrow: one column, in reading order
-    QWidget* columnHolder = new QWidget;
-    QHBoxLayout* center = new QHBoxLayout(columnHolder);
-    center->setContentsMargins(16, 20, 16, 28);
     column_ = new QWidget;
-    column_->setMaximumWidth(kColumn);
-    columnBox_ = stacked(column_, 24);
+    columnBox_ = stacked(column_, 20);
     columnBox_->addStretch(1);
-    center->addStretch(1);
-    center->addWidget(column_, 100);
-    center->addStretch(1);
-    columnScroll_ = scroller(columnHolder);
+    columnScroll_ = columnScroller(column_, kColumn, 20, 28);
 
     stack_ = new QStackedLayout(this);
     stack_->setContentsMargins(0, 0, 0, 0);
-    stack_->addWidget(beside);
+    stack_->addWidget(wide);
     stack_->addWidget(columnScroll_);
 
     connect(state_, &GameState::changed, this, &HomePage::refresh);
@@ -106,31 +100,35 @@ HomePage::HomePage(GameState* state, MapPictures* pictures, QWidget* parent) : Q
 
 QWidget* HomePage::buildHero() {
     QWidget* w = new QWidget;
-    QVBoxLayout* v = stacked(w);
-    headline_ = makeLabel(QStringLiteral("CALL THE LAST RING BEFORE IT CLOSES"), 44, true, Tone::Primary, true);
-    headline_->setMaximumWidth(560);
-    QLabel* subtext = makeLabel(QStringLiteral("UPLOAD A SCREENSHOT OF YOUR MAP, OR TAP THE MIDDLE OF YOUR NEWEST RING."), 15, false, Tone::Secondary, true);
-    subtext->setMaximumWidth(640);
+    heroBox_ = new QBoxLayout(QBoxLayout::TopToBottom, w);
+    heroBox_->setContentsMargins(0, 0, 0, 0);
+
+    QWidget* words = new QWidget;
+    QVBoxLayout* down = stacked(words, kUnderHeadline);
+    headline_ = makeHeading(kHeadlineText, kHeadline, Tone::Primary, true);
+    subtext_ = makeHeading(QStringLiteral("UPLOAD A SCREENSHOT OF YOUR MAP, OR TAP THE MIDDLE OF YOUR NEWEST RING."), 15, Tone::Secondary, true);
+    down->addWidget(headline_);
+    down->addWidget(subtext_);
+    down->addStretch(1);
+
+    actions_ = new QWidget;
+    actionsBox_ = stacked(actions_, 10);
+    buttons_ = new QWidget;
+    QHBoxLayout* row = new QHBoxLayout(buttons_);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(12);
     upload_ = new Button(QStringLiteral("UPLOAD SCREENSHOT"), Button::Filled);
     tap_ = new Button(QStringLiteral("TAP THE MAP"), Button::Outlined);
-    QHBoxLayout* row = new QHBoxLayout;
-    row->setSpacing(kGap);
     row->addWidget(upload_);
     row->addWidget(tap_);
-    row->addStretch(1);
-    status_ = new Notice;
-    status_->setContentsMargins(0, 16, 0, 0);
-    hint_ = makeLabel(QString(), 13, false, Tone::Secondary, true);
-    hint_->setContentsMargins(0, 14, 0, 0);
-    hint_->setMaximumWidth(640);
-    hint_->hide();
-    v->addWidget(headline_);
-    v->addSpacing(12);
-    v->addWidget(subtext);
-    v->addSpacing(22);
-    v->addLayout(row);
-    v->addWidget(status_);
-    v->addWidget(hint_);
+    keys_ = new KeyHints;
+    keys_->hide();
+    actionsBox_->addWidget(buttons_);
+    actionsBox_->addWidget(keys_);
+    actionsBox_->addStretch(1);
+
+    heroBox_->addWidget(words, 1);
+    heroBox_->addWidget(actions_);
     connect(upload_, &Button::clicked, this, &HomePage::uploadRequested);
     connect(tap_, &Button::clicked, this, &HomePage::tapTheMap);
     return w;
@@ -140,7 +138,7 @@ QWidget* HomePage::buildCards() {
     QWidget* w = new QWidget;
     QHBoxLayout* h = new QHBoxLayout(w);
     h->setContentsMargins(0, 0, 0, 0);
-    h->setSpacing(kGap);
+    h->setSpacing(12);
     ringGroup_ = new QButtonGroup(this);
     for (int n = 2; n <= 4; n++) {
         RingCard* card = new RingCard(n);
@@ -166,9 +164,11 @@ QWidget* HomePage::buildStageTop() {
     v->addWidget(legend_);
 
     zoom_ = new Button(QStringLiteral("ZOOM OUT"), Button::OnMap, map_);
+    zoom_->setCompact(true);
     zoom_->setFixedSize(zoom_->sizeHint());                      // wide enough for either wording
     zoom_->setText(QStringLiteral("ZOOM IN"));
     undo_ = new Button(QStringLiteral("UNDO"), Button::OnMap, map_);
+    undo_->setCompact(true);
     undo_->setFixedSize(undo_->sizeHint());
     map_->installEventFilter(this);
     connect(zoom_, &Button::clicked, map_, &MapRenderer::toggleZoom);
@@ -181,89 +181,94 @@ QWidget* HomePage::buildStageBottom() {
     QHBoxLayout* h = new QHBoxLayout(w);
     h->setContentsMargins(0, 0, 0, 0);
     h->setSpacing(16);
-    instruction_ = makeLabel(QString(), 15, false, Tone::Primary, true);
-    newGame_ = new Button(QStringLiteral("NEW GAME"), Button::Outlined);
+    instruction_ = makeHeading(QString(), 15, Tone::Primary, true);
+    newGame_ = new Button(QStringLiteral("NEW GAME"), Button::Quiet);
+    newGame_->setCompact(true);
     h->addWidget(instruction_, 1);
-    h->addWidget(newGame_, 0, Qt::AlignTop);
+    h->addWidget(newGame_, 0, Qt::AlignVCenter);
     connect(newGame_, &Button::clicked, state_, &GameState::newGame);
     return w;
 }
 
 QWidget* HomePage::buildResults() {
     QWidget* w = new QWidget;
-    QVBoxLayout* v = stacked(w);
+    QVBoxLayout* v = stacked(w, kGap);
 
-    // the best spot: its odds, as big as anything on the page gets
+    // the best spot: a ring that has closed as far as its odds, its name, and the two next best
+    answer_ = new Card;
     spotBlock_ = new QWidget;
-    QVBoxLayout* spot = stacked(spotBlock_);
-    QHBoxLayout* top = new QHBoxLayout;
-    top->setSpacing(18);
-    figure_ = makeLabel(QString(), 96, true);
-    top->addWidget(figure_);
-    top->addWidget(new Badge(1, 40), 0, Qt::AlignVCenter);
-    top->addStretch(1);
-    place_ = makeLabel(QString(), 34, true, Tone::Primary, true);
-    offset_ = makeLabel(QString(), 15, false, Tone::Primary, true);
-    spot->addLayout(top);
-    spot->addWidget(place_);
-    spot->addSpacing(8);
-    spot->addWidget(offset_);
+    QHBoxLayout* across = new QHBoxLayout(spotBlock_);
+    across->setContentsMargins(0, 0, 0, 0);
+    across->setSpacing(24);
+    gauge_ = new RingGauge(kGauge);
+    across->addWidget(gauge_, 0, Qt::AlignTop);
+    QVBoxLayout* words = new QVBoxLayout;
+    words->setSpacing(0);
+    QHBoxLayout* name = new QHBoxLayout;
+    name->setSpacing(12);
+    place_ = makeHeading(QString(), 30, Tone::Primary, true);
+    name->addWidget(new Badge(1, 30), 0, Qt::AlignVCenter);
+    name->addWidget(place_, 1);
+    offset_ = makeHeading(QString(), 16, Tone::Secondary, true);
+    words->addStretch(1);
+    words->addLayout(name);
+    words->addSpacing(2);
+    words->addWidget(offset_);
 
-    // the two next best
     alternatives_ = new QWidget;
-    QHBoxLayout* others = new QHBoxLayout(alternatives_);
-    others->setContentsMargins(0, 24, 0, 0);
-    others->setSpacing(24);
+    QVBoxLayout* next = stacked(alternatives_, 14);
+    next->setContentsMargins(0, 14, 0, 0);
+    next->addWidget(new Rule);
+    QWidget* pairOfSpots = new QWidget;
+    ColumnsLayout* others = new ColumnsLayout(pairOfSpots, kAlternative, 20, 12);
     for (int i = 0; i < 2; i++) {
         Alternative& a = alternative_[size_t(i)];
         a.box = new QWidget;
         QHBoxLayout* h = new QHBoxLayout(a.box);
         h->setContentsMargins(0, 0, 0, 0);
-        h->setSpacing(12);
-        h->addWidget(new Badge(i + 2, 28), 0, Qt::AlignTop);
-        QVBoxLayout* words = new QVBoxLayout;
-        words->setSpacing(4);
-        a.line = makeLabel(QString(), 18, true, Tone::Primary, true);
-        a.offset = makeLabel(QString(), 13, false, Tone::Secondary, true);
-        words->addWidget(a.line);
-        words->addWidget(a.offset);
-        words->addStretch(1);
-        h->addLayout(words, 1);
-        others->addWidget(a.box, 1);
+        h->setSpacing(10);
+        h->addWidget(new Badge(i + 2, 22), 0, Qt::AlignTop);
+        QVBoxLayout* lines = new QVBoxLayout;
+        lines->setSpacing(1);
+        a.line = makeHeading(QString(), 17, Tone::Primary, true);
+        a.offset = makeHeading(QString(), 13, Tone::Secondary, true);
+        lines->addWidget(a.line);
+        lines->addWidget(a.offset);
+        lines->addStretch(1);
+        h->addLayout(lines, 1);
+        others->addWidget(a.box);
     }
-    spot->addWidget(alternatives_);
-    v->addWidget(spotBlock_);
+    next->addWidget(pairOfSpots);
+    words->addWidget(alternatives_);
+    words->addStretch(1);
+    across->addLayout(words, 1);
 
     why_ = makeLabel(QString(), 15, false, Tone::Primary, true);
-    why_->setContentsMargins(0, 24, 0, 0);
-    why_->setMaximumWidth(660);
-    basis_ = makeLabel(QString(), 13, false, Tone::Secondary, true);
-    basis_->setContentsMargins(0, 10, 0, 0);
-    basis_->setMaximumWidth(700);
-    v->addWidget(why_);
-    v->addWidget(basis_);
+    basis_ = makeHeading(QString(), 13, Tone::Secondary, true);
+    answer_->inside()->setSpacing(0);
+    answer_->inside()->addWidget(spotBlock_);
+    answer_->inside()->addWidget(why_);
+    answer_->inside()->addWidget(basis_);
+    v->addWidget(answer_);
 
-    chartBlock_ = new QWidget;
-    QVBoxLayout* odds = stacked(chartBlock_, 8);
-    odds->setContentsMargins(0, 32, 0, 0);
-    odds->addWidget(makeLabel(QStringLiteral("ODDS BY LOCATION"), 13, true));
+    // the odds by location, and beside them how far the predictor can be trusted
+    QWidget* pair = new QWidget;
+    ColumnsLayout* columns = new ColumnsLayout(pair, 300, kGap, kGap);
+    columns->setMostColumns(2);
+    odds_ = new Card(QStringLiteral("ODDS BY LOCATION"));
     chart_ = new BarChart;
-    odds->addWidget(chart_);
-    v->addWidget(chartBlock_);
-
-    accuracyBlock_ = new QWidget;
-    QVBoxLayout* record = stacked(accuracyBlock_);
-    record->setContentsMargins(0, 36, 0, 0);
-    accuracyTitle_ = makeLabel(QString(), 24, true, Tone::Primary, true);
-    meters_ = new MeterRow;
+    odds_->inside()->addWidget(chart_);
+    accuracy_ = new Card;
+    meters_ = new MeterList;
     accuracyNote_ = makeLabel(QString(), 13, false, Tone::Secondary, true);
-    accuracyNote_->setMaximumWidth(700);
-    record->addWidget(accuracyTitle_);
-    record->addSpacing(18);
-    record->addWidget(meters_);
-    record->addSpacing(14);
-    record->addWidget(accuracyNote_);
-    v->addWidget(accuracyBlock_);
+    accuracy_->inside()->setSpacing(14);
+    accuracy_->inside()->addWidget(meters_);
+    accuracy_->inside()->addWidget(accuracyNote_);
+    for (Card* card : {odds_, accuracy_}) {
+        card->inside()->addStretch(1);                           // side by side they are equally tall
+        columns->addWidget(card);
+    }
+    v->addWidget(pair);
     return w;
 }
 
@@ -299,45 +304,88 @@ void HomePage::resizeEvent(QResizeEvent* e) {
 }
 
 void HomePage::fit() {
-    // how big can the map be beside the answer, all of it on screen with its buttons and legend?
+    // the answer's column is never narrower than the three ring cards side by side
+    const int leastConsole = std::max(kLeastConsole, cards_->minimumSizeHint().width() + consoleScroll_->verticalScrollBar()->sizeHint().width());
+    const int most = std::min(int(width() * .56), width() - 2 * kMargin - kBetween - leastConsole);
+    // how big the map can be under something of this height, all of it on screen with its buttons and legend
+    const auto mapUnder = [&](int top) {
+        int side = most;
+        for (int pass = 0; pass < 3 && side > 0; pass++) {
+            const int around = mapButtons_->sizeHint().height() + legend_->heightForWidth(side) + stageBottom_->heightForWidth(side) + 3 * kGap + kMargin;
+            side = std::min(most, height() - top - around);
+        }
+        return side;
+    };
+    // the header: the headline on one line, and the buttons and hotkeys beside it on theirs
+    const int beside = std::max(buttons_->sizeHint().width(), keys_->isHidden() ? 0 : keys_->sizeHint().width());
+    const int left = std::min(width() - 2 * kMargin, most + kBetween + kConsole) - kBetweenActions - beside;
+    const QFont across = headlineFor(left);
+    const int words = QFontMetrics(across).height() + kUnderHeadline + subtext_->heightForWidth(std::max(1, left));
+    const int header = kMargin + std::max(words, actions_->sizeHint().height()) + kHeaderGap;
+
+    Layout layout = Layout::Column;
     int side = 0;
     if (width() >= kWideFrom) {
-        const int most = std::min(int(width() * .56), width() - kMargin - 32 - kMargin - 440);
-        side = most;
-        for (int pass = 0; pass < 3 && side > 0; pass++) {
-            const int around = mapButtons_->sizeHint().height() + legend_->heightForWidth(side) + stageBottom_->heightForWidth(side) + 3 * kGap + 2 * kMargin;
-            side = std::min(most, height() - around);
+        side = mapUnder(kMargin);
+        if (side >= kSmallestMap) layout = Layout::Beside;
+        if (QFontMetrics(across).horizontalAdvance(kHeadlineText) <= left && mapUnder(header) >= kMapUnderHeader) {
+            layout = Layout::Header;
+            side = mapUnder(header);
         }
     }
-    const bool wide = side >= kSmallestMap;
-    if (wide != wide_ || !arranged_) arrange(wide);
-    if (wide_) {
+    if (layout != layout_ || !arranged_) arrange(layout);
+
+    int forHeadline = left;
+    if (layout_ != Layout::Column) {
+        // on a very wide window all of it stands in the middle
+        const int content = std::min(width() - 2 * kMargin, side + kBetween + kConsole), margin = (width() - content) / 2;
+        const bool under = layout_ == Layout::Header;
+        headerBox_->setContentsMargins(under ? margin : 0, under ? kMargin : 0, under ? margin : 0, under ? kHeaderGap : 0);
+        beside_->setContentsMargins(margin, 0, 0, 0);
+        stageBox_->setContentsMargins(0, under ? 0 : kMargin, 0, kMargin);
+        consoleHolder_->setContentsMargins(kBetween, under ? 0 : kMargin, margin, kMargin);
         stageColumn_->setFixedWidth(side);
         map_->setFixedSize(side, side);
+        if (!under) forHeadline = content - side - kBetween - consoleScroll_->verticalScrollBar()->sizeHint().width();
+    } else {
+        forHeadline = std::min(kColumn, width() - 32) - columnScroll_->verticalScrollBar()->sizeHint().width();
     }
-    const QFont headline = Theme::font(width() < 640 ? 34 : 44, true);
+    // the ring cards are as tall as the two rows of maps they stand beside
+    cards_->setMinimumHeight(layout_ == Layout::Column ? 0 : mapButtons_->sizeHint().height());
+    const QFont headline = headlineFor(forHeadline);
     if (headline_->font() != headline) headline_->setFont(headline);
     placeMapControls();
 }
 
-void HomePage::arrange(bool wide) {
-    wide_ = wide;
+void HomePage::arrange(Layout layout) {
+    layout_ = layout;
     arranged_ = true;
-    QList<QWidget*> shown;
+    const bool wide = layout != Layout::Column, across = layout == Layout::Header;
+
+    heroBox_->setDirection(across ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+    heroBox_->setSpacing(across ? kBetweenActions : 18);
+    const Qt::Alignment edge = across ? Qt::AlignRight : Qt::AlignLeft;
+    actionsBox_->setAlignment(buttons_, edge);
+    actionsBox_->setAlignment(keys_, across ? edge : Qt::Alignment());
+
+    const QList<QWidget*> notices{hotkeyTrouble_, status_};
+    QList<QWidget*> order;
+    QVBoxLayout* into = wide ? consoleBox_ : columnBox_;
     if (wide) {
         stageBox_->insertWidget(0, stageTop_);
         stageBox_->insertWidget(1, stageBottom_);
-        int i = 0;
-        for (QWidget* w : {hero_, cards_, confirm_, static_cast<QWidget*>(warning_), results_}) consoleBox_->insertWidget(i++, w);
+        if (across) headerBox_->addWidget(hero_);
+        else order << hero_;
+        order << notices << cards_ << confirm_ << warning_ << results_;
     } else {
         stageColumn_->setMinimumWidth(0);
         stageColumn_->setMaximumWidth(QWIDGETSIZE_MAX);
         map_->setMinimumSize(0, 0);
         map_->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-        int i = 0;
-        for (QWidget* w : {hero_, cards_, confirm_, stageTop_, static_cast<QWidget*>(warning_), stageBottom_, results_}) columnBox_->insertWidget(i++, w);
+        order << hero_ << notices << cards_ << confirm_ << stageTop_ << warning_ << stageBottom_ << results_;
     }
-    // moving a block to another parent hides it; the warning and the screenshot card decide for themselves
+    for (int i = 0; i < order.size(); i++) into->insertWidget(i, order[i]);
+    // moving a block to another parent hides it; the notices, the warning and the screenshot card decide for themselves
     for (QWidget* w : {hero_, cards_, stageTop_, stageBottom_, results_}) w->show();
     map_->setWheelZooms(wide);                                   // in the column the wheel scrolls the page
     stack_->setCurrentIndex(wide ? 0 : 1);
@@ -351,7 +399,7 @@ bool HomePage::eventFilter(QObject* watched, QEvent* e) {
 }
 
 void HomePage::placeMapControls() {
-    const int inset = 20;
+    const int inset = 16;
     zoom_->move(inset, map_->height() - inset - zoom_->height());
     undo_->move(map_->width() - inset - undo_->width(), map_->height() - inset - undo_->height());
     QList<QRectF> covered;
@@ -413,7 +461,7 @@ void HomePage::refresh() {
     spotBlock_->setVisible(odds);
     if (odds) {
         const SpotLine& best = r.spots.first();
-        figure_->setText(best.percent);
+        gauge_->setShare(best.p, best.percent);
         place_->setText(best.location);
         offset_->setText(best.offset);
         QStringList said{QStringLiteral("Spot 1: %1, %2, %3").arg(best.percent, best.location, best.offset)};
@@ -431,13 +479,16 @@ void HomePage::refresh() {
         spotBlock_->setAccessibleName(said.join(QStringLiteral(". ")));
     }
     why_->setText(r.explanation);
+    why_->setContentsMargins(0, odds ? 16 : 0, 0, 0);
     why_->setVisible(!r.explanation.isEmpty());
     basis_->setText(r.basis);
+    basis_->setContentsMargins(0, 8, 0, 0);
     basis_->setVisible(!r.basis.isEmpty());
+    answer_->setVisible(odds || !r.explanation.isEmpty());
     chart_->setBars(odds ? r.histogram : QList<Bar>());
-    chartBlock_->setVisible(odds && !r.histogram.isEmpty());
-    accuracyBlock_->setVisible(!none);
-    accuracyTitle_->setText(r.accuracyHeading);
+    odds_->setVisible(odds && !r.histogram.isEmpty());
+    accuracy_->setVisible(!none);
+    accuracy_->setHeading(r.accuracyHeading);
     meters_->setMeters(r.accuracy, 2);                           // the third figure is the one to beat: guessing the middle
     meters_->setVisible(!r.accuracy.isEmpty());
     accuracyNote_->setText(r.accuracyNote);
@@ -445,20 +496,22 @@ void HomePage::refresh() {
 
 void HomePage::tapTheMap() {
     const bool keys = window()->testAttribute(Qt::WA_KeyboardFocusChange);
-    if (!wide_) columnScroll_->ensureWidgetVisible(map_, 0, 24);
+    if (!isWide()) columnScroll_->ensureWidgetVisible(map_, 0, 24);
     map_->setFocus(keys ? Qt::ShortcutFocusReason : Qt::OtherFocusReason);
     map_->pulse();
 }
 
-// ---- The line under the two buttons
+// ---- What the page has to say
 
 QString HomePage::status() const { return status_->text(); }
 
 void HomePage::setStatus(const QString& text, bool problem) { status_->say(text, problem); }
 
-void HomePage::setHotkeyHint(const QString& hint) {
-    hint_->setText(hint);
-    hint_->setVisible(!hint.isEmpty());
+void HomePage::setHotkeyHints(const QString& lead, const QList<KeyHint>& hints, const QString& trouble) {
+    keys_->setHints(lead, hints);
+    keys_->setVisible(!hints.isEmpty());
+    hotkeyTrouble_->say(trouble, true);
+    fit();                                                       // the header is as wide as the hints
 }
 
 void HomePage::setBusy(bool busy) { upload_->setEnabled(!busy); }

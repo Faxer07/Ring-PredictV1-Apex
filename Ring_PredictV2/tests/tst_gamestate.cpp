@@ -159,7 +159,8 @@ private slots:
         QVERIFY2(QRegularExpression("^\\d{1,3}% — .+$").match(r.spots[1].line).hasMatch(), qPrintable(r.spots[1].line));
         QVERIFY2(QRegularExpression("^BASED ON THE [\\d,]+ RECORDED GAMES THAT ENDED WHERE THIS RING CAN STILL CLOSE, OUT OF 4,022 ON E-DISTRICT$").match(r.basis).hasMatch(), qPrintable(r.basis));
         QCOMPARE(r.accuracyHeading, QString("HOW OFTEN IT'S RIGHT FROM RING 2 ON E-DISTRICT"));
-        QVERIFY2(r.explanation.contains("PULL CENTER"), qPrintable(r.explanation));
+        QVERIFY2(r.explanation.contains("pull center"), qPrintable(r.explanation));
+        QVERIFY2(QRegularExpression("^The middle of Ring 2 is (only )?[\\d,]+ m from the pull center \\(the cross\\)").match(r.explanation).hasMatch(), qPrintable(r.explanation));
         QVERIFY(r.warning.isEmpty());
     }
     void theBasisCountsGamesInReachWithThousandsSeparators() {
@@ -179,10 +180,11 @@ private slots:
         QVERIFY(!r.accuracyPlaceholder);
         QCOMPARE(int(r.accuracy.size()), 3);
         QCOMPARE(r.accuracy[0].percent, QString("60%"));
-        QCOMPARE(r.accuracy[0].label, QString("SPOT 1"));
+        QCOMPARE(r.accuracy[0].label, QString("Spot 1"));
         QCOMPARE(r.accuracy[1].percent, QString("92%"));
-        QCOMPARE(r.accuracy[2].label, QString("JUST GUESSING THE MIDDLE OF RING 2"));
-        QVERIFY(r.accuracyNote.contains("4,022"));
+        QCOMPARE(r.accuracy[1].label, QString("Any of the three spots"));
+        QCOMPARE(r.accuracy[2].label, QString("Just guessing the middle of Ring 2"));
+        QCOMPARE(r.accuracyNote, QString("Tested on 4,022 recorded games, predicting each one from the others. Right means the last ring was centered within 100 m of the spot."));
     }
     void histogramListsLocationsBiggestFirstAndAddsUp() {
         GameState s(shippedData());
@@ -191,8 +193,9 @@ private slots:
         double sum = 0;
         for (int i = 0; i < r.histogram.size(); i++) {
             sum += r.histogram[i].share;
-            QCOMPARE(r.histogram[i].label, r.histogram[i].label.toUpper());
-            if (i && r.histogram[i].label != "ELSEWHERE") QVERIFY(r.histogram[i - 1].share >= r.histogram[i].share);
+            // names as the map writes them
+            QVERIFY2(r.histogram[i].label == "Elsewhere" || shippedData()->maps[0].poiIndex(r.histogram[i].label.toStdString()) >= 0, qPrintable(r.histogram[i].label));
+            if (i && r.histogram[i].label != "Elsewhere") QVERIFY(r.histogram[i - 1].share >= r.histogram[i].share);
         }
         QVERIFY(std::abs(sum - 1.0) < 0.01);
     }
@@ -207,7 +210,25 @@ private slots:
             QVERIFY2(bar.percent != "0%", qPrintable(bar.label));
             sum += bar.share;
         }
-        QVERIFY(std::abs(sum - 1.0) < 0.01);                             // what was left out is counted under ELSEWHERE
+        QVERIFY(std::abs(sum - 1.0) < 0.01);                             // what was left out is counted under Elsewhere
+    }
+    void theRingCardsCaptionsAreShortSentences() {
+        GameState s(shippedData());
+        QCOMPARE(s.ringCaption(2), QString("Right 60% of the time"));
+        const Poi& bank = shippedData()->maps[0].pois[size_t(shippedData()->maps[0].poiIndex("Energy Bank"))];
+        s.placeRing(2, bank.x, bank.y);
+        QCOMPARE(s.ringCaption(2), QString("Placed at Energy Bank"));
+        s.placeRing(2, 30, 30);                                          // off every location
+        QVERIFY2(QRegularExpression("^Placed (beside [A-Z]|between [A-Z].* and [A-Z])").match(s.ringCaption(2)).hasMatch(), qPrintable(s.ringCaption(2)));
+    }
+    // Map names are capitals on buttons and headings, and words like any other name inside a sentence
+    void aMapsNameIsWrittenAsANameInsideASentence() {
+        QCOMPARE(GameState::mapInWords("E-DISTRICT"), QString("E-District"));
+        QCOMPARE(GameState::mapInWords("WORLD'S EDGE"), QString("World's Edge"));
+        QCOMPARE(GameState::mapInWords("BROKEN MOON"), QString("Broken Moon"));
+        QCOMPARE(GameState::mapInWords("OLYMPUS"), QString("Olympus"));
+        QCOMPARE(GameState::mapInWords("King's Canyon at Night"), QString("King's Canyon at Night"));   // already written as one
+        QCOMPARE(GameState::mapInWords(""), QString());
     }
     void aRingWhereNothingEverEndedSaysSoInsteadOfGuessing() {
         GameState s(shippedData());

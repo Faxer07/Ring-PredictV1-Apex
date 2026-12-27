@@ -19,14 +19,14 @@ struct PoiCopy {
 
     // One big figure with what it means under it
     struct Figure {
-        QString figure;                // "16.7%", "210 M", or kNotMeasured
+        QString figure;                // "16.7%", "210 m", or kNotMeasured
         QString caption;
         QStringList lines;             // further sentences, in order
         bool placeholder = false;
     };
 
     // COMMON ENDING ZONES: the page runs the predictor for a Ring 2 centered on the location and shows its answer
-    QString zonesLead;                 // "WHERE THE LAST RING CLOSES WHEN RING 2 IS CENTERED ON ENERGY BANK:"
+    QString zonesLead;                 // "Where the last ring closes when Ring 2 is centered on Energy Bank:"
     QString zonesMissing;              // set instead when the location has no point on the map
 
     Figure frequency;                  // APPEARANCE FREQUENCY
@@ -36,10 +36,10 @@ struct PoiCopy {
 
     // RING TRANSITIONS
     struct Step {
-        QString heading;               // "FROM RING 3 TO RING 4"
-        QString lead;                  // "IN THE 312 RECORDED GAMES WITH RING 3 CENTERED ON VIBE ISLE, RING 4 WAS CENTERED ON:"
+        QString heading;               // "From Ring 3 to Ring 4"
+        QString lead;                  // "In the 312 recorded games with Ring 3 centered on Vibe Isle, Ring 4 was centered on:"
         QList<Bar> bars;               // empty when no recorded game had that ring here
-        QString note;                  // "RING 4 STAYED ON VIBE ISLE IN 68% OF THEM. THE CENTER MOVED 80 M ON AVERAGE."
+        QString note;                  // "Ring 4 stayed on Vibe Isle in 68% of them. The center moved 80 m on average."
     };
     QList<Step> steps;
     QString transitionsMissing;        // set instead of steps when there is nothing to count from

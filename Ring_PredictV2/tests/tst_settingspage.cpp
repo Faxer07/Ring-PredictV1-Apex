@@ -6,6 +6,7 @@
 #include <QLabel>
 #include <QTemporaryDir>
 
+#include "Crowded.h"
 #include "DataModels.h"
 #include "HotkeyManager.h"
 #include "SettingsManager.h"
@@ -45,6 +46,8 @@ QString fileText(const QString& path) {
     QFile f(path);
     return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
 }
+// Nested layouts settle over a few rounds of events
+void settle() { for (int i = 0; i < 12; i++) QApplication::processEvents(); }
 int yellow(const QImage& image) {
     int n = 0;
     for (int y = 0; y < image.height(); y++) for (int x = 0; x < image.width(); x++) n += Theme::isYellow(image.pixelColor(x, y));
@@ -74,6 +77,7 @@ struct Rig {
         page->show();
         [&] { QVERIFY(QTest::qWaitForWindowExposed(page.get())); }();
     }
+    QRect at(const QWidget* w) const { return {w->mapTo(page.get(), QPoint()), w->size()}; }
     HotkeyField* capture() const { return page->field(HotkeyAction::Capture); }
     HotkeyField* overlay() const { return page->field(HotkeyAction::Overlay); }
     QString config() const { return fileText(dir.filePath("config.json")); }
@@ -109,10 +113,113 @@ private slots:
         QCOMPARE(r.capture()->text(), QString("ALT+Z"));
         QCOMPARE(r.overlay()->text(), QString("ALT+Y"));
         QVERIFY(!r.capture()->isRecording());
-        // each field stands right of its label
+        // each field stands right of its label, on the same row
         QLabel* label = withText<QLabel>(r.page.get(), "Capture Hotkey:");
-        QVERIFY(r.capture()->mapTo(r.page.get(), QPoint()).x() > label->mapTo(r.page.get(), QPoint()).x());
-        QVERIFY(std::abs(r.capture()->mapTo(r.page.get(), QPoint()).y() + r.capture()->height() / 2 - label->mapTo(r.page.get(), QPoint()).y() - label->height() / 2) <= 6);
+        const QRect field = r.at(r.capture());
+        QVERIFY(field.x() > r.at(label).right());
+        QVERIFY(field.top() < r.at(label).center().y() && r.at(label).center().y() < field.bottom());
+    }
+
+    void theSettingsStandInThreeCards() {
+        Rig r;
+        const auto cards = [&] {
+            QMap<QString, QRect> out;
+            for (Card* c : r.page->findChildren<Card*>()) if (c->isVisible()) out[c->heading()] = r.at(c);
+            return out;
+        };
+        r.page->resize(1440, 860);
+        settle();
+        auto at = cards();
+        QCOMPARE(at.keys(), (QStringList{"DATA", "HOTKEYS", "OVERLAY"}));
+        QCOMPARE(at["HOTKEYS"].top(), at["OVERLAY"].top());              // two side by side, equally tall
+        QCOMPARE(at["HOTKEYS"].height(), at["OVERLAY"].height());
+        QVERIFY(at["OVERLAY"].left() > at["HOTKEYS"].right());
+        QVERIFY(at["DATA"].top() > at["HOTKEYS"].bottom());              // and the third across under them
+        QCOMPARE(at["DATA"].left(), at["HOTKEYS"].left());
+        QCOMPARE(at["DATA"].right(), at["OVERLAY"].right());
+        QVERIFY2(at["DATA"].bottom() < 860, qPrintable(QString::number(at["DATA"].bottom())));       // all of it without scrolling
+
+        r.page->resize(800, 860);                                        // one under the other where there is no room
+        settle();
+        at = cards();
+        QCOMPARE(at["OVERLAY"].left(), at["HOTKEYS"].left());
+        QVERIFY(at["OVERLAY"].top() > at["HOTKEYS"].bottom());
+        QVERIFY(at["DATA"].top() > at["OVERLAY"].bottom());
+    }
+
+    void theControlsStandUnderEachOtherAtTheRightEdge() {
+        Rig r;
+        r.page->resize(1440, 860);
+        settle();
+        QCOMPARE(r.at(r.capture()).right(), r.at(r.overlay()).right());
+        QCOMPARE(r.at(withText<QAbstractButton>(r.page.get(), "Reset to Defaults")).right(), r.at(r.capture()).right());
+        QCOMPARE(r.at(withText<QAbstractButton>(r.page.get(), "Move or Resize Overlay")).right(), r.at(withText<QLabel>(r.page.get(), "70%")).right());
+    }
+
+    void whatEachSettingDoesIsSaidUnderItsName() {
+        Rig r;
+        settle();
+        const QList<QPair<QWidget*, QString>> said{
+            {withText<QLabel>(r.page.get(), "Capture Hotkey:"), "Reads the map off your screen while you play."},
+            {withText<QLabel>(r.page.get(), "Overlay Hotkey:"), "Shows or hides the overlay."},
+            {withText<QAbstractButton>(r.page.get(), "Enable Overlay"), "Shows the odds on top of the game. Clicks and keys go straight through it to the game."},
+            {withText<QLabel>(r.page.get(), "Position and size"), "Drag the overlay or its corner, then press Done on it."}};
+        for (const auto& [name, words] : said) {
+            QLabel* under = withText<QLabel>(r.page.get(), words);
+            QVERIFY2(name && under && under->isVisible(), qPrintable(words));
+            QCOMPARE(r.at(under).left(), r.at(name).left());
+            QVERIFY2(r.at(under).top() >= r.at(name).bottom() && r.at(under).top() - r.at(name).bottom() <= 6, qPrintable(words));
+        }
+    }
+
+    void aFieldIsGrayAtRestAndRedWhileItWaits() {
+        Rig r;
+        settle();
+        const auto shot = [&](const HotkeyField* f) { return r.page->grab(r.at(f)).toImage(); };
+        QTest::mouseMove(r.page.get(), QPoint(3, 3));
+        QImage rest = shot(r.capture());
+        const QPoint left(0, rest.height() / 2);
+        QCOMPARE(rest.pixelColor(0, 0), colors().surface);               // round corners
+        QCOMPARE(rest.pixelColor(left), colors().outline);
+        QCOMPARE(rest.pixelColor(left + QPoint(3, 0)), colors().raised);
+        for (int y = 0; y < rest.height(); y++) for (int x = 0; x < rest.width(); x++) {
+            const QColor c = rest.pixelColor(x, y);
+            QVERIFY2(std::abs(c.red() - c.green()) < 12 && std::abs(c.red() - c.blue()) < 12, qPrintable(QString("%1,%2 %3").arg(x).arg(y).arg(c.name())));
+        }
+        QTest::mouseClick(r.capture(), Qt::LeftButton);
+        QCOMPARE(shot(r.capture()).pixelColor(left), colors().accent);
+        QCOMPARE(shot(r.overlay()).pixelColor(left), colors().outline);  // only the one that waits
+        QTest::keyClick(r.capture(), Qt::Key_Escape);
+        QCOMPARE(shot(r.capture()).pixelColor(left), colors().outline);
+    }
+
+    void nothingOnThePageIsCutOrCoveredAtAnySize() {
+        Rig r({"ALT+Z", "ALT+Y"}, false);                                // two errors and the longest notes
+        const auto look = [&](const char* what) {
+            for (const QSize& size : {QSize(760, 504), QSize(900, 700), QSize(1060, 740), QSize(1280, 656), QSize(1440, 796), QSize(1920, 950), QSize(2560, 1300)}) {
+                r.page->resize(size);
+                settle();
+                const QString found = crowded::trouble(r.page.get());
+                QVERIFY2(found.isEmpty(), qPrintable(QString("%1, %2x%3: %4").arg(what).arg(size.width()).arg(size.height()).arg(found)));
+            }
+        };
+        look("at the start");
+        if (QTest::currentTestFailed()) return;
+        r.settings->setOverlayOpacity(5);                                // hard to see
+        QTest::mouseClick(withText<QAbstractButton>(r.page.get(), "Reset Data to Defaults"), Qt::LeftButton);
+        QFile maps(r.store->dataDir() + "/maps.json");
+        QVERIFY(maps.open(QIODevice::WriteOnly));
+        maps.close();
+        QVERIFY(!r.store->load());
+        QVERIFY(QFile::remove(r.dir.filePath("config.json")));
+        QVERIFY(QDir().mkpath(r.dir.filePath("config.json") + "/in the way"));
+        QTest::mouseClick(withText<QAbstractButton>(r.page.get(), "Enable Overlay"), Qt::LeftButton);
+        QVERIFY(r.page->saveNotice()->isVisible() && r.page->dataNotice()->isVisible() && r.page->hotkeyNotice()->isVisible());
+        look("with every notice");
+        if (QTest::currentTestFailed()) return;
+        r.page->setOverlayAdjusting(true);
+        QTest::mouseClick(r.capture(), Qt::LeftButton);
+        look("waiting for a hotkey while the overlay is moved");
     }
 
     void clickingAFieldRecordsTheNextCombination() {

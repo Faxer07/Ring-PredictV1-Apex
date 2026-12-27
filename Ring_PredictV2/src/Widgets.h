@@ -1,5 +1,6 @@
-// The app's own controls. They paint themselves from the theme's eight colors, so one look runs through every
-// page: squares for controls, red for what can be pressed or is selected, white and gray for what is read.
+// The app's own controls. They paint themselves from the theme's colors, so one look runs through every page: gray
+// cards on black, red for the main action, for what is selected and for where a ring ends, white and gray for what
+// is read.
 #pragma once
 
 #include <QAbstractButton>
@@ -12,23 +13,53 @@
 #include <QWidget>
 
 #include "GameState.h"
+#include "Theme.h"
 
 class QPainter;
+class QScrollArea;
+class QVBoxLayout;
 
 namespace rp {
 
-enum class Tone { Primary, Secondary, OnAccent };
-// A line or paragraph of text in Cousine at a size in pixels
+// A layout that stacks what it is given inside a widget, without margins
+QVBoxLayout* stacked(QWidget* inside, int spacing = 0);
+// An area that scrolls a page up and down and is never wider than its place
+QScrollArea* scroller(QWidget* content);
+
+// The same for a page that is one column: as wide as there is room for, up to a limit, and in the middle from there on
+QScrollArea* columnScroller(QWidget* column, int widest, int above, int below);
+// Makes a widget a page of one column: its title, a gray line under it, and room for what follows
+QVBoxLayout* startPage(QWidget* page, const QString& title, const QString& says);
+
+enum class Tone { Primary, Secondary };
+// A line or paragraph of text at a size in pixels: sentences, and names as they are written
 QLabel* makeLabel(const QString& text, double pixels, bool bold = false, Tone tone = Tone::Primary, bool wrap = false);
+// The same in the narrower, heavier cut: headlines, headings, and lines in capitals
+QLabel* makeHeading(const QString& text, double pixels, Tone tone = Tone::Primary, bool wrap = false);
 
 // True when the widget has the keyboard and the keyboard is what moved it there (Tab, a shortcut), which is when
 // a frame around it helps. A click does not ask for one.
 bool showsKeyboardFocus(const QWidget* widget);
-void paintFocusFrame(QPainter& painter, const QRectF& rect);
-// A red square with a black number: the rank of a spot
+void paintFocusFrame(QPainter& painter, const QRectF& rect, double radius = kControlRadius);
+// A panel with rounded corners. The line around it lies on whole pixels, so its straight parts are sharp.
+void paintPanel(QPainter& painter, const QRectF& rect, double radius, const QColor& fill, const QColor& edge = QColor(), double line = 1);
+// One line of text whose capitals stand in the middle of the rectangle's height. In a line box as tall as the font
+// they would stand a little low.
+void paintLine(QPainter& painter, const QRectF& rect, const QString& text, Qt::Alignment across = Qt::AlignHCenter);
+// A bar that starts square and ends rounded: the round end is where its value is read
+void paintBar(QPainter& painter, const QRectF& rect, const QColor& color);
+// A red tile with a white number: the rank of a spot
 void paintBadge(QPainter& painter, const QRectF& rect, const QString& number);
+// A ring that is filled clockwise from the top as far as the share, 0 to 1, with a figure in its middle
+void paintGauge(QPainter& painter, const QRectF& rect, double share, const QString& figure);
+// The corner that points down on something closed and up on something open
+void paintChevron(QPainter& painter, const QPointF& middle, double width, bool up, const QColor& color);
+// A picture at a size on the page, with round corners. `ratio` is the screen's pixels for each of the page's.
+QPixmap roundedPicture(const QImage& picture, const QSize& size, double ratio, double radius = kControlRadius);
 // A color laid over another at a strength from 0 to 1
 QColor blend(const QColor& top, double strength, const QColor& under);
+// The part of a meter that is not filled
+QColor trackColor();
 
 // Lays widgets out like words: side by side, on to the next line when the row is full
 class FlowLayout : public QLayout {
@@ -88,11 +119,11 @@ class Button : public QAbstractButton {
     Q_OBJECT
 public:
     enum Style {
-        Filled,        // the main action: red, black letters
-        Outlined,      // an action beside it: a red line around white letters
-        Choice,        // one of several, such as a map: filled when chosen
-        Nav,           // a page's name in the red navigation bar; the open page is black
-        NavAction,     // a button in the red navigation bar
+        Filled,        // the main action: red, white letters
+        Outlined,      // the action beside it: a red line around white letters
+        Quiet,         // everything else that can be pressed: gray
+        Choice,        // one of several, such as a map: a gray line, filled red when chosen
+        Nav,           // a page's name in the navigation bar; the open page has a red mark under it
         OnMap,         // a button lying on the map
     };
     explicit Button(const QString& text, Style style = Outlined, QWidget* parent = nullptr);
@@ -114,7 +145,8 @@ private:
     bool compact_ = false;
 };
 
-// RING 2, RING 3 or RING 4: concentric circles with this ring's circle drawn strong, and a line of small print
+// RING 2, RING 3 or RING 4: concentric circles with this ring's circle in red, and small print beside them. The
+// circles get a middle once the player has put the ring on the map.
 class RingCard : public QAbstractButton {
     Q_OBJECT
 public:
@@ -144,7 +176,7 @@ private:
     bool placed_ = false;
 };
 
-// A sentence on red. Hidden whenever it has nothing to say.
+// A sentence in a red frame, with a warning sign. Hidden whenever it has nothing to say.
 class WarningPanel : public QWidget {
     Q_OBJECT
 public:
@@ -159,8 +191,8 @@ private:
     QLabel* label_;
 };
 
-// A line that reports back: what was done, or, with a red bar in front, what went wrong. Hidden while it has
-// nothing to say. Its top margin, if it is given one, lies above the bar.
+// A line that reports back: what was done, or, with a red line in front, what went wrong. Hidden while it has
+// nothing to say. Its top margin, if it is given one, lies above the red line.
 class Notice : public QWidget {
     Q_OBJECT
 public:
@@ -178,6 +210,82 @@ private:
     bool problem_ = false;
 };
 
+// What belongs together on a page: a gray panel with rounded corners, a heading if it needs one, and what is put
+// inside it
+class Card : public QWidget {
+    Q_OBJECT
+public:
+    explicit Card(const QString& heading = QString(), QWidget* parent = nullptr);
+    QVBoxLayout* inside() const { return inside_; }
+    QString heading() const;
+    void setHeading(const QString& heading);                           // none leaves no gap
+    void setAsking(bool on);                                           // a red frame: this card waits for an answer
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+
+private:
+    QLabel* heading_;
+    QVBoxLayout* inside_;
+    bool asking_ = false;
+};
+
+// A thin line between two parts of a card or a page
+class Rule : public QWidget {
+    Q_OBJECT
+public:
+    explicit Rule(QWidget* parent = nullptr);
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+};
+
+// A ring that closes with the odds: red as far around as the share, the figure in the middle
+class RingGauge : public QWidget {
+    Q_OBJECT
+public:
+    explicit RingGauge(int side, QWidget* parent = nullptr);
+    void setShare(double share, const QString& figure);
+    QString text() const { return figure_; }
+    QRectF lineRect() const;           // the circle that runs through the middle of the ring's line
+    double thickness() const;
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+
+private:
+    double share_ = 0;
+    QString figure_;
+};
+
+// A hotkey and what it does
+struct KeyHint {
+    QString keys, does;
+};
+// Hotkeys drawn as keys, each with what it does: side by side, or one under the other where there is no room
+class KeyHints : public QWidget {
+    Q_OBJECT
+public:
+    explicit KeyHints(QWidget* parent = nullptr);
+    void setHints(const QString& lead, const QList<KeyHint>& hints);   // the lead says when: "In a match"
+    int count() const { return int(hints_.size()); }
+    QRectF keyRect(int index) const;
+
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int width) const override;
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override;
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+
+private:
+    struct Place { QRectF key, text; };
+    QList<Place> places(int width, int* height = nullptr) const;
+    QString lead_;
+    QList<KeyHint> hints_;
+};
+
 // Ranked horizontal bars: a name, a bar as long as its share, the figure at its tip
 class BarChart : public QWidget {
     Q_OBJECT
@@ -185,11 +293,11 @@ public:
     explicit BarChart(QWidget* parent = nullptr);
     // One row can be marked as the figure the others are compared with; it is drawn in gray
     void setBars(const QList<Bar>& bars, int comparison = -1);
-    void setUnit(const QString& unit) { unit_ = unit; }                // what a row's share is a share of: "OF THE ODDS"
-    QString tipText(int row) const;    // "ENERGY BANK: 48% OF THE ODDS"
+    void setUnit(const QString& unit) { unit_ = unit; }                // what a row's share is a share of: "of the odds"
+    QString tipText(int row) const;    // "Energy Bank: 48% of the odds"
     int rows() const { return int(bars_.size()); }
     QRectF barRect(int row) const;
-    QString rowText(int row) const;    // "ENERGY BANK: 48%"
+    QString rowText(int row) const;    // "Energy Bank: 48%"
     int rowAt(const QPoint& point) const;
 
     bool hasHeightForWidth() const override { return true; }
@@ -207,16 +315,16 @@ private:
     struct Columns { double label = 0, track = 0; };
     Columns columns() const;
     QList<Bar> bars_;
-    QString unit_ = QStringLiteral("OF THE ODDS");
+    QString unit_ = QStringLiteral("of the odds");
     int hover_ = -1, comparison_ = -1;
 };
 
-// A few figures side by side, each under a meter filled to its share. One of them can be marked as the figure
-// the others are compared with; it is drawn in gray.
-class MeterRow : public QWidget {
+// A few figures one under the other, each with its label over a meter filled to its share. One of them can be marked
+// as the figure the others are compared with; it is drawn in gray.
+class MeterList : public QWidget {
     Q_OBJECT
 public:
-    explicit MeterRow(QWidget* parent = nullptr);
+    explicit MeterList(QWidget* parent = nullptr);
     void setMeters(const QList<Bar>& meters, int comparison = -1);
     int count() const { return int(meters_.size()); }
     QRectF trackRect(int index) const;
@@ -231,9 +339,9 @@ protected:
     void paintEvent(QPaintEvent*) override;
 
 private:
-    bool stacked(int width) const;
-    QRectF tileRect(int index, int width) const;
-    int tileHeight(int width) const;
+    int labelHeight(int index, int width) const;
+    int labelWidth(int width) const;
+    double rowTop(int index, int width) const;
     QList<Bar> meters_;
     int comparison_ = -1;
 };

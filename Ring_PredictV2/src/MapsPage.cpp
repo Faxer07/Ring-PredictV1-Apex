@@ -1,13 +1,13 @@
 #include "MapsPage.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include <QApplication>
-#include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QPainter>
-#include <QScrollArea>
+#include <QPixmap>
 #include <QVBoxLayout>
 
 #include "GameState.h"
@@ -21,17 +21,15 @@ namespace rp {
 
 namespace {
 
-const int kHeader = 80, kThumb = 56, kInset = 16, kExpand = 34;
-const int kRowHeight = 46, kRowInset = 10, kRowBar = 3;
-const int kPageWidth = 1180;
+const int kHeader = 88, kThumb = 60, kInset = 16, kChevron = 14;
+const int kRowHeight = 48, kRowInset = 12, kRowBar = 4, kRowGap = 14;
+const QString kNoLocations = QStringLiteral("This map has no locations yet. Add them under \"pois\" in maps.json in the data folder; data/README.md says how.");
 
-QColor trackColor() { return blend(colors().textSecondary, .28, colors().background); }
-
-// The top of a card. Pressing it anywhere opens or closes the card; the box at its right end shows which.
+// The top of a card. Pressing it anywhere opens or closes the card; the corner at its right end shows which.
 class CardHeader : public QAbstractButton {
 public:
-    CardHeader(const QString& name, const QString& summary, int locations, const QImage& thumbnail, const QColor& ground)
-        : summary_(summary), locations_(locations), thumbnail_(thumbnail), ground_(ground) {
+    CardHeader(const QString& name, const QString& summary, int locations, const QPixmap& thumbnail)
+        : summary_(summary), locations_(locations), thumbnail_(thumbnail) {
         setText(name);
         setCheckable(true);
         setCursor(Qt::PointingHandCursor);
@@ -49,34 +47,23 @@ protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         const ThemeColors& t = colors();
-        if (underMouse() || isDown()) p.fillRect(rect(), t.raised);
+        // inside the card's line; over an open list only the upper corners are round, the lower ones lie outside
+        if (underMouse() || isDown()) paintPanel(p, QRectF(rect()).adjusted(1, 1, -1, isChecked() ? kCardRadius : -1), kCardRadius - 1, t.raised);
 
         const QRect thumb(kInset, (kHeader - kThumb) / 2, kThumb, kThumb);
-        p.fillRect(thumb, ground_);
-        if (showThumbnail_ && !thumbnail_.isNull()) p.drawImage(thumb, thumbnail_);
-        p.setPen(QPen(t.accentInactive, 1));
-        p.drawRect(QRectF(thumb).adjusted(.5, .5, -.5, -.5));
+        if (showThumbnail_ && !thumbnail_.isNull()) p.drawPixmap(thumb.topLeft(), thumbnail_);
+        else paintPanel(p, thumb, kControlRadius, t.raisedHover);
 
-        const QRectF box(width() - kInset - kExpand, (kHeader - kExpand) / 2.0, kExpand, kExpand);
-        const int left = thumb.right() + 1 + kInset;
-        const QRectF words(left, 0, box.left() - 12 - left, kHeader);
+        const double left = thumb.right() + 1 + kInset, right = width() - kInset - kChevron - 16, middle = kHeader / 2.0;
         p.setPen(t.text);
-        p.setFont(Theme::font(22, true));
-        p.drawText(words.adjusted(0, 15, 0, -kHeader / 2.0), Qt::AlignLeft | Qt::AlignVCenter, QFontMetricsF(p.font()).elidedText(text(), Qt::ElideRight, words.width()));
+        p.setFont(Theme::display(23));
+        paintLine(p, QRectF(left, middle - 27, right - left, 30), text(), Qt::AlignLeft);
         p.setPen(t.textSecondary);
-        p.setFont(Theme::font(13));
-        p.drawText(words.adjusted(0, kHeader / 2.0 + 2, 0, -14), Qt::AlignLeft | Qt::AlignVCenter, QFontMetricsF(p.font()).elidedText(summary_, Qt::ElideRight, words.width()));
+        p.setFont(Theme::font(15));
+        paintLine(p, QRectF(left, middle + 4, right - left, 20), summary_, Qt::AlignLeft);
+        paintChevron(p, QPointF(width() - kInset - kChevron / 2.0, middle), kChevron, isChecked(), underMouse() ? t.text : t.textSecondary);
 
-        // the expand control: a plus when closed, a minus when open
-        p.setPen(QPen(underMouse() ? t.accentHover : t.accent, 2));
-        p.setBrush(Qt::NoBrush);
-        p.drawRect(box.adjusted(1, 1, -1, -1));
-        p.setPen(QPen(t.text, 2));
-        const QPointF c = box.center();
-        p.drawLine(QPointF(c.x() - 7, c.y()), QPointF(c.x() + 7, c.y()));
-        if (!isChecked()) p.drawLine(QPointF(c.x(), c.y() - 7), QPointF(c.x(), c.y() + 7));
-
-        if (showsKeyboardFocus(this)) paintFocusFrame(p, QRectF(rect()));
+        if (showsKeyboardFocus(this)) paintFocusFrame(p, QRectF(rect()), kCardRadius);
     }
     void keyPressEvent(QKeyEvent* e) override {
         if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) { click(); return; }
@@ -94,10 +81,12 @@ private:
     }
     QString summary_;
     int locations_;
-    QImage thumbnail_;
-    QColor ground_;
+    QPixmap thumbnail_;
     bool showThumbnail_ = true;
 };
+
+QFont nameFont() { return Theme::font(16); }
+QFont figureFont() { return Theme::display(15); }
 
 } // namespace
 
@@ -113,35 +102,33 @@ PoiRow::PoiRow(const QString& name, const QString& figure, double fill, QWidget*
                                : QStringLiteral("%1. %2 of recorded games end here.").arg(name, figure));
 }
 
-QRectF PoiRow::trackRect() const { return {double(kRowInset), double(height() - 8 - kRowBar), double(std::max(0, width() - 2 * kRowInset)), double(kRowBar)}; }
+QRectF PoiRow::trackRect() const { return {double(kRowInset), double(height() - 9 - kRowBar), double(std::max(0, width() - 2 * kRowInset)), double(kRowBar)}; }
 QRectF PoiRow::barRect() const {
     if (fill_ < 0) return {};
     QRectF bar = trackRect();
     bar.setWidth(std::max(2.0, bar.width() * std::min(1.0, fill_)));
     return bar;
 }
-QSize PoiRow::sizeHint() const { return {280, kRowHeight}; }
-QSize PoiRow::minimumSizeHint() const { return {200, kRowHeight}; }
+QSize PoiRow::sizeHint() const { return {std::max(280, minimumSizeHint().width()), kRowHeight}; }
+QSize PoiRow::minimumSizeHint() const {
+    const double needs = QFontMetricsF(nameFont()).horizontalAdvance(text()) + kRowGap + QFontMetricsF(figureFont()).horizontalAdvance(figure_) + 2 * kRowInset;
+    return {std::min(420, int(std::ceil(needs)) + 1), kRowHeight};
+}
 
 void PoiRow::paintEvent(QPaintEvent*) {
     QPainter p(this);
     const ThemeColors& t = colors();
-    const bool lit = underMouse() || isDown();
-    if (lit) p.fillRect(rect(), t.raised);
-    const QRectF words(kRowInset, 4, width() - 2 * kRowInset, height() - 4 - 8 - kRowBar - 2);
-    p.setFont(Theme::font(13));
-    const double figureWidth = QFontMetricsF(p.font()).horizontalAdvance(figure_);
-    p.setPen(t.textSecondary);
-    p.drawText(words, Qt::AlignRight | Qt::AlignVCenter, figure_);
-    p.setFont(Theme::font(15));
+    if (underMouse() || isDown()) paintPanel(p, rect(), kControlRadius, t.raised);
+    const QRectF words(kRowInset, 6, width() - 2 * kRowInset, 26);
+    p.setFont(figureFont());
+    p.setPen(fill_ < 0 ? t.textSecondary : t.text);
+    paintLine(p, words, figure_, Qt::AlignRight);
+    const double figure = QFontMetricsF(p.font()).horizontalAdvance(figure_);
+    p.setFont(nameFont());
     p.setPen(t.text);
-    p.drawText(words, Qt::AlignLeft | Qt::AlignVCenter, QFontMetricsF(p.font()).elidedText(text(), Qt::ElideRight, words.width() - figureWidth - 10));
-    p.fillRect(trackRect(), trackColor());
-    if (fill_ >= 0) p.fillRect(barRect(), t.accent);
-    if (lit) {
-        p.setPen(QPen(t.accent, 1));
-        p.drawRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5));
-    }
+    paintLine(p, words.adjusted(0, 0, -figure - kRowGap, 0), text(), Qt::AlignLeft);
+    paintBar(p, trackRect(), fill_ < 0 ? t.raisedHover : trackColor());
+    if (fill_ >= 0) paintBar(p, barRect(), t.accent);
     if (showsKeyboardFocus(this)) paintFocusFrame(p, QRectF(rect()));
 }
 void PoiRow::keyPressEvent(QKeyEvent* e) {
@@ -160,13 +147,12 @@ MapCard::MapCard(const DataSet& data, int mapIndex, MapPictures* pictures, QWidg
     name_ = QString::fromStdString(map.name);
     const GameSet* games = data.gamesFor(map.name);
     const int recorded = games ? int(games->games.size()) : 0, locations = int(map.pois.size());
-    QString summary = QStringLiteral("%1 %2, %3").arg(locations).arg(locations == 1 ? QStringLiteral("LOCATION") : QStringLiteral("LOCATIONS"),
-        recorded ? QStringLiteral("%1 RECORDED %2").arg(GameState::numberText(recorded), recorded == 1 ? QStringLiteral("GAME") : QStringLiteral("GAMES")) : QStringLiteral("NO RECORDED GAMES"));
-    if (map.geometryPlaceholder) summary += QStringLiteral(", PLACEHOLDER GEOMETRY");
-    const QImage thumbnail = pictures ? pictures->thumbnail(map, int(kThumb * std::max(1.0, devicePixelRatioF()))) : QImage();
-    QColor ground(QString::fromStdString(map.background));
-    if (!ground.isValid()) ground = colors().raised;
-    header_ = new CardHeader(name_, summary, locations, thumbnail, ground);
+    summary_ = QStringLiteral("%1 %2, %3").arg(locations).arg(locations == 1 ? QStringLiteral("location") : QStringLiteral("locations"),
+        recorded ? QStringLiteral("%1 recorded %2").arg(GameState::numberText(recorded), recorded == 1 ? QStringLiteral("game") : QStringLiteral("games")) : QStringLiteral("no recorded games"));
+    if (map.geometryPlaceholder) summary_ += QStringLiteral(", placeholder geometry");
+    const double ratio = std::max(1.0, devicePixelRatioF());
+    const QImage picture = pictures ? pictures->thumbnail(map, int(kThumb * ratio)) : QImage();
+    header_ = new CardHeader(name_, summary_, locations, picture.isNull() ? QPixmap() : roundedPicture(picture, {kThumb, kThumb}, ratio));
 
     // the list, in alphabetical order; each bar is measured against the map's most frequent location
     struct Entry { QString name; const ZoneStat* stat; };
@@ -178,28 +164,31 @@ MapCard::MapCard(const DataSet& data, int mapIndex, MapPictures* pictures, QWidg
         entries.push_back({QString::fromStdString(poi.name), stat});
     }
     std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.name.compare(b.name, Qt::CaseInsensitive) < 0; });
-
-    body_ = new QWidget;
-    ColumnsLayout* columns = new ColumnsLayout(body_, 250, 12, 4);
-    columns->setDownwards(true);
-    columns->setContentsMargins(kInset - kRowInset, 8, kInset - kRowInset, kInset);
+    int least = 250;                                             // a column holds its longest line
     for (const Entry& e : entries) {
         PoiRow* row = e.stat ? new PoiRow(e.name, shareText(e.stat->probability), most > 0 ? e.stat->probability / most : 0)
                              : new PoiRow(e.name, kNotMeasured, -1);
         connect(row, &PoiRow::clicked, this, [this, name = e.name] { emit poiChosen(name); });
-        columns->addWidget(row);
+        least = std::max(least, row->minimumSizeHint().width());
         rows_ << row;
     }
-    if (rows_.isEmpty()) {
-        QLabel* none = makeLabel(QStringLiteral("THIS MAP HAS NO LOCATIONS YET. ADD THEM UNDER \"pois\" IN MAPS.JSON IN THE DATA FOLDER; DATA/README.MD SAYS HOW."), 13, false, Tone::Secondary, true);
-        none->setContentsMargins(kRowInset, 0, kRowInset, 0);
-        columns->addWidget(none);
-    }
+
+    body_ = new QWidget;
+    QVBoxLayout* inside = stacked(body_, 6);
+    const int edge = kInset - kRowInset;                         // the lines' text stands under the picture's edge
+    inside->setContentsMargins(edge, 14, edge, kInset - 4);
+    QLabel* caption = makeLabel(rows_.isEmpty() ? kNoLocations : QStringLiteral("How often recorded games ended on each location:"), 15, false, Tone::Secondary, true);
+    caption->setContentsMargins(kRowInset, 0, kRowInset, rows_.isEmpty() ? kRowInset : 0);
+    inside->addWidget(caption);
+    QWidget* list = new QWidget;
+    ColumnsLayout* columns = new ColumnsLayout(list, least, 12, 2);
+    columns->setDownwards(true);
+    for (PoiRow* row : rows_) columns->addWidget(row);
+    inside->addWidget(list);
+    list->setVisible(!rows_.isEmpty());
     body_->hide();
 
-    QVBoxLayout* down = new QVBoxLayout(this);
-    down->setContentsMargins(1, 1, 1, 1);
-    down->setSpacing(0);
+    QVBoxLayout* down = stacked(this);
     down->addWidget(header_);
     down->addWidget(body_);
     connect(header_, &QAbstractButton::toggled, this, [this](bool open) { body_->setVisible(open); update(); });
@@ -211,45 +200,20 @@ void MapCard::setThumbnailShown(bool on) { static_cast<CardHeader*>(header_)->se
 
 void MapCard::paintEvent(QPaintEvent*) {
     QPainter p(this);
-    p.setPen(QPen(colors().accentInactive, 1));
-    p.drawRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5));
-    if (isExpanded()) p.drawLine(QPointF(1, kHeader + 1.5), QPointF(width() - 1, kHeader + 1.5));
+    paintPanel(p, rect(), kCardRadius, colors().surface, colors().line);
+    if (isExpanded()) p.fillRect(QRect(kInset, kHeader, width() - 2 * kInset, 1), colors().line);
 }
 
 // ---- MapsPage
 
 MapsPage::MapsPage(std::shared_ptr<const DataSet> data, MapPictures* pictures, QWidget* parent) : QWidget(parent), data_(std::move(data)), pictures_(pictures) {
-    QWidget* holder = new QWidget;
-    QHBoxLayout* hold = new QHBoxLayout(holder);
-    hold->setContentsMargins(24, 24, 24, 32);
-    QWidget* column = new QWidget;
-    column->setMaximumWidth(kPageWidth);
-    hold->addWidget(column, 100);
-    hold->addStretch(1);
-
-    QVBoxLayout* down = new QVBoxLayout(column);
-    down->setContentsMargins(0, 0, 0, 0);
-    down->setSpacing(0);
-    down->addWidget(makeLabel(QStringLiteral("MAPS"), 34, true));
-    down->addSpacing(8);
-    down->addWidget(makeLabel(QStringLiteral("OPEN A MAP FOR ITS LOCATIONS. PICK A LOCATION FOR WHERE GAMES END AROUND IT."), 15, false, Tone::Secondary, true));
-    down->addSpacing(20);
-    empty_ = makeLabel(QStringLiteral("THERE ARE NO MAPS IN THE DATA FILES. \"Reset Data to Defaults\" ON THE SETTINGS PAGE PUTS THE FIVE MAPS BACK."), 15, false, Tone::Primary, true);
+    QVBoxLayout* down = startPage(this, QStringLiteral("MAPS"), QStringLiteral("Open a map for its locations. Pick a location to see where games end around it."));
+    empty_ = makeLabel(QStringLiteral("There are no maps in the data files. \"Reset Data to Defaults\" on the Settings page puts the five maps back."), 16, false, Tone::Primary, true);
     down->addWidget(empty_);
     list_ = new QVBoxLayout;
     list_->setSpacing(12);
     down->addLayout(list_);
     down->addStretch(1);
-
-    QScrollArea* scroll = new QScrollArea;
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scroll->setFocusPolicy(Qt::NoFocus);
-    scroll->setWidget(holder);
-    QVBoxLayout* whole = new QVBoxLayout(this);
-    whole->setContentsMargins(0, 0, 0, 0);
-    whole->addWidget(scroll);
     rebuild();
 }
 

@@ -20,11 +20,11 @@ const int kHistogramBars = 6;
 QString sideOf(double fromX, double fromY, double toX, double toY) { return QString::fromStdString(compassSide(fromX, fromY, toX, toY)); }
 QString upper(const std::string& s) { return QString::fromStdString(s).toUpper(); }
 
-// A point in words, for use inside a sentence: "AT BEAN", "BESIDE BEAN" or "BETWEEN BEAN AND THE PYLON"
+// A point in words, for use inside a sentence: "at Bean", "beside Bean" or "between Bean and The Pylon"
 QString whereabouts(const MapInfo& map, double x, double y) {
-    const QString place = upper(placeName(map, x, y));
+    const QString place = QString::fromStdString(placeName(map, x, y));
     if (place.isEmpty()) return {};
-    return place.startsWith("BESIDE ") || place.startsWith("BETWEEN ") ? place : "AT " + place;
+    return place.startsWith("Beside ") || place.startsWith("Between ") ? QString(place).replace(0, 1, QLatin1Char('b')) : "at " + place;
 }
 
 } // namespace
@@ -189,6 +189,14 @@ void GameState::restore(const Snapshot& s) {
 QString GameState::percentText(double share) { return QString::number(int(std::lround(share * 100))) + "%"; }
 QString GameState::numberText(int value) { return QLocale(QLocale::English, QLocale::UnitedStates).toString(value); }
 
+QString GameState::mapInWords(const QString& name) {
+    if (name != name.toUpper()) return name;                     // somebody has written it as a name already
+    QString words = name.toLower();
+    for (int i = 0; i < words.size(); i++)
+        if (i == 0 || words[i - 1].isSpace() || words[i - 1] == QLatin1Char('-')) words[i] = words[i].toUpper();
+    return words;
+}
+
 QString GameState::offsetText(int ring, double ringX, double ringY, double spotX, double spotY) {
     const double d = std::hypot(spotX - ringX, spotY - ringY);
     if (d < stageTuning(ring).spot * .35) return QStringLiteral("RIGHT IN THE MIDDLE OF RING %1").arg(ring);
@@ -224,10 +232,10 @@ QString GameState::instruction(bool zoomedIn) const {
 QString GameState::ringCaption(int n) const {
     const MapInfo* m = map();
     if (!m) return {};
-    if (const auto p = at(n)) return "PLACED " + whereabouts(*m, p->x, p->y);
+    if (const auto p = at(n)) return "Placed " + whereabouts(*m, p->x, p->y);
     if (const RingAccuracy* a = m->accuracyFor(n))
-        return QStringLiteral("SPOT 1 IS RIGHT %1 OF THE TIME, TO WITHIN %2 M").arg(percentText(a->top1)).arg(int(stageTuning(n).spot));
-    return QStringLiteral("ACCURACY N/A (PLACEHOLDER)");
+        return QStringLiteral("Right %1 of the time").arg(percentText(a->top1));
+    return QStringLiteral("Accuracy: N/A (PLACEHOLDER)");
 }
 
 // ---- The odds, and what is said about them
@@ -238,7 +246,7 @@ void GameState::solve() {
     const MapInfo* m = map();
     if (!m) return;
     const Ring f = focus();
-    const QString name = mapName();
+    const QString name = mapName(), nameInWords = mapInWords(name);
     Results& r = results_;
     r.ring = f.n;
     r.mapName = name;
@@ -247,16 +255,16 @@ void GameState::solve() {
     const RingAccuracy* tested = m->accuracyFor(f.n);
     if (tested) {
         r.accuracy = {
-            {tested->top1, percentText(tested->top1), QStringLiteral("SPOT 1")},
-            {tested->top3, percentText(tested->top3), QStringLiteral("ANY OF THE THREE SPOTS")},
-            {tested->ringCenter, percentText(tested->ringCenter), QStringLiteral("JUST GUESSING THE MIDDLE OF RING %1").arg(f.n)},
+            {tested->top1, percentText(tested->top1), QStringLiteral("Spot 1")},
+            {tested->top3, percentText(tested->top3), QStringLiteral("Any of the three spots")},
+            {tested->ringCenter, percentText(tested->ringCenter), QStringLiteral("Just guessing the middle of Ring %1").arg(f.n)},
         };
-        r.accuracyNote = QStringLiteral("TESTED ON %1 RECORDED GAMES, PREDICTING EACH ONE FROM THE OTHERS. RIGHT MEANS THE LAST RING WAS CENTERED WITHIN %2 M OF THE NUMBER.")
+        r.accuracyNote = QStringLiteral("Tested on %1 recorded games, predicting each one from the others. Right means the last ring was centered within %2 m of the spot.")
             .arg(numberText(tested->gamesTested)).arg(int(stageTuning(f.n).spot));
-        if (!m->note.empty()) r.accuracyNote += " " + upper(m->note);
+        if (!m->note.empty()) r.accuracyNote += " " + QString::fromStdString(m->note);
     } else {
         r.accuracyPlaceholder = true;
-        r.accuracyNote = QStringLiteral("N/A (PLACEHOLDER): NOTHING HAS BEEN MEASURED FOR RING %1 ON %2 YET. ADD AN \"ACCURACY\" ENTRY TO MAPS.JSON.").arg(f.n).arg(name);
+        r.accuracyNote = QStringLiteral("N/A (PLACEHOLDER): nothing has been measured for Ring %1 on %2 yet. Add an \"accuracy\" entry to maps.json.").arg(f.n).arg(nameInWords);
     }
 
     prediction_ = engine_->predict(map_, f.n, f.x, f.y);
@@ -279,7 +287,7 @@ void GameState::solve() {
             ? QStringLiteral("NO ODDS FOR %1 YET: ITS ZONE STATISTICS ARE PLACEHOLDERS (0.00) AND IT HAS NO RECORDED GAMES. PUT REAL VALUES IN ZONESTATS.JSON.").arg(name)
             : QStringLiteral("NONE OF THE %1 RECORDED GAMES ON %2 HAD A RING %3 LIKE THIS, SO THERE ARE NO ODDS TO SHOW. CHECK THE MAP AND THE CIRCLE.").arg(numberText(p.gamesOnMap)).arg(name).arg(f.n);
         if (far > m->pullInner)
-            r.explanation = QStringLiteral("BY THE PULL RULE ALONE, LEAN %1, AWAY FROM THE PULL CENTER.").arg(sideOf(m->pullCenter.x, m->pullCenter.y, f.x, f.y));
+            r.explanation = QStringLiteral("By the pull rule alone, lean %1, away from the pull center.").arg(sideOf(m->pullCenter.x, m->pullCenter.y, f.x, f.y).toLower());
         return;
     }
 
@@ -296,12 +304,12 @@ void GameState::solve() {
         r.spots.push_back(line);
     }
     const QString out = percentText(p.out);
-    const QString lead = QStringLiteral("THE MIDDLE OF RING %1 IS %2%3 M FROM THE PULL CENTER (THE CROSS)").arg(f.n);
-    if (f.n > 2) r.explanation = lead.arg("").arg(d) + QStringLiteral(". THESE ODDS LEAN ON WHAT PAST GAMES DID AFTER A RING %1 LIKE THIS ONE.").arg(f.n);
-    else if (p.out >= .7) r.explanation = lead.arg("").arg(d) + QStringLiteral(", SO EXPECT THE FAR SIDE: %1 OF THE ODDS ARE ON THE HALF FACING AWAY FROM IT.").arg(out);
-    else if (p.out >= .55) r.explanation = lead.arg("").arg(d) + QStringLiteral(". THE FAR SIDE IS A LITTLE LIKELIER, WITH %1 OF THE ODDS ON THE HALF FACING AWAY FROM IT.").arg(out);
-    else if (far < 450) r.explanation = lead.arg("ONLY ").arg(d) + QStringLiteral(". THIS CLOSE, THE PULL DOESN'T FAVOR THE FAR SIDE.");
-    else r.explanation = lead.arg("").arg(d) + QStringLiteral(". RINGS THIS FAR OUT USUALLY END ON THE FAR SIDE, BUT FEW PAST GAMES DID HERE: IT HOLDS %1 OF THE ODDS.").arg(out);
+    const QString lead = QStringLiteral("The middle of Ring %1 is %2%3 m from the pull center (the cross)").arg(f.n);
+    if (f.n > 2) r.explanation = lead.arg("", numberText(d)) + QStringLiteral(". These odds lean on what past games did after a Ring %1 like this one.").arg(f.n);
+    else if (p.out >= .7) r.explanation = lead.arg("", numberText(d)) + QStringLiteral(", so expect the far side: %1 of the odds are on the half facing away from it.").arg(out);
+    else if (p.out >= .55) r.explanation = lead.arg("", numberText(d)) + QStringLiteral(". The far side is a little likelier, with %1 of the odds on the half facing away from it.").arg(out);
+    else if (far < 450) r.explanation = lead.arg("only ", numberText(d)) + QStringLiteral(". This close, the pull doesn't favor the far side.");
+    else r.explanation = lead.arg("", numberText(d)) + QStringLiteral(". Rings this far out usually end on the far side, but few past games did here: it holds %1 of the odds.").arg(out);
 
     r.basis = QStringLiteral("BASED ON THE %1 RECORDED GAMES THAT ENDED WHERE THIS RING CAN STILL CLOSE, OUT OF %2 ON %3")
         .arg(numberText(p.games)).arg(numberText(p.gamesOnMap)).arg(name);
@@ -309,10 +317,10 @@ void GameState::solve() {
     double shown = 0;
     for (const LocationShare& s : engine_->histogram(map_, p)) {
         if (r.histogram.size() >= kHistogramBars || s.share < .005) break;       // a bar that would read 0% says nothing
-        r.histogram.push_back({s.share, percentText(s.share), upper(s.name)});
+        r.histogram.push_back({s.share, percentText(s.share), QString::fromStdString(s.name)});
         shown += s.share;
     }
-    if (1 - shown > .005) r.histogram.push_back({1 - shown, percentText(1 - shown), QStringLiteral("ELSEWHERE")});
+    if (1 - shown > .005) r.histogram.push_back({1 - shown, percentText(1 - shown), QStringLiteral("Elsewhere")});
 }
 
 } // namespace rp

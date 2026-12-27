@@ -14,6 +14,7 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QProxyStyle>
+#include <QRawFont>
 #include <QRegularExpression>
 #include <QToolTip>
 
@@ -54,19 +55,22 @@ private slots:
         QVERIFY2(theme.problems().isEmpty(), qPrintable(theme.problems().join(' ')));
     }
 
-    // The logo is a small black square (build specification, section 8). The icon is that square on the red.
+    // The logo is a small black square (build specification, section 8). The icon is that square on a red tile with
+    // rounded corners.
     static void isTheLogo(const QImage& picture) {
         const QImage image = picture.convertToFormat(QImage::Format_ARGB32);
         const int side = image.width();
         QCOMPARE(image.height(), side);
         const int inset = qRound(side * 5 / 16.0);
-        for (const QPoint& red : {QPoint(0, 0), QPoint(side - 1, side - 1), QPoint(inset - 1, inset - 1), QPoint(side - inset, side - inset)})
+        for (const QPoint& corner : {QPoint(0, 0), QPoint(side - 1, 0), QPoint(0, side - 1), QPoint(side - 1, side - 1)})
+            QVERIFY2(image.pixelColor(corner).alpha() < 128, qPrintable(QString("%1 px, at %2,%3").arg(side).arg(corner.x()).arg(corner.y())));
+        for (const QPoint& red : {QPoint(side / 2, 0), QPoint(0, side / 2), QPoint(side - 1, side / 2), QPoint(inset - 1, inset - 1), QPoint(side - inset, side - inset)})
             QVERIFY2(image.pixelColor(red) == QColor("#FF0000"), qPrintable(QString("%1 px, at %2,%3").arg(side).arg(red.x()).arg(red.y())));
         for (const QPoint& black : {QPoint(inset, inset), QPoint(side / 2, side / 2), QPoint(side - inset - 1, side - inset - 1)})
             QVERIFY2(image.pixelColor(black) == QColor("#000000"), qPrintable(QString("%1 px, at %2,%3").arg(side).arg(black.x()).arg(black.y())));
     }
 
-    void theAppIconIsTheLogoOnRed() {
+    void theAppIconIsTheLogoOnARedTile() {
         const QIcon icon = Theme::appIcon();
         QVERIFY(!icon.isNull());
         for (int side : {16, 24, 32, 48, 64, 256}) {
@@ -103,17 +107,37 @@ private slots:
         QCOMPARE(c.accent, QColor("#FF0000"));
         QCOMPARE(c.accentInactive, QColor("#800000"));
         QCOMPARE(c.text, QColor("#FFFFFF"));
-        QCOMPARE(c.onAccent, QColor("#000000"));
-        // secondary text is a gray: no hue of its own
-        QCOMPARE(c.textSecondary.red(), c.textSecondary.green());
-        QCOMPARE(c.textSecondary.green(), c.textSecondary.blue());
+        QCOMPARE(c.onAccent, QColor("#FFFFFF"));
+        // everything that is neither black, red nor white is a gray: no hue of its own
+        for (const QColor& gray : {c.surface, c.raised, c.raisedHover, c.line, c.outline, c.textSecondary}) {
+            QCOMPARE(gray.red(), gray.green());
+            QCOMPARE(gray.green(), gray.blue());
+        }
+        // and every red is a red alone
+        for (const QColor& red : {c.accent, c.accentFill, c.accentHover, c.accentInactive}) {
+            QVERIFY(red.red() >= 0x80);
+            QCOMPARE(red.green(), 0);
+            QCOMPARE(red.blue(), 0);
+        }
+    }
+
+    // Black page, card on it, control on the card, control under the pointer: each a step lighter than the one below
+    void whatLiesOnTopIsLighter() {
+        const ThemeColors c = Theme().colors();
+        QVERIFY(c.background.lightness() < c.surface.lightness());
+        QVERIFY(c.surface.lightness() < c.raised.lightness());
+        QVERIFY(c.raised.lightness() < c.raisedHover.lightness());
+        QVERIFY(c.surface.lightness() < c.line.lightness());
+        QVERIFY(c.line.lightness() < c.outline.lightness());
+        // the line around something that can be pressed shows on the page and on a card (WCAG 2.1, 1.4.11: 3 to 1)
+        for (const QColor& under : {c.background, c.surface}) QVERIFY(Theme::contrast(c.outline, under) >= 3);
     }
 
     void contrastFollowsTheWcagFormula() {
         QCOMPARE(Theme::contrast(QColor("#FFFFFF"), QColor("#000000")), 21.0);
         QCOMPARE(Theme::contrast(QColor("#000000"), QColor("#FFFFFF")), 21.0);
         QVERIFY(std::abs(Theme::contrast(QColor("#FF0000"), QColor("#000000")) - 5.25) < 0.01);
-        QVERIFY(std::abs(Theme::contrast(QColor("#FFFFFF"), QColor("#FF0000")) - 4.0) < 0.01);   // why text on red is black
+        QVERIFY(std::abs(Theme::contrast(QColor("#FFFFFF"), QColor("#FF0000")) - 4.0) < 0.01);   // why areas with white text are a deeper red
         QCOMPARE(Theme::contrast(QColor("#777777"), QColor("#777777")), 1.0);
     }
 
@@ -137,7 +161,7 @@ private slots:
     void noColorOfTheThemeIsYellow() {
         const Theme theme;
         const ThemeColors c = theme.colors();
-        for (const QColor& color : {c.background, c.raised, c.accent, c.accentHover, c.accentInactive, c.text, c.textSecondary, c.onAccent})
+        for (const QColor& color : {c.background, c.surface, c.raised, c.raisedHover, c.line, c.outline, c.accent, c.accentFill, c.accentHover, c.accentInactive, c.text, c.textSecondary, c.onAccent})
             QVERIFY2(!Theme::isYellow(color), qPrintable(color.name()));
         for (const TextPair& p : theme.textPairs()) { QVERIFY(!Theme::isYellow(p.text)); QVERIFY(!Theme::isYellow(p.background)); }
     }
@@ -147,8 +171,8 @@ private slots:
         const QString sheet = Theme().styleSheet();
         QVERIFY(!sheet.isEmpty());
         QVERIFY2(!sheet.contains('@'), "a color name was left unresolved");
-        QVERIFY(sheet.contains("#ff0000", Qt::CaseInsensitive));
-        QVERIFY(sheet.contains("#000000"));
+        QVERIFY(sheet.contains(Theme().colors().accentFill.name(), Qt::CaseInsensitive));
+        QVERIFY(sheet.contains(Theme().colors().surface.name(), Qt::CaseInsensitive));
 
         QFile file(QStringLiteral(RP_SOURCE_DIR "/resources/stylesheets/theme.qss"));
         QVERIFY(file.open(QIODevice::ReadOnly));
@@ -163,13 +187,15 @@ private slots:
         QFile file(QStringLiteral(RP_SOURCE_DIR "/resources/stylesheets/theme.qss"));
         QVERIFY(file.open(QIODevice::ReadOnly));
         QString raw = QString::fromUtf8(file.readAll());
-        QVERIFY(raw.contains("#FF0000"));
-        raw.replace("#FF0000", "#FF1A1A");
+        const QString built = Theme().colors().accentFill.name().toUpper();
+        QVERIFY(raw.contains(built));
+        raw.replace(built, "#D01010");
         const Theme theme(raw);
         QVERIFY2(theme.problems().isEmpty(), qPrintable(theme.problems().join(' ')));
-        QCOMPARE(theme.colors().accent, QColor("#FF1A1A"));
-        QVERIFY(theme.styleSheet().contains("#ff1a1a", Qt::CaseInsensitive));
-        QVERIFY(!theme.styleSheet().contains("#ff0000", Qt::CaseInsensitive));
+        QCOMPARE(theme.colors().accentFill, QColor("#D01010"));
+        QCOMPARE(theme.colors().accent, QColor("#FF0000"));                      // the others stay
+        QVERIFY(theme.styleSheet().contains("#d01010", Qt::CaseInsensitive));
+        QVERIFY(!theme.styleSheet().contains(built, Qt::CaseInsensitive));
     }
 
     void aDamagedThemeFileKeepsTheBuiltInColors() {
@@ -191,28 +217,38 @@ private slots:
         QVERIFY(theme.problems().join(' ').contains("4.5"));
     }
 
-    void theFontIsCousine() {
+    // Four drawings: two weights for sentences, two of the narrower cut for capitals, buttons, headlines and figures.
+    // Each has to be the file it is meant to be, not the system's idea of a bolder or narrower one.
+    void theTypefaceIsBarlow() {
         QVERIFY(Theme::loadFonts());
-        const QFont regular = Theme::font(15);
-        QCOMPARE(QFontInfo(regular).family(), QString("Cousine"));
-        QCOMPARE(regular.pixelSize(), 15);
-        QVERIFY(!regular.bold());
-        QVERIFY(Theme::font(15, true).bold());
-        QVERIFY(QFontInfo(regular).fixedPitch());
+        const struct { const char* what; QFont font; const char* family; int weight; const char* file; } cuts[] = {
+            {"text", Theme::font(15), "Barlow", QFont::Normal, "Barlow-Regular"},
+            {"strong text", Theme::font(15, true), "Barlow", QFont::DemiBold, "Barlow-SemiBold"},
+            {"a label", Theme::display(15), "Barlow Semi Condensed", QFont::DemiBold, "BarlowSemiCondensed-SemiBold"},
+            {"a headline", Theme::display(40), "Barlow Semi Condensed", QFont::Bold, "BarlowSemiCondensed-Bold"},
+        };
+        for (const auto& cut : cuts) {
+            QCOMPARE(QFontInfo(cut.font).family(), QString(cut.family));
+            QCOMPARE(QFontInfo(cut.font).weight(), cut.weight);
+            QVERIFY(!QFontInfo(cut.font).fixedPitch());
+            // the table named "head" holds a checksum of the whole file, so it tells the files apart
+            const QRawFont meant(QStringLiteral(":/fonts/%1.ttf").arg(cut.file), 15);
+            QVERIFY2(meant.isValid(), cut.file);
+            QVERIFY2(!meant.fontTable("head").isEmpty() && QRawFont::fromFont(cut.font).fontTable("head") == meant.fontTable("head"), cut.what);
+        }
+        QCOMPARE(Theme::font(15).pixelSize(), 15);
+        QCOMPARE(Theme::display(40).pixelSize(), 40);
     }
 
-    // Display sizes are tracked in, as in V1; body text is left alone
-    void bigTypeIsSetTight() {
+    // Small capitals need a little air between them; big ones and sentences are set as the typeface has them
+    void smallLabelsAreSetALittleWider() {
         QVERIFY(Theme::loadFonts());
-        QFont loose = Theme::font(44);
-        loose.setLetterSpacing(QFont::PercentageSpacing, 100);
-        QVERIFY(QFontMetricsF(Theme::font(44)).horizontalAdvance("CALL THE LAST RING") < QFontMetricsF(loose).horizontalAdvance("CALL THE LAST RING") - 5);
-        QCOMPARE(Theme::font(44).letterSpacingType(), QFont::PercentageSpacing);
-        QVERIFY(Theme::font(44).letterSpacing() < 100);
-        QVERIFY(Theme::font(15).letterSpacing() == 0 || Theme::font(15).letterSpacing() == 100);
+        QCOMPARE(Theme::display(14).letterSpacingType(), QFont::PercentageSpacing);
+        QVERIFY(Theme::display(14).letterSpacing() > 100);
+        for (const QFont& font : {Theme::display(40), Theme::font(15), Theme::font(15, true)})
+            QVERIFY(font.letterSpacing() == 0 || font.letterSpacing() == 100);
     }
 
-    // No source file, style sheet or data file carries one of V1's yellows
     // Smoothing with the stripes of the screen gives white letters yellow and blue edges. Qt does that on widgets only.
     void textIsSmoothedInGrayOnEverySystem() {
         QVERIFY(colorStripes);
@@ -236,11 +272,12 @@ private slots:
 #if defined(Q_OS_LINUX)
         QVERIFY2(colored(*label(system)) > 0, "this machine does not smooth with stripes, so the test shows nothing");
 #endif
-        for (const bool bold : {false, true}) for (const int pixels : {12, 13, 15, 20, 44}) QCOMPARE(colored(*label(Theme::font(pixels, bold))), 0);
+        for (const int pixels : {12, 13, 15, 20, 44}) for (const QFont& font : {Theme::font(pixels), Theme::font(pixels, true), Theme::display(pixels)}) QCOMPARE(colored(*label(font)), 0);
         Theme::install(*qApp);
         QCOMPARE(colored(*label(qApp->font())), 0);
     }
 
+    // No source file, style sheet or data file carries one of V1's yellows
     void noSourceFileHoldsAYellow() {
         const QRegularExpression hex("#([0-9a-fA-F]{8}|[0-9a-fA-F]{6})\\b"), triple("(?:QColor|qRgba?|rgba?)\\(\\s*(\\d{1,3})\\s*,\\s*(\\d{1,3})\\s*,\\s*(\\d{1,3})");
         int files = 0, colors = 0;
@@ -285,8 +322,8 @@ private slots:
         const auto color = [&](int row) {                    // in the free part of the row, right of the name
             return shot.pixelColor(shot.width() - 9, list->visualRect(box.model()->index(row, 0)).center().y());
         };
-        QCOMPARE(color(1), colors().accent);
-        QCOMPARE(color(0), colors().background);
+        QCOMPARE(color(1), colors().accentFill);
+        QCOMPARE(color(0), colors().raised);
         box.hidePopup();
     }
 
@@ -300,13 +337,13 @@ private slots:
             QMenu menu(&page);
             menu.addAction("Done");
             menu.ensurePolished();
-            QCOMPARE(QFontInfo(menu.font()).family(), QString("Cousine"));
+            QCOMPARE(QFontInfo(menu.font()).family(), QString("Barlow"));
             QCOMPARE(QFontInfo(menu.font()).pixelSize(), 15);
-            QToolTip::showText(QPoint(350, 250), "ENERGY BANK: 48% OF THE ODDS", &page);
+            QToolTip::showText(QPoint(350, 250), "Energy Bank: 48% of the odds", &page);
             QWidget* tip = nullptr;
             for (QWidget* w : QApplication::topLevelWidgets()) if (w->inherits("QTipLabel") && w->isVisible()) tip = w;
             QVERIFY(tip);
-            QCOMPARE(QFontInfo(tip->font()).family(), QString("Cousine"));
+            QCOMPARE(QFontInfo(tip->font()).family(), QString("Barlow"));
             QCOMPARE(QFontInfo(tip->font()).pixelSize(), 15);
             QMessageBox box(QMessageBox::NoIcon, "Ring Predictor V2", "Ring Predictor is already running.", QMessageBox::Ok, &page);
             box.ensurePolished();
@@ -333,9 +370,9 @@ private slots:
         Theme::install(*qApp);
         QCOMPARE(qApp->palette().color(QPalette::Window), QColor("#000000"));
         QCOMPARE(qApp->palette().color(QPalette::WindowText), QColor("#FFFFFF"));
-        QCOMPARE(qApp->palette().color(QPalette::Highlight), QColor("#FF0000"));
-        QCOMPARE(qApp->palette().color(QPalette::HighlightedText), QColor("#000000"));
-        QCOMPARE(QFontInfo(qApp->font()).family(), QString("Cousine"));
+        QCOMPARE(qApp->palette().color(QPalette::Highlight), colors().accentFill);
+        QCOMPARE(qApp->palette().color(QPalette::HighlightedText), QColor("#FFFFFF"));
+        QCOMPARE(QFontInfo(qApp->font()).family(), QString("Barlow"));
         QVERIFY(!qApp->styleSheet().isEmpty());
         QCOMPARE(colors().accent, QColor("#FF0000"));
     }

@@ -80,7 +80,6 @@ add_library(ringui STATIC
   src/DesktopDuplication.cpp src/DesktopDuplication.h
   src/ScreenshotManager.cpp src/ScreenshotManager.h
   src/OwnWindows.cpp src/OwnWindows.h
-  src/CaptureCards.cpp
   src/CaptureCards.cpp src/CaptureCards.h
   src/CaptureFlow.cpp src/CaptureFlow.h
   src/AppWindow.cpp src/AppWindow.h
@@ -95,7 +94,8 @@ endif()
 # Fonts, the style sheet and the map pictures travel inside the program
 file(GLOB RP_IMAGES CONFIGURE_DEPENDS resources/images/*.webp)
 qt_add_resources(ringui "assets" PREFIX "/" BASE resources OPTIONS -no-compress
-  FILES resources/fonts/Cousine-Regular.ttf resources/fonts/Cousine-Bold.ttf
+  FILES resources/fonts/Barlow-Regular.ttf resources/fonts/Barlow-SemiBold.ttf
+        resources/fonts/BarlowSemiCondensed-SemiBold.ttf resources/fonts/BarlowSemiCondensed-Bold.ttf
         resources/stylesheets/theme.qss ${RP_IMAGES})
 
 # ---- The program

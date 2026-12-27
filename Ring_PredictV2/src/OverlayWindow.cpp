@@ -7,6 +7,7 @@
 #include <QGuiApplication>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QScreen>
 
 #include "GameState.h"
@@ -39,7 +40,7 @@ struct View {
     QStringList alternatives;                      // "25% — LOCATION", best first
     QStringList alternativeOffsets;                // "120 M WEST OF CENTER", one for each alternative
     QString body;                                  // in place of the odds: no ring yet, or why there are none
-    QString foot;
+    QString foot;                                  // under it all: a message, or how sure the last reading is
     bool footIsProblem = false;
 };
 
@@ -55,9 +56,9 @@ QList<QRect> screenAreas() {
 
 OverlayWindow::OverlayWindow(GameState* state, SettingsManager* settings, QWidget* parent)
     : QWidget(parent), state_(state), settings_(settings),
-      idle_(QStringLiteral("NO RING YET. READ THE MAP OFF YOUR SCREEN, OR TAP THE MAP IN RING PREDICTOR.")) {
+      idle_(QStringLiteral("No ring yet. Read the map off your screen, or tap the map in Ring Predictor.")) {
     setAttribute(Qt::WA_ShowWithoutActivating);    // appearing never takes the keyboard from the game
-    setAttribute(Qt::WA_OpaquePaintEvent);
+    setAttribute(Qt::WA_TranslucentBackground);    // around the panel the window is clear
     setFocusPolicy(Qt::NoFocus);
     setMouseTracking(true);
     setWindowTitle(QStringLiteral("Ring Predictor Overlay"));
@@ -184,7 +185,7 @@ void OverlayWindow::setAdjusting(bool on) {
     }
     adjusting_ = on;
     drag_ = Drag::None;
-    pressedOnDone_ = false;
+    pressedOnDone_ = overDone_ = false;
     setContextMenuPolicy(on ? Qt::ActionsContextMenu : Qt::NoContextMenu);
     if (on) setCursor(Qt::SizeAllCursor); else unsetCursor();
     applyFlags();
@@ -205,13 +206,24 @@ void OverlayWindow::resetPlacement() {
 QRect OverlayWindow::doneRect() const {
     if (!adjusting_) return {};
     const double s = scale();
-    const int w = int(std::lround(64 * s)), h = int(std::lround(24 * s)), pad = int(std::lround(10 * s));
+    const int w = int(std::lround(62 * s)), h = int(std::lround(22 * s)), pad = int(std::lround(8 * s));
     return QRect(width() - pad - w, pad, w, h);
 }
 
 QRect OverlayWindow::cornerRect() const {
     const int side = int(std::lround(22 * scale()));
     return QRect(width() - side, height() - side, side, side);
+}
+
+void OverlayWindow::setOverDone(bool on) {
+    if (on == overDone_) return;
+    overDone_ = on;
+    update(doneRect());
+}
+
+void OverlayWindow::leaveEvent(QEvent* e) {
+    setOverDone(false);
+    QWidget::leaveEvent(e);
 }
 
 void OverlayWindow::mousePressEvent(QMouseEvent* e) {
@@ -225,7 +237,8 @@ void OverlayWindow::mousePressEvent(QMouseEvent* e) {
 void OverlayWindow::mouseMoveEvent(QMouseEvent* e) {
     if (!adjusting_) return;
     if (drag_ == Drag::None) {
-        setCursor(doneRect().contains(e->pos()) ? Qt::PointingHandCursor : cornerRect().contains(e->pos()) ? Qt::SizeFDiagCursor : Qt::SizeAllCursor);
+        setOverDone(doneRect().contains(e->pos()));
+        setCursor(overDone_ ? Qt::PointingHandCursor : cornerRect().contains(e->pos()) ? Qt::SizeFDiagCursor : Qt::SizeAllCursor);
         return;
     }
     const QPoint moved = e->globalPosition().toPoint() - pressedAt_;
@@ -278,11 +291,10 @@ double OverlayWindow::scale() const {
 static View viewOf(const GameState& state, bool adjusting, const QString& idle, const QString& message, bool messageIsProblem, const QString& note) {
     View v;
     const Results& r = state.results();
-    v.header = adjusting ? QStringLiteral("DRAG TO MOVE. DRAG THE CORNER TO RESIZE.")
-             : r.mapName.isEmpty() ? QStringLiteral("RING PREDICTOR")
-             : QStringLiteral("RING %1 ON %2").arg(r.ring).arg(r.mapName);
-    if (state.isExample()) v.body = idle;                          // the example ring's odds are nobody's
-    else if (!r.hasPrediction || r.spots.isEmpty()) v.body = r.warning.isEmpty() ? QStringLiteral("NO ODDS FOR THIS RING.") : r.warning;
+    if (state.isExample() || r.mapName.isEmpty()) v.header = QStringLiteral("Ring Predictor");       // the example ring is nobody's
+    else v.header = QStringLiteral("Ring %1 on %2").arg(r.ring).arg(GameState::mapInWords(r.mapName));
+    if (state.isExample()) v.body = idle;
+    else if (!r.hasPrediction || r.spots.isEmpty()) v.body = r.warning.isEmpty() ? QStringLiteral("No odds for this ring.") : r.warning;
     else {
         v.hasSpot = true;
         v.percent = r.spots[0].percent;
@@ -294,7 +306,7 @@ static View viewOf(const GameState& state, bool adjusting, const QString& idle, 
             v.alternativeOffsets << r.spots[i].offset;
         }
     }
-    v.foot = message.isEmpty() ? note : message;
+    v.foot = !message.isEmpty() ? message : adjusting ? QStringLiteral("Drag to move. Drag the corner to resize.") : note;
     v.footIsProblem = !message.isEmpty() && messageIsProblem;
     return v;
 }
@@ -316,107 +328,148 @@ void OverlayWindow::refresh() {
     update();
 }
 
+namespace {
+double lineOf(const QString& text, const QFont& font) { return QFontMetricsF(font).horizontalAdvance(text); }
+double heightOf(const QString& text, const QFont& font, double width) {
+    return QFontMetricsF(font).boundingRect(QRectF(0, 0, width, 100000), Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, text).height();
+}
+}
+
+// All sizes are for the first size of the window and grow with it:
+//
+//      gauge | Ring 2 on E-District
+//      with  | THE LOCATION
+//      the   | 130 M NORTH OF CENTER
+//      odds  | 25% — THE NEXT ONE
+//            | 15% — AND THE ONE AFTER
+//      a message, or how sure the last reading is
+//
+// The panel ends under the last of it, so that a message makes it longer and nothing that is read moves.
+OverlayWindow::Scene OverlayWindow::scene() const {
+    const View v = viewOf(*state_, adjusting_, idle_, message_, messageIsProblem_, note_);
+    const ThemeColors& t = colors();
+    const double s = scale(), W = width(), H = height();
+    const double side = 16 * s, above = 12 * s, gauge = 100 * s, x = side + gauge + 16 * s, wide = W - x - 14 * s;
+    const double small = std::max(11.0, 13 * s);   // small print stops shrinking where it stops being readable
+    Scene out;
+
+    // The strip takes what its text needs. Where that is more than the window has left, the block above it gets shorter.
+    double block = 118 * s, strip = 0, print = small;
+    const double words = W - 2 * side - (v.footIsProblem ? 11 * s : 0);
+    if (!v.foot.isEmpty()) {
+        const double most = H - 2 * above - 64 * s;
+        const auto needs = [&] { return heightOf(v.foot, Theme::font(print), words) + 12 * s; };
+        while (needs() > most && print > 9) print -= .5;
+        strip = std::min(needs(), most);
+    }
+    block = std::min(block, H - 2 * above - strip);
+    out.panel = QRectF(0, 0, W, block + 2 * above + strip);
+    if (!v.foot.isEmpty()) {
+        out.strip = QRectF(0, out.panel.bottom() - strip, W, strip);
+        out.problem = v.footIsProblem;
+    }
+    const double round = std::min(gauge, block);
+    out.gauge = QRectF(std::round(side + (gauge - round) / 2), std::round(above + (block - round) / 2), std::floor(round), std::floor(round));
+    out.share = v.share;
+    out.figure = v.percent;
+
+    double y = above;
+    const auto line = [&](const QString& text, const QFont& font, const QColor& color, double height, double from = 0, double less = 0) {
+        out.texts << Text{text, QRectF(x + from, y, wide - from - less, height), font, color, false};
+    };
+    const QRect done = doneRect();
+    line(v.header, Theme::font(small), t.textSecondary, 18 * s, 0, done.isValid() ? W - 14 * s - done.left() + 8 * s : 0);
+    y += 18 * s;
+
+    if (!v.hasSpot) {
+        // no ring yet, or why there are no odds: as large as there is room for
+        const QRectF room(x, y + 3 * s, wide, above + block - y - 3 * s);
+        double size = 16 * s;
+        while (size > 9 && heightOf(v.body, Theme::font(size), wide) > room.height()) size -= .5;
+        out.texts << Text{v.body, room, Theme::font(size), t.text, true};
+    } else {
+        // The best spot. A long name is set smaller, and on two lines before it gets too small to be read at a glance.
+        const double largest = 22 * s, least = 17 * s;
+        double size = largest;
+        while (size > least && lineOf(v.location, Theme::display(size)) > wide) size -= .5;
+        const bool two = lineOf(v.location, Theme::display(size)) > wide;
+        if (two) {
+            const double height = 40 * s;
+            while (size > 9 && heightOf(v.location, Theme::display(size), wide) > height) size -= .5;
+            out.texts << Text{v.location, QRectF(x, y, wide, height), Theme::display(size), t.text, true};
+            y += height;
+        } else {
+            line(v.location, Theme::display(size), t.text, 27 * s);
+            y += 27 * s;
+        }
+        line(v.offset, Theme::font(small), t.text, 18 * s);
+        y += 18 * s;
+
+        // The next best, as far as there is room for them
+        const double row = 20 * s;
+        const int shown = std::min(int(v.alternatives.size()), int((above + block - y + .5) / row));
+        y = above + block - shown * row - (block < 118 * s ? 0 : (v.alternatives.size() - shown) * row);
+        for (int i = 0; i < shown; i++, y += row) {
+            double letters = 14 * s;
+            while (letters > 9 && lineOf(v.alternatives[i], Theme::display(letters)) > wide) letters -= .5;
+            const QFont font = Theme::display(letters);
+            line(v.alternatives[i], font, t.text, row);
+            // which way from the ring's middle, when there is room for all of it
+            const double used = lineOf(v.alternatives[i], font) + 12 * s;
+            if (lineOf(v.alternativeOffsets[i], Theme::font(small)) <= wide - used) line(v.alternativeOffsets[i], Theme::font(small), t.textSecondary, row, used);
+        }
+    }
+
+    if (!v.foot.isEmpty()) out.texts << Text{v.foot, QRectF(W - side - words, out.strip.top() + 6 * s, words, strip - 12 * s), Theme::font(print), v.footIsProblem ? t.text : t.textSecondary, true};
+    return out;
+}
+
 void OverlayWindow::paintEvent(QPaintEvent*) {
     QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
     const ThemeColors& t = colors();
-    const View v = viewOf(*state_, adjusting_, idle_, message_, messageIsProblem_, note_);
-    const double s = scale(), W = width(), H = height();
-    p.fillRect(rect(), t.background);
+    const Scene scene = this->scene();
+    const double s = scale(), radius = kCardRadius * s;
+    const QRectF window = rect();
 
-    // The frame: red; dashed white while it can be dragged
-    const int line = std::max(2, int(std::lround(2 * s)));
+    // While it is moved, all the room it may take can be seen, and grabbed: Windows lets a click through where a window is clear
     if (adjusting_) {
-        p.setPen(QPen(t.text, line, Qt::DashLine));
-        p.drawRect(QRectF(line / 2.0, line / 2.0, W - line, H - line));
-    } else {
-        p.fillRect(QRectF(0, 0, W, line), t.accent);
-        p.fillRect(QRectF(0, H - line, W, line), t.accent);
-        p.fillRect(QRectF(0, 0, line, H), t.accent);
-        p.fillRect(QRectF(W - line, 0, line, H), t.accent);
+        QColor room = t.background;
+        room.setAlphaF(.6);
+        paintPanel(p, window, radius, room);
     }
+    paintPanel(p, scene.panel, radius, t.background);
+    QPainterPath panel;
+    panel.addRoundedRect(scene.panel, radius, radius);
+    if (!scene.strip.isEmpty()) {
+        QPainterPath strip;
+        strip.addRect(scene.strip);
+        p.fillPath(panel.intersected(strip), t.raised);
+        if (scene.problem) paintPanel(p, QRectF(16 * s, scene.strip.top() + 8 * s, 3 * s, scene.strip.height() - 16 * s), 1.5 * s, t.accent);
+    }
+    paintPanel(p, scene.panel, radius, QColor(), t.outline, std::max(1.0, s));
 
-    const double pad = 14 * s, inner = W - 2 * pad;
-    const double small = std::max(10.0, 12 * s);   // small print stops shrinking where it stops being readable
-    double y = 10 * s;
-    const auto words = [&](const QRectF& box, const QString& text, double pixels, bool bold, const QColor& color, int flags = Qt::AlignLeft | Qt::AlignVCenter) {
-        p.setFont(Theme::font(pixels, bold));
-        p.setPen(color);
-        const bool wraps = flags & Qt::TextWordWrap;
-        p.drawText(box, flags, wraps ? text : QFontMetricsF(p.font()).elidedText(text, Qt::ElideRight, box.width()));
-    };
-    // A rank: a red square outline around a white number, which stays readable at any opacity
-    const auto rank = [&](const QRectF& box, int number) {
-        const double edge = std::max(1.5, 2 * s);
-        p.setPen(QPen(t.accent, edge));
-        p.setBrush(Qt::NoBrush);
-        p.drawRect(box.adjusted(edge / 2, edge / 2, -edge / 2, -edge / 2));
-        words(box, QString::number(number), box.height() * .6, true, t.text, Qt::AlignCenter);
-    };
+    paintGauge(p, scene.gauge, scene.share, scene.figure);
+    for (const Text& text : scene.texts) {
+        p.setFont(text.font);
+        p.setPen(text.color);
+        if (text.wraps) p.drawText(text.box, Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, text.text);
+        else paintLine(p, text.box, text.text, Qt::AlignLeft);
+    }
+    if (!adjusting_) return;
 
-    // Which ring, on which map
-    const QRect done = doneRect();
-    words(QRectF(pad, y, inner - (done.isValid() ? done.width() + 8 * s : 0), 20 * s), v.header, 13 * s, true, t.text);
-    if (done.isValid()) {
-        p.fillRect(done, t.accent);
-        words(QRectF(done), QStringLiteral("DONE"), 12 * s, true, t.onAccent, Qt::AlignCenter);
-    }
-    y += 26 * s;
+    const QRectF done = doneRect();
+    paintPanel(p, done, kControlRadius * s, overDone_ ? t.accentHover : t.accentFill);
+    p.setFont(Theme::font(12 * s, true));
+    p.setPen(t.onAccent);
+    paintLine(p, done, QStringLiteral("DONE"));
 
-    // Two lines are kept for a message; a longer one takes the room it needs, and the lower spots make way
-    const double bottom = H - 8 * s, footIndent = v.footIsProblem ? 9 * s : 0;
-    double footHeight = 0;
-    if (!v.foot.isEmpty()) {
-        const QRectF room(0, 0, inner - footIndent, bottom - y);
-        const double needs = QFontMetricsF(Theme::font(small)).boundingRect(room, Qt::AlignLeft | Qt::TextWordWrap, v.foot).height();
-        footHeight = std::min(std::max(30 * s, needs), room.height());
-    }
-    if (v.hasSpot) {
-        // The best spot: how likely, and where
-        rank(QRectF(pad, y + 11 * s, 22 * s, 22 * s), 1);
-        p.setFont(Theme::font(38 * s, true));
-        const double figure = QFontMetricsF(p.font()).horizontalAdvance(v.percent);
-        const double x = pad + 30 * s;
-        words(QRectF(x, y, figure + 2, 44 * s), v.percent, 38 * s, true, t.text);
-        const double beside = x + figure + 12 * s, room = W - pad - beside;
-        // a long name is set smaller before it is cut short
-        double name = 18 * s;
-        while (name > 13 * s && QFontMetricsF(Theme::font(name, true)).horizontalAdvance(v.location) > room) name -= s;
-        words(QRectF(beside, y + 3 * s, room, 22 * s), v.location, name, true, t.text);
-        words(QRectF(beside, y + 25 * s, room, 16 * s), v.offset, small, false, t.textSecondary);
-        y += 48 * s;
-        // the same figure as a bar
-        const double track = std::max(3.0, 4 * s);
-        p.fillRect(QRectF(pad, y, inner, track), blend(t.textSecondary, .3, t.background));
-        p.fillRect(QRectF(pad, y, inner * std::clamp(v.share, 0.0, 1.0), track), t.accent);
-        y += track + 9 * s;
-        // The next best
-        for (int i = 0; i < v.alternatives.size(); i++) {
-            if (y + 20 * s > bottom - footHeight + 1) break;
-            rank(QRectF(pad, y + 1 * s, 18 * s, 18 * s), i + 2);
-            const double from = pad + 26 * s, most = inner - 26 * s;
-            words(QRectF(from, y, most, 20 * s), v.alternatives[i], 14 * s, false, t.text);
-            // which way from the ring's middle, when there is room for all of it
-            const double used = QFontMetricsF(Theme::font(14 * s)).horizontalAdvance(v.alternatives[i]) + 12 * s;
-            if (QFontMetricsF(Theme::font(small)).horizontalAdvance(v.alternativeOffsets[i]) <= most - used)
-                words(QRectF(from + used, y + 1 * s, most - used, 20 * s), v.alternativeOffsets[i], small, false, t.textSecondary);
-            y += 22 * s;
-        }
-    } else {
-        words(QRectF(pad, y + 2 * s, inner, std::max(0.0, bottom - footHeight - y - 2 * s)), v.body, 14 * s, false, t.text, Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap);
-    }
-
-    // A message about a capture, or how sure the last reading is
-    if (!v.foot.isEmpty()) {
-        const QRectF box(pad, bottom - footHeight, inner, footHeight);
-        if (v.footIsProblem) p.fillRect(QRectF(box.left(), box.top() + 2 * s, 3 * s, box.height() - 2 * s), t.accent);
-        words(box.adjusted(footIndent, 0, 0, 0), v.foot, small, false, v.footIsProblem ? t.text : t.textSecondary, Qt::AlignLeft | Qt::AlignBottom | Qt::TextWordWrap);
-    }
-
-    // The corner to resize by
-    if (adjusting_) {
-        p.setPen(QPen(t.text, std::max(1.5, 1.5 * s)));
-        for (int i = 1; i <= 3; i++) p.drawLine(QPointF(W - 4 * s - i * 5 * s, H - 5 * s), QPointF(W - 5 * s, H - 4 * s - i * 5 * s));
-    }
+    const double line = std::max(2.0, std::round(2 * s));
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(t.text, line, Qt::DashLine));
+    p.drawRoundedRect(window.adjusted(line / 2, line / 2, -line / 2, -line / 2), radius, radius);
+    p.setPen(QPen(t.text, std::max(1.5, 1.5 * s), Qt::SolidLine, Qt::RoundCap));      // the corner to resize by
+    for (int i = 1; i <= 2; i++) p.drawLine(window.bottomRight() - QPointF(7 * s + i * 5 * s, 7 * s), window.bottomRight() - QPointF(7 * s, 7 * s + i * 5 * s));
 }
 
 } // namespace rp

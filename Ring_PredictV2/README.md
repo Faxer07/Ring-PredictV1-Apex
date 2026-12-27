@@ -36,7 +36,7 @@ the screenshot reader without the game, upload one of the pictures in [docs/samp
 | OpenCV 4 (`core`, `imgproc`, `imgcodecs`, `features2d`) | Finds the in-game map inside a screenshot by matching points of it (SIFT) with the known map pictures, crops to it, and finds the ring circles drawn on it. |
 | nlohmann/json | Reads and writes the human-readable data and settings files, with comments allowed and exact error positions for a file that was edited wrongly. |
 | Windows API `RegisterHotKey`, through one small class | Registers ALT+Z and ALT+Y with the operating system, so they fire while the game has the keyboard. Nothing is installed in the game. |
-| Qt `QScreen::grabWindow` | Takes the picture of the desktop that the capture hotkey reads. |
+| Windows Desktop Duplication, with Qt's `QScreen::grabWindow` beside it | Takes the picture of the screen that the capture hotkey reads. The first hands over the frame the monitor has just shown, for a game that fills the screen too; the second works on every PC. |
 | CMake 3.21+ and Ninja or Visual Studio | One build description for Windows and for the Linux machines the tests run on. |
 
 Everything is native code, and a screenshot is read on a worker thread: the windows stay responsive while a
@@ -72,13 +72,14 @@ The parts, each a class or a small group of them in `src/`:
 | `MapFinder` | Step 1: names the map and measures its place, with width and height apart, so a stretched game is read like any other. |
 | `MapSheet` | Step 2: cuts the map out, lays it flat and takes the map's own picture away, which leaves what the game painted on top. |
 | `RingReader` | Step 3: tells the storm, the white next ring and the green revealed ring apart, and measures each. |
-| `ScreenshotManager` | Takes the picture of the screen or opens the uploaded file, and runs the detector off the main thread. |
-| `CaptureFlow` | From a capture or an upload to rings on the page: the card that shows what was read, with its confidence, and lets the user correct it before confirming. |
+| `ScreenGrab`, `DesktopDuplication` | A picture of every screen as it looks at this moment, taken in two ways, so that one covers for the other. |
+| `ScreenshotManager` | Looks at the screens three times within a second, or opens the uploaded file, and runs the detector off the main thread. |
+| `CaptureFlow`, `CaptureCards` | From a capture or an upload to rings on the page: the card that shows what was read, with its confidence, and lets the user correct it before confirming; and the card that shows what the screen looked like when no map was found. |
 | `OwnWindows` | Which parts of the app's own windows are visible, so that they can be left out of a capture. |
 | `HotkeyManager`, `Hotkey`, `HotkeyBackends` | The two bindings, the conflict rules, and the registration with Windows. |
 | `SettingsManager` | `config.json`: hotkeys, overlay options and placement. |
 | `DataModels` | The data schema, its validation, and `DataStore`, which loads, watches, imports, exports and resets the JSON files. |
-| `Theme`, `Widgets` | The eight colors, the typeface, and the controls drawn with them. |
+| `Theme`, `Widgets` | The colors, the two typefaces, and the controls drawn with them. |
 
 ```
 Ring_PredictV2/
@@ -92,10 +93,10 @@ Ring_PredictV2/
     README.md                   every field, and where to put real data
   resources/
     images/                     map pictures
-    fonts/                      Cousine (SIL Open Font License)
+    fonts/                      Barlow and Barlow Semi Condensed (SIL Open Font License)
     stylesheets/theme.qss       the colors and the style rules
     app.ico, app.rc             the program's icon
-  tests/                        21 test programs, with real screenshots of the game in fixtures/screens
+  tests/                        23 test programs, with real screenshots of the game in fixtures/screens
   tools/                        scripts that rebuild the data, the test references and the icon
   docs/
     MANUAL_TEST_CHECKLIST.md    the step-by-step manual test
@@ -177,12 +178,12 @@ QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
 
 **Home.** Pick the map and the ring you are looking at (RING 2, 3 or 4), then either tap the middle of your
 newest ring on the map, or let the app read a screenshot. The map shades where the last ring should end:
-the brighter red is where half of the games end, the darker red around it where 8 in 10 end. Under the map: the most likely
-location with its probability and rank badge, how far it is from the ring's center and in which direction,
-the next two alternatives, an explanation that refers to the pull center, the sentence with the number of
-recorded games behind it, the odds by location as horizontal bars, and how often the prediction is right
-from this ring on this map. `ZOOM IN` enlarges the map around the ring; a ring can be dragged for fine
-placement, and `NEW GAME` starts over.
+the brighter red is where half of the games end, the darker red around it where 8 in 10 end. Beside the map,
+or below it in a narrow window: the most likely location with its probability and rank badge, how far it is
+from the ring's center and in which direction, the next two alternatives, an explanation that refers to the
+pull center, the sentence with the number of recorded games behind it, the odds by location as horizontal
+bars, and how often the prediction is right from this ring on this map. `ZOOM IN` enlarges the map around the
+ring; a ring can be dragged for fine placement, and `NEW GAME` starts over.
 
 **The overlap warning.** A ring can never stick out of the ring before it. When the circles on the map do,
 the page shows, for example, `RING 3 STICKS OUT OF YOUR RING 2 BY ABOUT 345 M, WHICH THE GAME NEVER ALLOWS.
@@ -192,24 +193,31 @@ ONE OF THE TWO CIRCLES IS OFF.` and gives no prediction until one of the two is 
 window, or pasting one (CTRL+V) all do the same: the app finds the map in the picture, recognizes which map
 it is and reads the rings drawn on it. PNG, JPG, BMP and WebP files are accepted.
 
-**Reading the screen.** ALT+Z does the same with a picture of the desktop (every monitor is searched). The
-app's own windows and the overlay are left out of that picture, so only the game's map can be found.
+**Reading the screen.** ALT+Z does the same with a picture of every screen. It looks at once, and again 0.3
+and 0.8 seconds later, because the map is often open for less than a second and slides in when it opens; the
+first look that shows the map with a ring counts. The app's own windows and the overlay are left out of the
+picture, so only the game's map can be found.
 
 **Confirming.** What was read is put on the map at once and shown on a card: a cut-out of the picture with
-the circles that were found, the map with how well it matched (`MATCH 87% (HIGH)`), and the ring with the
-confidence in it (`CONFIDENCE: HIGH`, `MEDIUM` or `LOW`). The map and the ring can be changed on the card,
+the circles that were found, the map with how well it matched (`Match 87% (high)`), and the ring with the
+confidence in it (`Confidence: high`, `medium` or `low`). The map and the ring can be changed on the card,
 and a circle that is off can be dragged on the map. `CONFIRM` keeps the reading, `DISCARD` puts back what
-was there before. When no map is found the page and the overlay say
-`No map detected — open the map and try again.` and nothing changes.
+was there before.
+
+**When no map is found**, the page and the overlay say `No map detected — open the map and try again.` and
+your rings stay as they were. The Home page then shows what the screen looked like to the app, so you can see
+whether the map was in the picture; `SAVE PICTURE` keeps it for a problem report. If the picture came out
+black, the card names the display mode to set in the game.
 
 **When the app's own window is in front of the game's map**, that part of the picture is left out and the rest
 is read. The page and the overlay say that part of the map was hidden, and the ring's confidence is then
-never rated `HIGH`. If too little of the rings shows, they ask to move the window off the map and read it
+never rated high. If too little of the rings shows, they ask to move the window off the map and read it
 again.
 
-**The overlay.** Shows the ring and map, the predicted closing location with its probability, how far it is
-from the ring's center, and the next two alternatives. It appears at launch when it is enabled, and ALT+Y
-shows or hides it. To move or resize it, click `Move or Resize Overlay` in Settings: the overlay then takes
+**The overlay.** Shows the ring and map, the predicted closing location with its probability as a ring that
+has closed that far, how far it is from the ring's center, and the next two alternatives. A warning, or what
+came of a capture, stands below and makes the panel longer. The overlay appears at launch when it is enabled,
+and ALT+Y shows or hides it. To move or resize it, click `Move or Resize Overlay` in Settings: the overlay then takes
 the mouse, is dragged by its body and resized by its lower right corner; `DONE` on the overlay, its
 right-click menu, or the same Settings button ends the mode. Position, size and opacity are remembered.
 
@@ -228,7 +236,7 @@ shows where that file and the data folder are.
 is always on top and click-through, and showing it does not take the keyboard or the mouse from the game.
 When `Enable Overlay` is off in Settings, ALT+Y does nothing.
 
-**ALT+Z, screen capture.** Takes a picture of the desktop and looks for the map in it. While a capture or
+**ALT+Z, screen capture.** Takes a picture of every screen and looks for the map in it. While a capture or
 an upload is still being read, further presses are ignored. If no map is found:
 `No map detected — open the map and try again.` If one is found, the map and ring are filled in with the
 detected values and their confidence, and the user confirms or corrects them.
@@ -251,18 +259,24 @@ the Home page points there. `Reset to Defaults` restores ALT+Z and ALT+Y.
 | Use | Color |
 | --- | --- |
 | Background of windows, pages and the overlay | `#000000` |
-| Accent: buttons, selected cards and map buttons, badges, legend, chart bars, rings | `#FF0000` |
-| A red button under the pointer | `#FF4D4D` |
-| Inactive or disabled accent: outlines, tracks, switched-off buttons | `#800000` (maroon) |
-| A control under the pointer | `#1F0000` |
+| Cards | `#121212` |
+| Buttons, fields and lists on them; the same under the pointer | `#1F1F1F`, `#2E2E2E` |
+| Lines around cards; lines around what can be pressed | `#2A2A2A`, `#616161` |
+| Accent: the odds ring, chart bars, the map's shading and circles, the mark under the open page | `#FF0000` |
+| Red areas with white text: main buttons, the selected ring card and map button, badges | `#EB0000` |
+| The same under the pointer | `#C80000` |
+| Inactive accent: switched-off red buttons, the part of a bar that is not filled | `#800000` (maroon) |
 | Text | `#FFFFFF` |
-| Secondary text | `#A6A6A6` |
-| Text on red | `#000000` |
+| Secondary text | `#A8A8A8` |
 
-Contrast of every text and background pairing the app uses: white on black 21:1, gray on black 8.6:1, black
-on red 5.3:1, black on the lighter red 6.4:1, white on maroon 11:1. All are above 4.5:1; a test computes
-them from the style sheet and fails if one drops below. Another test fails if any color of the style sheet
-or of the app's own drawing is a yellow.
+Red areas that carry white text are a shade deeper than `#FF0000`, because white on `#FF0000` is only 4.0:1.
+Contrast of the text and background pairings: white on black 21:1 and on a card 18.7:1, gray on a card 7.9:1
+and on a button under the pointer 5.7:1, white on red 4.6:1 and on maroon 11:1. All are above 4.5:1; a test
+computes them from the style sheet and fails if one drops below. Another test fails if any color of the style
+sheet or of the app's own drawing is a yellow.
+
+Sentences are set in Barlow, headings, labels and figures in Barlow Semi Condensed. Both typefaces are compiled
+into the program; their license is in `resources/fonts/OFL.txt`.
 
 The colors are defined once, at the top of `resources/stylesheets/theme.qss`. To change them, put an edited
 copy at `resources\stylesheets\theme.qss` beside the program; it is used instead of the built-in one. A
@@ -297,7 +311,7 @@ field. In short:
 The shipped files are real data, not placeholders: 10,743 recorded games across the five maps, taken from
 V1 (`tools/export_v1_data.js` rebuilds them). `maps.json` also carries optional fields the spec does not
 name (map size, ring radii, pull center, measured accuracy); a map that leaves them out gets stand-in
-geometry and is marked `PLACEHOLDER GEOMETRY`.
+geometry and is marked `placeholder geometry`.
 
 A saved edit is picked up within a second. A file that is broken by an edit is refused with the file, the
 entry and the reason, and the last good data stays in use. `Import Data...` copies chosen files in,
@@ -311,7 +325,7 @@ entry and the reason, and the last good data stays in use. `Import Data...` copi
 | Overlay hotkey | `ALT+Y` |
 | Overlay enabled | yes |
 | Overlay opacity | 70% |
-| Overlay size and position | 440 x 190, centered in the upper part of the main screen |
+| Overlay size and position | 440 x 190 at most, centered in the upper part of the main screen; the panel is as tall as its text |
 | Initial map | E-DISTRICT |
 | Initial ring | Ring 2 |
 | Colors | as in [Theme](#theme) |
@@ -320,9 +334,10 @@ entry and the reason, and the last good data stays in use. `Import Data...` copi
 
 ## Acceptance criteria
 
-How each criterion of the build specification is covered. "Tests" are the automated tests in `tests/`
-(21 programs, 676 test cases), which run on Linux without a display; "Windows" marks what depends on Windows
-itself. That part was tried under Wine (see [Limits](#limits)), and the manual checklist covers it.
+How each criterion of the build specification is covered. "Tests" are the automated tests in `tests/`: 22
+programs with 730 test cases that run without a display, on Linux and on Windows, and `tst_desktop`, which
+captures the real desktop of a Windows machine. "Windows" marks what depends on Windows itself (see
+[Limits](#limits)); the manual checklist covers it.
 
 | Criterion | Covered by |
 | --- | --- |
@@ -342,15 +357,15 @@ happen is what the program does.
 
 ## Limits
 
-- **Not run on a Windows PC by its author.** The program was built and tested on Linux. The Windows version
-  was compiled with the MinGW cross-compiler and run under Wine 9.0, which runs Windows programs on Linux.
-  All 19 test programs of the first version passed there, and the program itself was used beside a stand-in for the game: both
-  hotkeys while the stand-in had the keyboard, clicks through the overlay, moving and resizing it, reading
-  the map off the screen, upload, paste, rebinding, and the data files. Still open is what only a Windows PC
-  can show: the build with Visual Studio and `windeployqt`, the overlay staying out of captures, display
-  scaling, several monitors, and the game itself. The manual checklist is the test for those.
-- **The game must run in Borderless Window or Windowed mode.** No ordinary window can be shown over an
-  exclusive-fullscreen game, and a picture of the desktop taken while one runs can be black.
+- **Not tried with the game by its author.** Every push is built with Visual Studio and tested on a Windows
+  Server 2022 machine at GitHub, taking a picture of a real Windows desktop included. The program itself was
+  used under Wine 9.0, which runs Windows programs on Linux, beside a stand-in for the game: both hotkeys while
+  the stand-in had the keyboard, clicks through the overlay, moving and resizing it, reading the map off the
+  screen, upload, paste, rebinding, and the data files. Still open is what only a PC for playing can show: the
+  game itself, HDR, display scaling, and several or turned monitors. The manual checklist is the test for those.
+- **The overlay needs the game in Borderless Window or Windowed mode.** No ordinary window can be shown over an
+  exclusive-fullscreen game. The capture hotkey asks the graphics card for the frame on the screen and so may
+  read the map there as well; that has not been tried.
 - **A game running as administrator** only passes ALT+Z and ALT+Y on when Ring_PredictV2 runs as
   administrator too. That is how Windows separates privilege levels.
 - **The overlay is left out of screen captures** on Windows 10 version 2004 and newer, so that the app
@@ -367,8 +382,8 @@ happen is what the program does.
   points of the map, so it copes with a changed corner, but a map redrawn as a whole needs one more picture under
   `otherMatchImages` (see [data/README.md](data/README.md)). The pictures the app shows for World's Edge and Olympus
   are V1's and older than the maps in the game now.
-- **Confidence is a rating, not a probability.** `MATCH nn%` is how well the picture matched the map
-  (25% and up is MEDIUM, 40% and up is HIGH); the ring confidence comes from how clearly the circle stood
+- **Confidence is a rating, not a probability.** `Match nn%` is how well the picture matched the map
+  (25% and up is medium, 40% and up is high); the ring confidence comes from how clearly the circle stood
   out.
 - **The numbers in the specification's example** (`43%`, `ENERGY BANK`, `625` games) depend on the ring
   placed. The tests pin the wording and format of those lines, and the values against V1.
@@ -387,6 +402,10 @@ happen is what the program does.
 - A capture or upload is applied at once and then confirmed or discarded, rather than held back until
   confirmed, so that the prediction is on the overlay immediately in a match.
 - The specification's example text `25% — [Location]` is taken literally, with an em dash.
+- Labels and sentences the specification gives appear letter for letter, capitals included. Sentences it does
+  not give are written in normal case, because they are easier to read that way.
+- The specification calls its color codes examples. Red areas with white text use `#EB0000` instead of
+  `#FF0000`, so that the text on them can be read.
 - Opacity 0% is allowed, as the specification's 0 to 100 range says, with a note in Settings that the
   overlay cannot be seen at 0%.
 - Closing the main window quits the app and releases the hotkeys.

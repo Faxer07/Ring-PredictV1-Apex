@@ -19,7 +19,6 @@ namespace rp {
 
 namespace {
 
-const double kSlim = .82;              // map lettering, as a share of its normal width
 const int kGlideMs = 380;
 const int kTapPause = 450;             // a second tap sooner than this is the same tap (a double click)
 const int kKeyRun = 900;               // arrow keys closer together than this are one step for Undo
@@ -346,13 +345,13 @@ void MapRenderer::focusOutEvent(QFocusEvent* e) { QWidget::focusOutEvent(e); upd
 
 // ---- Drawing
 
-const QPainterPath& MapRenderer::lettering(const QString& text, int pixels, bool bold) {
-    const QString key = QString::number(pixels) + (bold ? 'b' : 'r') + text;
+const QPainterPath& MapRenderer::lettering(const QString& text, int pixels) {
+    const QString key = QString::number(pixels) + QLatin1Char(' ') + text;
     auto it = letters_.find(key);
     if (it == letters_.end()) {
         if (letters_.size() > 3000) letters_.clear();
         QPainterPath path;
-        path.addText(0, 0, Theme::font(pixels, bold), text);
+        path.addText(0, 0, Theme::display(pixels), text);
         it = letters_.insert(key, path);
     }
     return *it;
@@ -375,14 +374,12 @@ void MapRenderer::paintEvent(QPaintEvent*) {
     const StageTuning& S = stageTuning(f.n);
     const double rx = X(f.x), ry = Y(f.y), rr = m->ringRadii[size_t(f.n) - 1] * k;
     const auto circle = [&](double x, double y, double r, const QPen& pen) { c.setBrush(Qt::NoBrush); c.setPen(pen); c.drawEllipse(QPointF(x, y), r, r); };
-    const auto advance = [&](const QString& s, int px, bool bold) { return QFontMetricsF(Theme::font(px, bold)).horizontalAdvance(s); };
-    // lettering with a dark edge, set a little narrow so more place names fit; (x, y) is the baseline's middle or left end
-    const auto type = [&](const QString& s, double x, double y, const QColor& color, double edge, int px, bool bold, bool centered) {
-        const QPainterPath& glyphs = lettering(s, px, bold);
+    const auto advance = [&](const QString& s, int px) { return QFontMetricsF(Theme::display(px)).horizontalAdvance(s); };
+    // lettering with a dark edge; (x, y) is the baseline's middle or left end
+    const auto type = [&](const QString& s, double x, double y, const QColor& color, double edge, int px, bool centered) {
+        const QPainterPath& glyphs = lettering(s, px);
         c.save();
-        c.translate(x, y);
-        c.scale(kSlim, 1);
-        if (centered) c.translate(-advance(s, px, bold) / 2, 0);
+        c.translate(centered ? x - advance(s, px) / 2 : x, y);
         if (edge > 0) c.strokePath(glyphs, QPen(shade(ink, .88), edge, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         c.fillPath(glyphs, color);
         c.restore();
@@ -473,7 +470,7 @@ void MapRenderer::paintEvent(QPaintEvent*) {
     // the middle of the ring
     c.setPen(line(ink, 2));
     c.setBrush(own);
-    c.drawRect(QRectF(rx - 4, ry - 4, 8, 8));
+    c.drawEllipse(QPointF(rx, ry), 4.5, 4.5);
     taken.push_back(QRectF(rx - 7, ry - 7, 14, 14));
 
     // the three spots: a dashed circle each, and a numbered badge
@@ -490,30 +487,25 @@ void MapRenderer::paintEvent(QPaintEvent*) {
         const double x = X(s.x), y = Y(s.y), r = (i ? 9 : 12) * big * (zoomed ? 1.15 : 1), low = zoomed ? 26 * big : 0;
         if (zoomed) {                                  // close up there is room for the figure too
             const bool above = std::hypot(x - rx, y + (r + 12 * big) - ry) < (i ? 24 : 30) * big;
-            type(GameState::percentText(s.p), x, above ? y - (r + 6) : y + (r + (i ? 18 : 23) * big), own, 5, int(std::lround((i ? 18 : 25) * big)), true, true);
+            type(GameState::percentText(s.p), x, above ? y - (r + 6) : y + (r + (i ? 18 : 23) * big), own, 5, int(std::lround((i ? 18 : 25) * big)), true);
         }
-        c.setPen(line(ink, 2));
-        c.setBrush(hot);
-        c.drawRect(QRectF(x - r, y - r, 2 * r, 2 * r));
-        const QString number = QString::number(i + 1);
-        const int px = int(std::lround(r * 1.55));
-        c.save();
-        c.translate(x - advance(number, px, true) / 2, y + r * .52);
-        c.fillPath(lettering(number, px, true), t.onAccent);
-        c.restore();
+        const double across = std::round(2 * r);       // on whole pixels, so that its edges are sharp
+        const QRectF badge(std::round(x - r), std::round(y - r), across, across);
+        paintPanel(c, badge.adjusted(-1.5, -1.5, 1.5, 1.5), kBadgeRadius + 2, ink);
+        paintBadge(c, badge, QString::number(i + 1));
         taken.push_back(QRectF(x - r - 5, y - r - 3 - low, 2 * r + 10, 2 * r + 6 + 2 * low));
     }
 
     // the scale, inside the corner bracket
     const int unit = scaleUnit(view_.span);
     const QString scale = QStringLiteral("%1 M").arg(unit);
-    const double len = unit * k, wide = len + 26 + advance(scale, 13, false) * kSlim;
+    const double len = unit * k, wide = len + 26 + advance(scale, 13);
     taken.push_back(QRectF(0, 0, wide + 24, 48));
-    c.fillRect(QRectF(18, 18, wide, 24), shade(ink, .75));
+    paintPanel(c, QRectF(18, 18, wide, 24), kBadgeRadius, shade(ink, .75));
     c.setPen(line(hot, 1.5));
     c.setBrush(Qt::NoBrush);
     c.drawPolyline(QPolygonF({QPointF(26, 26), QPointF(26, 32), QPointF(26 + len, 32), QPointF(26 + len, 26)}));
-    type(scale, 33 + len, 34.5, own, 0, 13, false, false);
+    type(scale, 33 + len, 34.5, own, 0, 13, false);
 
     // names, biggest locations first, wherever one fits
     const double size = (zoomed ? 14 : 12) * (css > 520 ? 1.12 : 1);
@@ -521,13 +513,13 @@ void MapRenderer::paintEvent(QPaintEvent*) {
     const QColor away = own.darker(118);               // names outside the ring are a shade quieter
     const auto fits = [&](const QStringList& lines, const QPointF& at, bool overLine = false) {
         double widest = 0;
-        for (const QString& s : lines) widest = std::max(widest, advance(s, namePx, true) * kSlim);
+        for (const QString& s : lines) widest = std::max(widest, advance(s, namePx));
         const double tall = lines.size() * size;
         const QRectF b(at.x() - widest / 2 - 2, at.y() - tall / 2 - 1, widest + 4, tall + 2);
         const double nearest = std::hypot(std::max({b.left() - rx, 0.0, rx - b.right()}), std::max({b.top() - ry, 0.0, ry - b.bottom()}));
         const double farthest = std::hypot(std::max(rx - b.left(), b.right() - rx), std::max(ry - b.top(), b.bottom() - ry));
         if (!isFree(b) || (!overLine && nearest < rr + 5 && farthest > rr - 5)) return false;    // taken, or on the ring's line
-        for (qsizetype i = 0; i < lines.size(); i++) type(lines[i], at.x(), at.y() - tall / 2 + size * (i + .8), nearest > rr ? away : own, 3.5, namePx, true, true);
+        for (qsizetype i = 0; i < lines.size(); i++) type(lines[i], at.x(), at.y() - tall / 2 + size * (i + .8), nearest > rr ? away : own, 3.5, namePx, true);
         taken.push_back(b.adjusted(-size * .6, 0, size * .6, 0));        // names side by side must not read as one
         return true;
     };
@@ -569,14 +561,14 @@ void MapRenderer::paintEvent(QPaintEvent*) {
     const double corners[4][4] = {{10, 10, 1, 1}, {w - 10, 10, -1, 1}, {10, h - 10, 1, -1}, {w - 10, h - 10, -1, -1}};
     for (const auto& q : corners) c.drawPolyline(QPolygonF({QPointF(q[0] + 24 * q[2], q[1]), QPointF(q[0], q[1]), QPointF(q[0], q[1] + 24 * q[3])}));
 
-    if (pulse_.state() == QAbstractAnimation::Running) {
-        const double strength = pulse_.currentValue().toDouble();
-        c.setRenderHint(QPainter::Antialiasing, false);
-        c.setPen(QPen(shade(hot, strength), 4));
-        c.drawRect(rect().adjusted(2, 2, -3, -3));
-    }
+    // the panel's corners are round, like those of the cards beside it
+    QPainterPath corner;
+    corner.addRect(QRectF(rect()));
+    corner.addRoundedRect(QRectF(rect()), kCardRadius, kCardRadius);
+    c.fillPath(corner, t.background);
+    if (pulse_.state() == QAbstractAnimation::Running) paintPanel(c, rect(), kCardRadius, QColor(), shade(hot, pulse_.currentValue().toDouble()), 4);
     // the keyboard is here
-    if (showsKeyboardFocus(this)) paintFocusFrame(c, rect());
+    if (showsKeyboardFocus(this)) paintFocusFrame(c, rect(), kCardRadius);
 }
 
 } // namespace rp

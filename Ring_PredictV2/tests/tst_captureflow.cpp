@@ -10,6 +10,7 @@
 
 #include "CaptureCards.h"
 #include "CaptureFlow.h"
+#include "Crowded.h"
 #include "GameState.h"
 #include "HomePage.h"
 #include "MapRenderer.h"
@@ -77,6 +78,15 @@ class TestCaptureFlow : public QObject {
         Point ring(int n) const { return state.ring(n).value_or(Point{-1, -1}); }
     };
     double size(const char* map) const { return kit_->data->maps[size_t(kit_->map(map))].sizeMeters; }
+    static int yellowOutside(const QImage& shot, const QList<QRect>& pictures) {
+        int yellow = 0;
+        for (int y = 0; y < shot.height(); y++) for (int x = 0; x < shot.width(); x++) {
+            bool picture = false;
+            for (const QRect& own : pictures) picture = picture || own.contains(x, y);
+            yellow += !picture && Theme::isYellow(shot.pixelColor(x, y));
+        }
+        return yellow;
+    }
 
 private slots:
     void initTestCase() {
@@ -103,18 +113,18 @@ private slots:
 
         QVERIFY(r.cardShows());
         QVERIFY(r.home.isAncestorOf(r.card()));
-        QCOMPARE(r.card()->title(), QString("READ OFF YOUR SCREEN"));
+        QCOMPARE(r.card()->title(), QString("Read off your screen"));
         QCOMPARE(r.card()->mapChoice()->currentText(), QString("E-DISTRICT"));
         QCOMPARE(r.card()->ringChoice()->currentText(), QString("RING 2"));
-        QVERIFY2(QRegularExpression("^MATCH \\d{2,3}% \\((HIGH|MEDIUM|LOW)\\)$").match(r.card()->mapNote()).hasMatch(), qPrintable(r.card()->mapNote()));
-        QVERIFY2(QRegularExpression("^CONFIDENCE: (HIGH|MEDIUM|LOW)$").match(r.card()->ringNote()).hasMatch(), qPrintable(r.card()->ringNote()));
-        QVERIFY(r.card()->mapNote().endsWith("(HIGH)"));             // a clean picture of the map
+        QVERIFY2(QRegularExpression("^Match \\d{2,3}% \\((high|medium|low)\\)$").match(r.card()->mapNote()).hasMatch(), qPrintable(r.card()->mapNote()));
+        QVERIFY2(QRegularExpression("^Confidence: (high|medium|low)$").match(r.card()->ringNote()).hasMatch(), qPrintable(r.card()->ringNote()));
+        QVERIFY(r.card()->mapNote().endsWith("(high)"));             // a clean picture of the map
         QVERIFY(!r.card()->picture().isNull());                      // the cut-out map, to check the circle against
-        QCOMPARE(r.home.status(), QString("E-DISTRICT, RING 2 READ OFF YOUR SCREEN. CHECK IT, THEN CONFIRM."));
+        QCOMPARE(r.home.status(), QString("E-District, Ring 2 read off your screen. Check it, then confirm."));
         // the overlay carries the answer into the game
         QVERIFY(r.overlay.isVisible());
         QVERIFY(r.overlay.lines().contains(r.state.results().spots[0].location));
-        QVERIFY(r.overlay.note().startsWith("MATCH ") && r.overlay.note().endsWith("NOT CONFIRMED YET."));
+        QVERIFY(r.overlay.note().startsWith("Match ") && r.overlay.note().endsWith("Not confirmed yet."));
     }
 
     void withNoMapOnTheScreenItSaysSoAndChangesNothing() {
@@ -158,7 +168,7 @@ private slots:
         QVERIFY(!r.cardShows());
         QCOMPARE(r.state.mapName(), QString("E-DISTRICT"));
         QCOMPARE(r.ring(2).x, placed.x);
-        QCOMPARE(r.home.status(), QString("CONFIRMED: RING 2 ON E-DISTRICT."));
+        QCOMPARE(r.home.status(), QString("Confirmed: Ring 2 on E-District."));
         QVERIFY(r.overlay.note().isEmpty());
         QVERIFY(!r.shots.canReread());
     }
@@ -176,7 +186,7 @@ private slots:
         QCOMPARE(r.state.mapName(), QString("OLYMPUS"));
         QCOMPARE(r.state.stage(), 3);
         QCOMPARE(r.ring(3).x, 2000.0);
-        QCOMPARE(r.home.status(), QString("DISCARDED. YOUR RINGS ARE AS THEY WERE."));
+        QCOMPARE(r.home.status(), QString("Discarded. Your rings are as they were."));
         QVERIFY(r.overlay.note().isEmpty());
         r.state.setMapByName("E-DISTRICT");
         QVERIFY(!r.state.ring(2));                                   // nothing of the reading is left behind
@@ -193,7 +203,7 @@ private slots:
         QVERIFY(std::hypot(r.ring(3).x - .53 * m, r.ring(3).y - .49 * m) < 40);    // the same circle, now called Ring 3
         QVERIFY(std::hypot(r.ring(2).x - .50 * m, r.ring(2).y - .52 * m) < 40);    // and the circle outside it Ring 2
         QCOMPARE(r.card()->ringChoice()->currentText(), QString("RING 3"));
-        QCOMPARE(r.home.status(), QString("TAKEN AS RING 3. CHECK IT, THEN CONFIRM."));
+        QCOMPARE(r.home.status(), QString("Taken as Ring 3. Check it, then confirm."));
         QTest::mouseClick(r.card()->discardButton(), Qt::LeftButton);
         QVERIFY(!r.state.ring(3) && !r.state.ring(2));
     }
@@ -211,9 +221,9 @@ private slots:
         QVERIFY(r.flow.isPending());
         QCOMPARE(r.state.mapName(), QString("OLYMPUS"));             // the user said so
         QVERIFY(!r.state.ring(2));                                   // but this picture has no OLYMPUS ring to give
-        QCOMPARE(r.card()->mapNote(), QString("NO MATCH WITH OLYMPUS"));
-        QVERIFY(r.card()->ringNote().contains("NO RING"));
-        QVERIFY(r.home.status().startsWith("THE PICTURE DOES NOT MATCH OLYMPUS."));
+        QCOMPARE(r.card()->mapNote(), QString("No match with Olympus"));
+        QVERIFY(r.card()->ringNote().contains("No ring"));
+        QVERIFY(r.home.status().startsWith("The picture does not match Olympus."));
         r.state.setMapByName("E-DISTRICT");
         QVERIFY(!r.state.ring(2));                                   // the first reading was taken back
         r.state.setMapByName("OLYMPUS");
@@ -223,7 +233,7 @@ private slots:
         r.settle();
         QCOMPARE(r.state.mapName(), QString("E-DISTRICT"));
         QVERIFY(r.state.ring(2).has_value());
-        QVERIFY(r.card()->mapNote().startsWith("MATCH "));
+        QVERIFY(r.card()->mapNote().startsWith("Match "));
         QVERIFY(r.card()->confirmButton()->isEnabled());
     }
 
@@ -237,7 +247,7 @@ private slots:
         QVERIFY(r.flow.isPending());
         QCOMPARE(r.state.mapName(), QString("OLYMPUS"));
         QCOMPARE(r.card()->mapChoice()->currentText(), QString("OLYMPUS"));
-        QCOMPARE(r.card()->mapNote(), QString("NO MATCH WITH OLYMPUS"));
+        QCOMPARE(r.card()->mapNote(), QString("No match with Olympus"));
         r.state.setMapByName("E-DISTRICT");
         r.settle();
         QCOMPARE(r.state.mapName(), QString("E-DISTRICT"));
@@ -259,7 +269,7 @@ private slots:
         r.settle();
         QTRY_VERIFY_WITH_TIMEOUT(!r.shots.isBusy() && r.state.mapName() == QString("STORM POINT"), 60000);
         QCOMPARE(r.card()->mapChoice()->currentText(), QString("STORM POINT"));
-        QCOMPARE(r.card()->mapNote(), QString("NO MATCH WITH STORM POINT"));
+        QCOMPARE(r.card()->mapNote(), QString("No match with Storm Point"));
     }
 
     void theFlowSaysWhenItIsBusyFromTheKeyPressToTheAnswer() {
@@ -315,16 +325,16 @@ private slots:
         QVERIFY(ring23_.save(path));
         Rig r(*kit_);
         r.flow.readFile(path);
-        QCOMPARE(r.home.status(), QString("READING my map.png..."));
+        QCOMPARE(r.home.status(), QString("Reading my map.png..."));
         r.settle();
         QCOMPARE(r.grabs, 0);                                        // the screen is not looked at
         QVERIFY(r.flow.isPending());
         QCOMPARE(r.state.mapName(), QString("OLYMPUS"));
         QCOMPARE(r.state.stage(), 3);
         QVERIFY(r.state.ring(2).has_value() && r.state.ring(3).has_value());
-        QCOMPARE(r.card()->title(), QString("READ FROM my map.png"));
+        QCOMPARE(r.card()->title(), QString("Read from my map.png"));
         QCOMPARE(r.card()->ringChoice()->currentText(), QString("RING 3"));
-        QCOMPARE(r.home.status(), QString("OLYMPUS, RINGS 2 AND 3 READ FROM my map.png. CHECK IT, THEN CONFIRM."));
+        QCOMPARE(r.home.status(), QString("Olympus, Rings 2 and 3 read from my map.png. Check them, then confirm."));
         QVERIFY(!r.overlay.isVisible());                             // an upload happens in the window, not in the game
     }
 
@@ -343,16 +353,16 @@ private slots:
         QVERIFY(!r.flow.isPending());
         r.flow.readFile(text);
         r.settle();
-        QCOMPARE(r.home.status(), QString("notes.txt DID NOT OPEN AS A PICTURE. TRY A PNG OR JPG SCREENSHOT."));
+        QCOMPARE(r.home.status(), QString("notes.txt did not open as a picture. Try a PNG or JPG screenshot."));
         QVERIFY(!r.flow.isPending());
     }
 
     void aPastedPictureIsRead() {
         Rig r(*kit_);
-        r.flow.readImage(ring2_, "THE PASTED PICTURE");
+        r.flow.readImage(ring2_, "the pasted picture");
         r.settle();
         QVERIFY(r.flow.isPending());
-        QCOMPARE(r.card()->title(), QString("READ FROM THE PASTED PICTURE"));
+        QCOMPARE(r.card()->title(), QString("Read from the pasted picture"));
         QCOMPARE(r.state.mapName(), QString("E-DISTRICT"));
     }
 
@@ -363,9 +373,9 @@ private slots:
         QVERIFY(!r.state.hasPlacedRings());
         QVERIFY(r.flow.isPending());
         QVERIFY(!r.card()->ringChoice()->isEnabled());
-        QCOMPARE(r.card()->ringNote(), QString("RING 1 ONLY"));
-        QVERIFY(r.home.status().startsWith("STORM POINT, RING 1 ONLY. THE ODDS START AT RING 2"));
-        QVERIFY(r.overlay.lines().join(' ').contains("RING 1 ONLY"));
+        QCOMPARE(r.card()->ringNote(), QString("Ring 1 only"));
+        QVERIFY(r.home.status().startsWith("Storm Point, Ring 1 only. The odds start at Ring 2"));
+        QVERIFY(r.overlay.lines().join(' ').contains("Ring 1 only"));
     }
 
     void aMapWithoutARingAsksForATap() {
@@ -373,8 +383,8 @@ private slots:
         r.capture(bare_);
         QCOMPARE(r.state.mapName(), QString("BROKEN MOON"));
         QVERIFY(r.flow.isPending());
-        QCOMPARE(r.card()->ringNote(), QString("NO RING FOUND"));
-        QCOMPARE(r.home.status(), QString("BROKEN MOON, BUT NO RING FOUND. TAP THE MAP TO PLACE YOUR NEWEST RING."));
+        QCOMPARE(r.card()->ringNote(), QString("No ring found"));
+        QCOMPARE(r.home.status(), QString("Broken Moon, but no ring found. Tap the map to place your newest ring."));
     }
 
     void theOverlayStepsAsideWhileTheScreenIsGrabbed() {
@@ -445,7 +455,7 @@ private slots:
         QCOMPARE(own.size(), 2);
         QCOMPARE(opacity[0], 0.0);                                   // the first look: not there, so nothing to cut out
         QVERIFY(!own[0].contains(r.overlay.frameGeometry()));
-        QVERIFY(opacity[1] > .5);                                    // the second: it says "READING THE MAP..."
+        QVERIFY(opacity[1] > .5);                                    // the second: it says "Reading the map..."
         QVERIFY(own[1].contains(r.overlay.frameGeometry()));
         QVERIFY(own[1].contains(r.home.frameGeometry()));
     }
@@ -459,7 +469,7 @@ private slots:
         QVERIFY(r.home.isAncestorOf(r.miss()));
         QCOMPARE(r.miss()->pictures().size(), 1);
         QCOMPARE(r.miss()->pictures().first().size(), desktop_.size());
-        QVERIFY(r.miss()->title().contains("SAW"));
+        QVERIFY(r.miss()->title().endsWith("saw"));
         QVERIFY2(r.miss()->advice().contains("save", Qt::CaseInsensitive), qPrintable(r.miss()->advice()));
         QTest::mouseClick(r.miss()->closeButton(), Qt::LeftButton);
         QVERIFY(!r.missShows());
@@ -483,10 +493,10 @@ private slots:
         r.capture(black);
         QCOMPARE(r.home.status(), kNoMap);                           // the message stays the one of the specification
         QVERIFY(r.missShows());
-        QVERIFY(r.miss()->title().contains("BLACK"));
+        QVERIFY(r.miss()->title().contains("black"));
         QVERIFY2(r.miss()->advice().contains("Borderless Window"), qPrintable(r.miss()->advice()));
         r.capture(desktop_);
-        QVERIFY(!r.miss()->title().contains("BLACK"));
+        QVERIFY(!r.miss()->title().contains("black"));
     }
 
     void theNextReadingTakesTheCardAway() {
@@ -503,7 +513,7 @@ private slots:
         r.flow.dismiss();
         r.capture(desktop_);
         QVERIFY(r.missShows());
-        r.flow.readImage(ring2_, "MY PICTURE");
+        r.flow.readImage(ring2_, "my picture");
         QVERIFY(!r.missShows());
         r.settle();
         QVERIFY(r.cardShows());
@@ -529,9 +539,9 @@ private slots:
 
     void anUploadWithoutAMapNeedsNoSuchCard() {
         Rig r(*kit_);
-        r.flow.readImage(desktop_, "THE PASTED PICTURE");
+        r.flow.readImage(desktop_, "the pasted picture");
         r.settle();
-        QVERIFY(r.home.status().startsWith("No map detected in THE PASTED PICTURE"));
+        QVERIFY(r.home.status().startsWith("No map detected in the pasted picture"));
         QVERIFY(!r.missShows());                                     // the user knows that picture
     }
 
@@ -572,17 +582,33 @@ private slots:
         QVERIFY2(r.miss()->notice().contains("could not be saved", Qt::CaseInsensitive), qPrintable(r.miss()->notice()));
     }
 
-    void theCardOfAMissIsBlackAndRedWithNoYellow() {
+    void theCardOfAMissLooksLikeTheOthersOnThePage() {
         Rig r(*kit_);
         r.capture(desktop_);
+        QVERIFY(qobject_cast<Card*>(r.miss()));
         const QImage shot = r.miss()->grab().toImage();
-        int yellow = 0;
-        for (int y = 0; y < shot.height(); y++) for (int x = 0; x < shot.width(); x++) {
-            bool picture = false;
-            for (const QRect& own : r.miss()->pictureRects()) picture = picture || own.contains(x, y);
-            yellow += !picture && Theme::isYellow(shot.pixelColor(x, y));
+        const QList<QRect> pictures = r.miss()->pictureRects();
+        QCOMPARE(yellowOutside(shot, pictures), 0);
+        QCOMPARE(shot.pixelColor(6, shot.height() / 2), colors().surface);
+        QCOMPARE(shot.pixelColor(0, shot.height() / 2), colors().line);          // it asks for nothing
+        QCOMPARE(shot.pixelColor(pictures.first().topLeft()), colors().surface);  // round corners
+    }
+
+    void theCardOfAMissFitsEveryColumn() {
+        const QList<QList<QImage>> sets = {{desktop_}, {desktop_, kit_->desktop(5, 720)}, {desktop_, desktop_, kit_->desktop(5, 720)}};
+        for (const QList<QImage>& set : sets) for (bool blank : {false, true}) {
+            MissCard card;
+            card.setPictures(set, blank);
+            card.say("Saved: C:\\Users\\Me\\Pictures\\ring-predictor-screen.png");
+            card.show();
+            for (int width : {404, 520, 700, 860}) {
+                card.resize(width, card.heightForWidth(width));
+                QApplication::processEvents();
+                QCOMPARE(card.width(), width);                                   // it does not insist on more
+                QVERIFY2(crowded::trouble(&card).isEmpty(), qPrintable(QString("%1 pictures, %2 px: %3").arg(set.size()).arg(width).arg(crowded::trouble(&card))));
+                for (const QRect& picture : card.pictureRects()) QVERIFY(picture.width() >= 200);      // big enough to know the map in it
+            }
         }
-        QCOMPARE(yellow, 0);
     }
 
     // ---- The app's own window in front of the game's map
@@ -591,14 +617,14 @@ private slots:
         r.capture(blankOut(kit_->screen("E-DISTRICT", 1, .455, .550, 2, .495, .563), QRect(0, 0, 1920, 1080), 1.0, {QRect(204, 574, 1288, 754)}));
         QCOMPARE(r.state.mapName(), QString("E-DISTRICT"));
         QVERIFY(r.state.ring(2));
-        QCOMPARE(r.home.status(), QString("E-DISTRICT, RING 2 READ OFF YOUR SCREEN. RING PREDICTOR'S WINDOW HID PART OF THE MAP: CHECK THE RING, THEN CONFIRM."));
-        QCOMPARE(r.card()->ringNote(), QString("CONFIDENCE: MEDIUM"));       // never HIGH when part of the map is unknown
-        QVERIFY2(r.overlay.note().endsWith("PART OF THE MAP WAS HIDDEN. NOT CONFIRMED YET."), qPrintable(r.overlay.note()));
+        QCOMPARE(r.home.status(), QString("E-District, Ring 2 read off your screen. Ring Predictor's window hid part of the map: check the ring, then confirm."));
+        QCOMPARE(r.card()->ringNote(), QString("Confidence: medium"));       // never high when part of the map is unknown
+        QVERIFY2(r.overlay.note().endsWith("Part of the map was hidden. Not confirmed yet."), qPrintable(r.overlay.note()));
     }
     void whenTheAppsWindowIsInTheWayItSaysWhatToDo() {
         Rig r(*kit_);
         r.capture(blankOut(kit_->screen("BROKEN MOON", 1, .573, .437, 2, .516, .549), QRect(0, 0, 1920, 1080), 1.0, {QRect(705, 58, 1288, 754)}));
-        const QString text = "BROKEN MOON, BUT NO RING FOUND. MOVE RING PREDICTOR'S WINDOW OFF THE MAP AND READ IT AGAIN.";
+        const QString text = "Broken Moon, but no ring found. Move Ring Predictor's window off the map and read it again.";
         QCOMPARE(r.state.mapName(), QString("BROKEN MOON"));
         QVERIFY(!r.state.hasPlacedRings());
         QCOMPARE(r.home.status(), text);
@@ -608,7 +634,7 @@ private slots:
     void ring1InFullViewBesideTheAppsWindowIsNoReasonToMoveIt() {
         Rig r(*kit_);
         r.capture(blankOut(kit_->screen("STORM POINT", 0, 0, 0, 1, .36, .5), QRect(0, 0, 1920, 1080), 1.0, {QRect(1210, 200, 1288, 754)}));
-        QCOMPARE(r.home.status(), QString("STORM POINT, RING 1 ONLY. THE ODDS START AT RING 2: READ THE MAP AGAIN ONCE RING 2 SHOWS."));
+        QCOMPARE(r.home.status(), QString("Storm Point, Ring 1 only. The odds start at Ring 2: read the map again once Ring 2 shows."));
     }
 
     void aNewGameDropsAReadingThatWasNotConfirmed() {
@@ -635,23 +661,52 @@ private slots:
         QVERIFY(r.state.ring(2).has_value());
     }
 
-    void theCardIsBlackAndRedWithNoYellow() {
+    void theCardLooksLikeTheOthersOnThePageAndAsks() {
         Rig r(*kit_);
         r.capture(ring2_);
         QVERIFY(r.cardShows());
+        QVERIFY(qobject_cast<Card*>(r.card()));
         // the cut-out is the game's own picture; the card around it is the app's
         const QImage shot = r.card()->grab().toImage();
         const QRect picture = r.card()->pictureRect();
-        int yellow = 0, red = 0;
-        for (int y = 0; y < shot.height(); y++) for (int x = 0; x < shot.width(); x++) {
-            if (picture.contains(x, y)) continue;
-            const QColor c = shot.pixelColor(x, y);
-            yellow += Theme::isYellow(c);
-            red += c.red() > 200 && c.green() < 90 && c.blue() < 90;
+        QCOMPARE(yellowOutside(shot, {picture}), 0);
+        QCOMPARE(shot.pixelColor(6, shot.height() / 2), colors().surface);
+        QCOMPARE(shot.pixelColor(0, shot.height() / 2), colors().accent);        // the frame of a card that waits for an answer
+        for (const QPoint& corner : {picture.topLeft(), picture.topRight(), picture.bottomLeft(), picture.bottomRight()})
+            QCOMPARE(shot.pixelColor(corner), colors().surface);                 // round corners
+        QVERIFY(shot.pixelColor(picture.center()) != colors().surface);
+    }
+
+    void theCardFitsEveryColumn() {
+        ConfirmCard card;
+        ConfirmCard::Reading reading;
+        reading.title = "Read from Screenshot 2026-12-27 at 14.03.22.png";
+        reading.picture = ring2_.copy(400, 0, 1080, 1080);
+        for (const MapInfo& map : kit_->data->maps) reading.maps << QString::fromStdString(map.name);
+        reading.map = kit_->map("WORLD'S EDGE");
+        reading.ring = 3;
+        reading.mapNote = "No match with World's Edge";
+        reading.ringNote = "Confidence: medium";
+        card.setReading(reading);
+        card.show();
+        for (int width : {404, 520, 700, 860}) {
+            card.resize(width, card.heightForWidth(width));
+            QApplication::processEvents();
+            QCOMPARE(card.width(), width);                                       // it does not insist on more
+            QVERIFY2(crowded::trouble(&card).isEmpty(), qPrintable(QString("%1 px: %2").arg(width).arg(crowded::trouble(&card))));
         }
-        QCOMPARE(yellow, 0);
-        QVERIFY(red > 200);
-        QCOMPARE(shot.pixelColor(6, 6), colors().background);
+    }
+
+    void aLongFileNameLosesItsMiddle() {
+        Rig r(*kit_);
+        r.flow.readImage(ring2_, "Screenshot_2026-12-27_140322_Apex_Legends_E-District_ranked_with_the_squad_final.png");
+        r.settle();
+        QVERIFY(r.cardShows());
+        for (const QString& text : {r.card()->title(), r.home.status()}) {
+            QVERIFY2(text.contains(QChar(0x2026)) && text.contains("Screenshot_2026") && text.contains("final.png"), qPrintable(text));
+            QVERIFY2(!text.contains("ranked"), qPrintable(text));
+        }
+        QVERIFY(r.card()->minimumSizeHint().width() <= 404);                     // the narrowest column of the page
     }
 };
 

@@ -6,22 +6,17 @@
 #include <QList>
 #include <QRect>
 #include <QStringList>
-#include <QWidget>
 
-class QLabel;
+#include "Widgets.h"
 
 namespace rp {
 
-class Button;
-class ComboBox;
-class Notice;
-
 // The card that asks whether a picture was read correctly
-class ConfirmCard : public QWidget {
+class ConfirmCard : public Card {
     Q_OBJECT
 public:
     struct Reading {
-        QString title;                 // "READ OFF YOUR SCREEN"
+        QString title;                 // "Read off your screen"
         QImage picture;                // the map cut out of the picture, with the circles that were found
         QStringList maps;
         int map = -1;
@@ -33,7 +28,7 @@ public:
     void setReading(const Reading& reading);
     void setBusy(bool busy);           // while the picture is read again nothing can be chosen
 
-    QString title() const;
+    QString title() const { return heading(); }
     QString mapNote() const;
     QString ringNote() const;
     QImage picture() const { return picture_; }
@@ -49,11 +44,8 @@ signals:
     void confirmed();
     void discarded();
 
-protected:
-    void paintEvent(QPaintEvent*) override;
-
 private:
-    QLabel *title_, *shot_, *mapNote_, *ringNote_;
+    QLabel *shot_, *mapNote_, *ringNote_;
     ComboBox *map_, *ring_;
     Button *confirm_, *discard_;
     QImage picture_;
@@ -62,7 +54,7 @@ private:
 
 // After a capture without a map: what the screens showed, so that the user can tell a map that was not up yet from
 // a screen that could not be captured. The pictures live in the card and go with it.
-class MissCard : public QWidget {
+class MissCard : public Card {
     Q_OBJECT
 public:
     explicit MissCard(QWidget* parent = nullptr);
@@ -73,7 +65,7 @@ public:
 
     QList<QImage> pictures() const { return pictures_; }
     QList<QRect> pictureRects() const;
-    QString title() const;
+    QString title() const { return heading(); }
     QString advice() const;
     QString notice() const;
     Button* saveButton() const { return save_; }
@@ -83,12 +75,10 @@ signals:
     void saveRequested();
     void closed();
 
-protected:
-    void paintEvent(QPaintEvent*) override;
-
 private:
-    QLabel *title_, *advice_;
+    ColumnsLayout* parts_;             // the pictures, and beside or under them the words and buttons
     QWidget* shots_;                   // the pictures, small, side by side
+    QLabel* advice_;
     Notice* notice_;
     Button *save_, *close_;
     QList<QImage> pictures_;

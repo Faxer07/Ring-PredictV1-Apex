@@ -4,12 +4,10 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QPainter>
-#include <QScrollArea>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -22,11 +20,11 @@ namespace rp {
 
 namespace {
 
-const int kPageWidth = 760, kLabelColumn = 170;
+const int kGap = 16, kLeastCard = 480;
 const QString kPrompt = QStringLiteral("Press a key combination...");
 
-QLabel* note(const QString& text) { return makeLabel(text, 13, false, Tone::Secondary, true); }
-Button* smallButton(const QString& text, Button::Style style = Button::Outlined) {
+QLabel* note(const QString& text) { return makeLabel(text, 14, false, Tone::Secondary, true); }
+Button* smallButton(const QString& text, Button::Style style = Button::Quiet) {
     Button* b = new Button(text, style);
     b->setCompact(true);
     return b;
@@ -36,26 +34,25 @@ QString listed(const QStringList& names) {
     if (names.size() < 2) return names.join(QString());
     return names.mid(0, names.size() - 1).join(QStringLiteral(", ")) + QStringLiteral(" and ") + names.last();
 }
-QWidget* section(const QString& heading, QVBoxLayout** inside) {
-    QWidget* w = new QWidget;
-    QVBoxLayout* v = new QVBoxLayout(w);
-    v->setContentsMargins(0, 0, 0, 0);
-    v->setSpacing(12);
-    v->addWidget(makeLabel(heading, 20, true));
-    *inside = v;
-    return w;
+// One setting: its name with what it does under it, and its control at the right edge
+QWidget* settingRow(QWidget* name, QLabel* does, QWidget* control) {
+    QWidget* row = new QWidget;
+    QHBoxLayout* across = new QHBoxLayout(row);
+    across->setContentsMargins(0, 0, 0, 0);
+    across->setSpacing(20);
+    QVBoxLayout* words = new QVBoxLayout;
+    words->setSpacing(2);
+    if (name) words->addWidget(name);
+    if (does) words->addWidget(does);
+    across->addLayout(words, 1);
+    if (control) across->addWidget(control, 0, Qt::AlignVCenter);
+    return row;
 }
+QLabel* settingName(const QString& text) { return makeLabel(text, 16); }
 bool isModifierKey(int key) {
     return key == Qt::Key_Control || key == Qt::Key_Alt || key == Qt::Key_AltGr || key == Qt::Key_Shift || key == Qt::Key_Meta
         || key == Qt::Key_Super_L || key == Qt::Key_Super_R;
 }
-class Rule : public QWidget {
-public:
-    Rule() { setFixedHeight(1); }
-protected:
-    void paintEvent(QPaintEvent*) override { QPainter(this).fillRect(rect(), colors().accentInactive); }
-};
-
 } // namespace
 
 // ---- HotkeyField
@@ -163,20 +160,12 @@ bool HotkeyField::event(QEvent* e) {
 void HotkeyField::paintEvent(QPaintEvent*) {
     QPainter p(this);
     const ThemeColors& t = colors();
-    const QRectF box = QRectF(rect());
-    p.fillRect(box, recording_ ? t.raised : t.background);
-    if (recording_) {
-        p.setPen(QPen(t.accent, 2));
-        p.drawRect(box.adjusted(1, 1, -1, -1));
-    } else {
-        p.setPen(QPen(underMouse() ? t.accent : t.accentInactive, 1));
-        p.drawRect(box.adjusted(.5, .5, -.5, -.5));
-    }
+    paintPanel(p, rect(), kControlRadius, underMouse() && !recording_ ? t.raisedHover : t.raised, recording_ ? t.accent : t.outline, recording_ ? 2 : 1);
     const bool prompt = recording_ && held_.isEmpty();
-    p.setFont(Theme::font(15, !prompt));
+    p.setFont(prompt ? Theme::font(15) : Theme::display(17));
     p.setPen(prompt ? t.textSecondary : t.text);
-    p.drawText(box.adjusted(14, 0, -14, 0), Qt::AlignLeft | Qt::AlignVCenter, text());
-    if (showsKeyboardFocus(this) && !recording_) paintFocusFrame(p, box);
+    paintLine(p, QRectF(rect()).adjusted(14, 0, -14, 0), text(), Qt::AlignLeft);
+    if (showsKeyboardFocus(this) && !recording_) paintFocusFrame(p, rect());
 }
 
 // ---- SettingsPage
@@ -188,35 +177,19 @@ SettingsPage::SettingsPage(SettingsManager* settings, HotkeyManager* hotkeys, Da
     };
     chooseExportFolder = [this] { return QFileDialog::getExistingDirectory(this, QStringLiteral("Export Data")); };
 
-    QWidget* holder = new QWidget;
-    QHBoxLayout* hold = new QHBoxLayout(holder);
-    hold->setContentsMargins(24, 24, 24, 32);
-    QWidget* column = new QWidget;
-    column->setMaximumWidth(kPageWidth);
-    hold->addWidget(column, 100);
-    hold->addStretch(1);
-    QVBoxLayout* down = new QVBoxLayout(column);
-    down->setContentsMargins(0, 0, 0, 0);
-    down->setSpacing(20);
-    down->addWidget(makeLabel(QStringLiteral("Settings"), 34, true));
+    QVBoxLayout* down = startPage(this, QStringLiteral("SETTINGS"), QStringLiteral("Changes are saved as you make them."));
     saveNotice_ = new Notice;
+    saveNotice_->setContentsMargins(0, 0, 0, 20);
     down->addWidget(saveNotice_);
-    down->addWidget(buildHotkeys());
-    down->addWidget(new Rule);
-    down->addWidget(buildOverlay());
-    down->addWidget(new Rule);
+    QWidget* pair = new QWidget;
+    ColumnsLayout* columns = new ColumnsLayout(pair, kLeastCard, kGap, kGap);
+    columns->setMostColumns(2);
+    columns->addWidget(buildHotkeys());
+    columns->addWidget(buildOverlay());
+    down->addWidget(pair);
+    down->addSpacing(kGap);
     down->addWidget(buildData());
     down->addStretch(1);
-
-    QScrollArea* scroll = new QScrollArea;
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scroll->setFocusPolicy(Qt::NoFocus);
-    scroll->setWidget(holder);
-    QVBoxLayout* whole = new QVBoxLayout(this);
-    whole->setContentsMargins(0, 0, 0, 0);
-    whole->addWidget(scroll);
 
     connect(hotkeys_, &HotkeyManager::bindingsChanged, this, &SettingsPage::showHotkeys);
     connect(hotkeys_, &HotkeyManager::registrationChanged, this, &SettingsPage::showHotkeys);
@@ -246,45 +219,35 @@ void SettingsPage::showEvent(QShowEvent* e) {
 // ---- Hotkeys
 
 QWidget* SettingsPage::buildHotkeys() {
-    QVBoxLayout* v = nullptr;
-    QWidget* w = section(QStringLiteral("Hotkeys"), &v);
-    QGridLayout* grid = new QGridLayout;
-    grid->setContentsMargins(0, 0, 0, 0);
-    grid->setHorizontalSpacing(16);
-    grid->setVerticalSpacing(4);
-    grid->setColumnMinimumWidth(0, kLabelColumn);
-    grid->setColumnStretch(2, 1);
+    Card* card = new Card(QStringLiteral("HOTKEYS"));
+    QVBoxLayout* v = card->inside();
+    v->setSpacing(14);
     const struct { HotkeyAction action; const char* label; const char* does; HotkeyField** field; } rows[] = {
         {HotkeyAction::Capture, "Capture Hotkey:", "Reads the map off your screen while you play.", &capture_},
         {HotkeyAction::Overlay, "Overlay Hotkey:", "Shows or hides the overlay.", &overlay_},
     };
-    int row = 0;
     for (const auto& r : rows) {
-        QLabel* label = makeLabel(QString::fromLatin1(r.label), 15);
+        QLabel* label = settingName(QString::fromLatin1(r.label));
         *r.field = new HotkeyField(HotkeyManager::labelFor(r.action));
         label->setBuddy(*r.field);
-        grid->addWidget(label, row, 0, Qt::AlignVCenter);
-        grid->addWidget(*r.field, row, 1);
-        grid->addWidget(note(QString::fromLatin1(r.does)), row + 1, 1, 1, 2);
-        grid->setRowMinimumHeight(row + 2, 8);
+        v->addWidget(settingRow(label, note(QString::fromLatin1(r.does)), *r.field));
+        v->addWidget(new Rule);
         wire(*r.field, r.action);
-        row += 3;
     }
-    v->addLayout(grid);
     hotkeyNotice_ = new Notice;
     v->addWidget(hotkeyNotice_);
     Button* reset = smallButton(QStringLiteral("Reset to Defaults"));
-    v->addWidget(reset, 0, Qt::AlignLeft);
-    v->addWidget(note(QStringLiteral("Click a field, then press the new combination. Esc keeps the old one. The defaults are ALT+Z and ALT+Y.")));
+    v->addWidget(settingRow(nullptr, note(QStringLiteral("Click a field, then press the new combination. Esc keeps the old one. The defaults are ALT+Z and ALT+Y.")), reset));
     if (!hotkeys_->isGlobal())
         v->addWidget(note(QStringLiteral("On this system the hotkeys only work while Ring Predictor has the keyboard. On Windows they also work while the game has it.")));
+    v->addStretch(1);
     connect(reset, &Button::clicked, this, [this] {
         refused_.clear();
         hotkeys_->resetToDefaults();
         settings_->setHotkeys(hotkeys_->binding(HotkeyAction::Capture).toString(), hotkeys_->binding(HotkeyAction::Overlay).toString());
         showHotkeys();
     });
-    return w;
+    return card;
 }
 
 void SettingsPage::wire(HotkeyField* field, HotkeyAction action) {
@@ -318,39 +281,42 @@ void SettingsPage::showHotkeys() {
 // ---- Overlay
 
 QWidget* SettingsPage::buildOverlay() {
-    QVBoxLayout* v = nullptr;
-    QWidget* w = section(QStringLiteral("Overlay"), &v);
+    Card* card = new Card(QStringLiteral("OVERLAY"));
+    QVBoxLayout* v = card->inside();
+    v->setSpacing(14);
     enabled_ = new CheckBox(QStringLiteral("Enable Overlay"));
-    v->addWidget(enabled_, 0, Qt::AlignLeft);
+    v->addWidget(settingRow(enabled_, note(QStringLiteral("Shows the odds on top of the game. Clicks and keys go straight through it to the game.")), nullptr));
+    v->addWidget(new Rule);
 
-    QHBoxLayout* row = new QHBoxLayout;
-    row->setSpacing(16);
-    QLabel* label = makeLabel(QStringLiteral("Overlay Opacity"), 15);
-    label->setMinimumWidth(kLabelColumn);
+    QLabel* label = settingName(QStringLiteral("Overlay Opacity"));
     opacity_ = new Slider;
     opacity_->setRange(0, 100);
     opacity_->setAccessibleName(QStringLiteral("Overlay Opacity, percent"));
     label->setBuddy(opacity_);
-    percent_ = makeLabel(QStringLiteral("100%"), 15, true);
+    percent_ = makeHeading(QStringLiteral("100%"), 17);
     percent_->setMinimumWidth(percent_->sizeHint().width());
-    row->addWidget(label);
-    row->addWidget(opacity_);
-    row->addWidget(percent_);
-    row->addStretch(1);
-    v->addLayout(row);
+    percent_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     faint_ = note(QStringLiteral("At 10% or less the overlay is hard to see. At 0% it cannot be seen at all."));
-    v->addWidget(faint_);
+    QWidget* amount = new QWidget;
+    QHBoxLayout* across = new QHBoxLayout(amount);
+    across->setContentsMargins(0, 0, 0, 0);
+    across->setSpacing(12);
+    across->addWidget(opacity_);
+    across->addWidget(percent_);
+    v->addWidget(settingRow(label, faint_, amount));
+    v->addWidget(new Rule);
 
     move_ = smallButton(QStringLiteral("Move or Resize Overlay"));
-    v->addWidget(move_, 0, Qt::AlignLeft);
-    v->addWidget(note(QStringLiteral("The overlay stays on top of the game and lets every click and key through, so it never takes the mouse or the keyboard from the game. "
-                                     "To move it or change its size, use the button above, drag the overlay or its corner, then press Done on it. "
-                                     "The game has to run in Borderless or Windowed mode: nothing can be drawn over exclusive full screen.")));
+    move_->setMinimumWidth(move_->sizeHint().width());               // the longer of its two wordings
+    v->addWidget(settingRow(settingName(QStringLiteral("Position and size")), note(QStringLiteral("Drag the overlay or its corner, then press Done on it.")), move_));
+    v->addWidget(new Rule);
+    v->addWidget(note(QStringLiteral("The game has to run in Borderless Window or Windowed mode: nothing can be drawn over exclusive full screen.")));
+    v->addStretch(1);
 
     connect(enabled_, &CheckBox::toggled, this, [this](bool on) { settings_->setOverlayEnabled(on); showOverlay(); });
     connect(opacity_, &Slider::valueChanged, this, [this](int value) { settings_->setOverlayOpacity(value); showOverlay(); });
     connect(move_, &Button::clicked, this, [this] { emit adjustOverlayRequested(!adjusting_); });
-    return w;
+    return card;
 }
 
 void SettingsPage::showOverlay() {
@@ -371,8 +337,11 @@ void SettingsPage::setOverlayAdjusting(bool on) {
 // ---- Data
 
 QWidget* SettingsPage::buildData() {
-    QVBoxLayout* v = nullptr;
-    QWidget* w = section(QStringLiteral("Data"), &v);
+    Card* card = new Card(QStringLiteral("DATA"));
+    QVBoxLayout* v = card->inside();
+    v->setSpacing(14);
+    v->addWidget(note(QStringLiteral("The maps, their shares and the recorded games are three text files: maps.json, zoneStats.json and recordedGames.json. Save an edit and the app reloads the file; "
+                                     "README.md in the data folder explains every field and where real numbers go in place of placeholders.")));
     QWidget* buttons = new QWidget;
     FlowLayout* flow = new FlowLayout(buttons, 12, 8);
     Button* import = smallButton(QStringLiteral("Import Data..."));
@@ -383,9 +352,7 @@ QWidget* SettingsPage::buildData() {
     v->addWidget(buttons);
 
     confirm_ = new QWidget;
-    QVBoxLayout* ask = new QVBoxLayout(confirm_);
-    ask->setContentsMargins(0, 0, 0, 0);
-    ask->setSpacing(10);
+    QVBoxLayout* ask = stacked(confirm_, 10);
     ask->addWidget(makeLabel(QStringLiteral("This replaces maps.json, zoneStats.json and recordedGames.json with the built-in data, and your edits to them are lost."), 15, false, Tone::Primary, true));
     QHBoxLayout* answer = new QHBoxLayout;
     answer->setSpacing(12);
@@ -400,11 +367,10 @@ QWidget* SettingsPage::buildData() {
 
     dataNotice_ = new Notice;
     v->addWidget(dataNotice_);
+    v->addWidget(new Rule);
     QLabel* where = note(QStringLiteral("Data folder: %1\nSettings file: %2").arg(QDir::toNativeSeparators(store_->dataDir()), QDir::toNativeSeparators(settings_->file())));
     where->setTextInteractionFlags(Qt::TextSelectableByMouse);
     v->addWidget(where);
-    v->addWidget(note(QStringLiteral("maps.json, zoneStats.json and recordedGames.json are plain text. Save an edit and the app reloads the file; "
-                                     "README.md in the data folder explains every field and where real numbers go in place of placeholders.")));
 
     connect(import, &Button::clicked, this, &SettingsPage::importData);
     connect(exportTo, &Button::clicked, this, &SettingsPage::exportData);
@@ -412,7 +378,7 @@ QWidget* SettingsPage::buildData() {
     connect(no, &Button::clicked, this, [this] { confirm_->hide(); });
     connect(yes, &Button::clicked, this, &SettingsPage::resetData);
     connect(open, &Button::clicked, this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(store_->dataDir())); });
-    return w;
+    return card;
 }
 
 void SettingsPage::importData() {

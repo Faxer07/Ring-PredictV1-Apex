@@ -37,17 +37,17 @@ Start `Ring_PredictV2`.
 
 Click `UPLOAD SCREENSHOT` and choose `docs/samples/e-district-ring-2.jpg`.
 
-- [ ] The status line reads `E-DISTRICT, RING 2 READ FROM e-district-ring-2.jpg. CHECK IT, THEN CONFIRM.`
-- [ ] A card titled `READ FROM e-district-ring-2.jpg` shows a cut-out of the picture with the circles found,
-      `MATCH nn% (HIGH)` for the map and `CONFIDENCE: ...` for the ring.
-- [ ] Ring 2 is drawn on the map, and the results below show a percentage with the badge `1`, a location,
-      a line like `60 M NORTH-WEST OF CENTER`, and two alternatives like `25% — LOCATION`.
-- [ ] `CONFIRM` makes the status read `CONFIRMED: RING 2 ON E-DISTRICT.`
+- [ ] The status line reads `E-District, Ring 2 read from e-district-ring-2.jpg. Check it, then confirm.`
+- [ ] A card titled `Read from e-district-ring-2.jpg` shows a cut-out of the picture with the circles found,
+      `Match nn% (high)` for the map and `Confidence: ...` for the ring.
+- [ ] Ring 2 is drawn on the map, and the results show a percentage inside a red ring, the badge `1`, a
+      location, a line like `60 M NORTH-WEST OF CENTER`, and two alternatives like `25% — LOCATION`.
+- [ ] `CONFIRM` makes the status read `Confirmed: Ring 2 on E-District.`
 
 Repeat with `storm-point-rings-2-and-3.jpg`.
 
-- [ ] The status reads `STORM POINT, RINGS 2 AND 3 READ FROM storm-point-rings-2-and-3.jpg. CHECK IT, THEN
-      CONFIRM.`, `STORM POINT` and `RING 3` become selected, and both rings are on the map.
+- [ ] The status reads `Storm Point, Rings 2 and 3 read from storm-point-rings-2-and-3.jpg. Check them, then
+      confirm.`, `STORM POINT` and `RING 3` become selected, and both rings are on the map.
 - [ ] `DISCARD` puts back E-District with the ring confirmed before.
 
 Repeat with `no-map.jpg`.
@@ -72,7 +72,7 @@ Click `NEW GAME`. The instruction under the map reads `TAP TO MOVE RING 2, OR ZO
 
 Click `RING 3`, then `RING 4`, then `RING 2`. Click each of the five map buttons.
 
-- [ ] The clicked ring card turns red (filled) and the others become outlined.
+- [ ] The clicked ring card turns red (filled) and the others are only outlined.
 - [ ] With `RING 3` selected, the instruction asks for Ring 3 (`TAP INSIDE RING 2 TO PLACE RING 3.`).
 - [ ] The clicked map button turns red, and the map picture and its location names change. With the whole map
       showing, every location has its name on it.
@@ -103,20 +103,23 @@ until part of Ring 3 is outside Ring 2.
 
 With the game's full map open (or a sample picture shown full screen), press ALT+Z.
 
-- [ ] The main window does not need to be in front. The overlay says `READING THE MAP...`, then shows the
-      prediction with the note `MATCH nn% (...). NOT CONFIRMED YET.`
-- [ ] In the main window, the status reads `<MAP>, RING n READ OFF YOUR SCREEN. CHECK IT, THEN CONFIRM.`
-      and the card `READ OFF YOUR SCREEN` shows the map, the ring and their confidence.
+- [ ] The main window does not need to be in front. The overlay says `Reading the map...`, then shows the
+      prediction with the note `Match nn% (...). Not confirmed yet.`
+- [ ] In the main window, the status reads `<Map>, Ring n read off your screen. Check it, then confirm.`
+      and the card `Read off your screen` shows the map, the ring and their confidence.
+- [ ] Open the map only for a moment and press ALT+Z while it is up: it is read all the same.
 - [ ] The map and the ring can be changed on the card before `CONFIRM`.
 - [ ] Pressing ALT+Z several times quickly reads the screen once.
 - [ ] With the app's own window in front of a part of the map, the rest is still read. The status then ends with
-      `RING PREDICTOR'S WINDOW HID PART OF THE MAP: CHECK THE RING, THEN CONFIRM.`, or, when too little of the
-      rings shows, with `MOVE RING PREDICTOR'S WINDOW OFF THE MAP AND READ IT AGAIN.`
+      `Ring Predictor's window hid part of the map: check the ring, then confirm.`, or, when too little of the
+      rings shows, with `Move Ring Predictor's window off the map and read it again.`
 
 Close the map (show the desktop or the game without its map) and press ALT+Z.
 
 - [ ] The status line and the overlay read `No map detected — open the map and try again.` and the rings on
       the page are unchanged.
+- [ ] A card on the Home page shows the picture the app took. It must show your screen as it was when you
+      pressed the keys, not black and not an earlier moment. `SAVE PICTURE` writes it to a file.
 
 ### 8. ALT+Y and the overlay (Windows)
 
@@ -128,7 +131,7 @@ Press ALT+Y while the game (or any other program) has the keyboard.
 
 In Settings click `Move or Resize Overlay`.
 
-- [ ] The overlay shows `DRAG TO MOVE. DRAG THE CORNER TO RESIZE.` and a `DONE` button. Dragging its body
+- [ ] The overlay shows `Drag to move. Drag the corner to resize.` and a `DONE` button. Dragging its body
       moves it; dragging its lower right corner resizes it; right-clicking it offers `Done` and
       `Reset Position and Size`.
 - [ ] After `DONE`, clicks go through it again.
@@ -184,9 +187,10 @@ Compare the texts on the screen with the list in section 8 of the build specific
 
 Look at every page and at the overlay.
 
-- [ ] The background is black, the text white or light gray, and buttons, selected items, badges, the legend
-      and the chart bars are red. Nothing is yellow.
-- [ ] Disabled or unselected accents are dark red (maroon) outlines, and every text is easy to read.
+- [ ] Pages are black, cards on them dark gray, the text white or light gray. Main buttons, selected items,
+      badges, the legend, the odds ring and the chart bars are red. Nothing is yellow.
+- [ ] What is not selected has a gray outline, a red button that is switched off is dark red (maroon), and
+      every text is easy to read.
 
 ## Data files (acceptance criterion 6)
 

@@ -105,6 +105,7 @@ public:
     static QString offsetText(int ring, double ringX, double ringY, double spotX, double spotY);
     static QString percentText(double share);                    // 0.43 -> "43%"
     static QString numberText(int value);                        // 4022 -> "4,022"
+    static QString mapInWords(const QString& name);              // "E-DISTRICT" -> "E-District", for use inside a sentence
 
 signals:
     void changed();

@@ -1,5 +1,5 @@
 // Paints the app's screens into PNG files, for looking at them without a display:
-//     QT_QPA_PLATFORM=offscreen rp_shots <folder>
+//     QT_QPA_PLATFORM=offscreen rp_shots <folder> [map] [home] [window] [maps] [poi] [settings] [app] [cards] [overlay]
 #include <tuple>
 
 #include <QApplication>
@@ -26,6 +26,7 @@
 #include "MapPictures.h"
 #include "MapRenderer.h"
 #include "Theme.h"
+#include "Widgets.h"
 
 using namespace rp;
 
@@ -39,36 +40,40 @@ int main(int argc, char** argv) {
     Theme::install(app);
     const QString out = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QStringLiteral("shots");
     QDir().mkpath(out);
+    const QStringList asked = app.arguments().mid(2);                  // nothing named: everything
+    const auto wanted = [&](const char* part) { return asked.isEmpty() || asked.contains(QLatin1String(part)); };
     const auto data = std::make_shared<const DataSet>(parseDataSet(readText(RP_DATA_DIR "/maps.json"), readText(RP_DATA_DIR "/zoneStats.json"), readText(RP_DATA_DIR "/recordedGames.json")));
 
-    GameState state(data);
     MapPictures pictures;
-    MapRenderer map(&state, &pictures);
-    map.setAnimated(false);
-    map.resize(700, 700);
-    map.show();
-    app.processEvents();
-    map.grab().save(out + "/map-example.png");
-    state.placeRing(2, 1534.6, 947.1);
-    map.setZoomedIn(false);
-    map.grab().save(out + "/map-ring2.png");
-    map.setZoomedIn(true);
-    map.grab().save(out + "/map-ring2-close.png");
-    state.setStage(3);
-    state.placeRing(3, 1600, 1000);
-    map.setZoomedIn(true);
-    map.grab().save(out + "/map-ring3-close.png");
-    for (int i = 1; i < 5; i++) {
-        state.setMap(i);
-        map.grab().save(out + QString("/map-%1.png").arg(i));
+    if (wanted("map")) {
+        GameState state(data);
+        MapRenderer map(&state, &pictures);
+        map.setAnimated(false);
+        map.resize(700, 700);
+        map.show();
+        app.processEvents();
+        map.grab().save(out + "/map-example.png");
+        state.placeRing(2, 1534.6, 947.1);
+        map.setZoomedIn(false);
+        map.grab().save(out + "/map-ring2.png");
+        map.setZoomedIn(true);
+        map.grab().save(out + "/map-ring2-close.png");
+        state.setStage(3);
+        state.placeRing(3, 1600, 1000);
+        map.setZoomedIn(true);
+        map.grab().save(out + "/map-ring3-close.png");
+        for (int i = 1; i < 5; i++) {
+            state.setMap(i);
+            map.grab().save(out + QString("/map-%1.png").arg(i));
+        }
     }
 
     // the Home page, wide and narrow
-    for (const QSize size : {QSize(1440, 860), QSize(1280, 720), QSize(1920, 1010), QSize(760, 2300)}) {
+    if (wanted("home")) for (const QSize size : {QSize(1440, 860), QSize(1280, 720), QSize(1920, 1010), QSize(760, 2300)}) {
         GameState session(data);
         HomePage page(&session, &pictures);
         page.map()->setAnimated(false);
-        page.setHotkeyHint("IN A MATCH, PRESS ALT+Z TO READ THE MAP OFF YOUR SCREEN AND ALT+Y TO SHOW OR HIDE THE OVERLAY.");
+        page.setHotkeyHints("In a match", {{"ALT+Z", "Read the map off your screen"}, {"ALT+Y", "Show or hide the overlay"}});
         page.resize(size);
         page.show();
         app.processEvents();
@@ -90,11 +95,11 @@ int main(int argc, char** argv) {
         page.grab().save(name + "-ring3.png");
     }
     // the whole window
-    {
+    if (wanted("window")) {
         GameState session(data);
         AppWindow window(&session, &pictures);
         window.home()->map()->setAnimated(false);
-        window.home()->setHotkeyHint("IN A MATCH, PRESS ALT+Z TO READ THE MAP OFF YOUR SCREEN AND ALT+Y TO SHOW OR HIDE THE OVERLAY.");
+        window.home()->setHotkeyHints("In a match", {{"ALT+Z", "Read the map off your screen"}, {"ALT+Y", "Show or hide the overlay"}});
         window.resize(1360, 860);
         window.show();
         app.processEvents();
@@ -103,7 +108,7 @@ int main(int argc, char** argv) {
         window.grab().save(out + "/window-home.png");
     }
     // the Maps page and a location's page
-    {
+    if (wanted("maps")) {
         MapsPage maps(data, &pictures);
         maps.resize(1360, 804);
         maps.show();
@@ -116,7 +121,7 @@ int main(int argc, char** argv) {
         app.processEvents();
         maps.grab().save(out + "/maps-narrow.png");
     }
-    for (const auto& [mapName, poiName, tag] : {std::tuple{"E-DISTRICT", "Vibe Isle", "vibe"}, std::tuple{"E-DISTRICT", "Energy Bank", "bank"}, std::tuple{"STORM POINT", "", "storm"}}) {
+    if (wanted("poi")) for (const auto& [mapName, poiName, tag] : {std::tuple{"E-DISTRICT", "Vibe Isle", "vibe"}, std::tuple{"E-DISTRICT", "Energy Bank", "bank"}, std::tuple{"STORM POINT", "", "storm"}}) {
         PoiDetailPage page(data, &pictures);
         page.map()->setAnimated(false);
         page.resize(1360, 804);
@@ -133,7 +138,7 @@ int main(int argc, char** argv) {
         page.grab().save(out + QString("/poi-%1-tall.png").arg(tag));
     }
     // the Settings page: as it opens, while a field records, and with an error and the reset question showing
-    {
+    if (wanted("settings")) {
         struct NoSystem : HotkeyBackend {
             bool registerHotkey(int, const Hotkey& key) override { return key.toString() != "ALT+Y"; }
             void unregisterHotkey(int) override {}
@@ -165,7 +170,7 @@ int main(int argc, char** argv) {
         page.grab().save(out + "/settings-narrow.png");
     }
     // the whole application, as it comes up, page by page
-    {
+    if (wanted("app")) {
         QTemporaryDir fresh;
         App::Options options;
         options.dataDir = fresh.filePath("data");
@@ -189,27 +194,37 @@ int main(int argc, char** argv) {
         whole.overlay()->grab().save(out + "/app-overlay.png");
     }
 
-    // the Home page with a reading waiting to be confirmed
-    {
+    // the Home page with a reading waiting to be confirmed, and after captures without a map: one screen, three, and one
+    // that came out black
+    if (wanted("cards")) {
         shotkit::Kit kit;
-        for (const QSize size : {QSize(1440, 860), QSize(760, 1500)}) {
+        QImage black(1920, 1080, QImage::Format_RGB32);
+        black.fill(Qt::black);
+        const QList<std::pair<QString, QList<QImage>>> captures = {
+            {"confirm", {kit.screen("E-DISTRICT", 1, .50, .52, 2, .53, .49)}},
+            {"miss", {kit.desktop()}},
+            {"miss3", {kit.desktop(), kit.desktop(5, 720), kit.desktop(3)}},
+            {"black", {black}},
+        };
+        for (const QSize size : {QSize(1440, 860), QSize(1060, 800), QSize(760, 1500)}) for (const auto& [name, screens] : captures) {
             GameState session(data);
             HomePage page(&session, &pictures);
             page.map()->setAnimated(false);
             ScreenshotManager shots(data, &pictures);
+            shots.moreLooks = {};
             CaptureFlow flow(&session, &shots, &page, nullptr);
             page.resize(size);
             page.show();
             app.processEvents();
-            shots.grabScreens = [&](const QList<QRect>&) { return QList<QImage>{kit.screen("E-DISTRICT", 1, .50, .52, 2, .53, .49)}; };
+            shots.grabScreens = [&, screens = screens](const QList<QRect>&) { return screens; };
             flow.captureScreen();
             while (shots.isBusy()) app.processEvents(QEventLoop::AllEvents, 50);
             app.processEvents();
-            page.grab().save(out + QString("/home-confirm-%1.png").arg(size.width()));
+            page.grab().save(out + QString("/home-%1-%2.png").arg(name).arg(size.width()));
         }
     }
     // the overlay in each of its states, pasted onto one sheet over a bright and a dark backdrop
-    {
+    if (wanted("overlay")) {
         QTemporaryDir dir;
         SettingsManager settings(dir.filePath("config.json"));
         settings.load();
@@ -222,7 +237,7 @@ int main(int argc, char** argv) {
         snap();                                                        // no ring yet
         session.placeRing(2, 1534.6, 947.1);
         snap();                                                        // the odds
-        overlay.setNote("MATCH 86% (HIGH). NOT CONFIRMED YET.");
+        overlay.setNote("Match 86% (high). Not confirmed yet.");
         snap();
         overlay.say(QString::fromUtf8("No map detected — open the map and try again."), true, 60000);
         snap();
@@ -237,12 +252,18 @@ int main(int argc, char** argv) {
         overlay.setAdjusting(false);
         overlay.resize(OverlayWindow::smallest());
         snap();
+        session.setMapByName("BROKEN MOON");
+        for (int i = 0; i < 40 && !session.results().spots.value(0).location.startsWith("BETWEEN"); i++) session.placeRing(2, 650 + 140 * (i % 6), 650 + 100 * (i / 6));
+        overlay.resize(kOverlaySize);
+        overlay.setNote("Match 72% (medium). Part of the map was hidden. Not confirmed yet.");
+        snap();                                                        // long names
+        overlay.setNote(QString());
         overlay.resize(660, 285);
         snap();
-        QImage sheet(940, 1010, QImage::Format_RGB32);
+        QImage sheet(940, 1130, QImage::Format_RGB32);
         QPainter p(&sheet);
         QLinearGradient sky(0, 0, 940, 0);
-        sky.setColorAt(0, QColor(235, 235, 225));
+        sky.setColorAt(0, QColor(170, 178, 170));
         sky.setColorAt(1, QColor(30, 40, 50));
         p.fillRect(sheet.rect(), sky);
         int x = 20, y = 20, row = 0;

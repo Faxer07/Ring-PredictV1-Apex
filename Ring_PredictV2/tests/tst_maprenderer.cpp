@@ -399,7 +399,7 @@ private slots:
     void everyLocationIsNamedOnTheWholeMap_data() {
         QTest::addColumn<int>("map");
         QTest::addColumn<int>("side");
-        for (int side : {500, 636})                                      // the panel in a 1280 by 720 window, and in the default one
+        for (int side : {480, 564})                                      // the panel in a 1280 by 720 window, and in the one the program opens
             for (int m = 0; m < 5; m++) QTest::addRow("map %d at %d px", m + 1, side) << m << side;
     }
     void everyLocationIsNamedOnTheWholeMap() {
@@ -411,13 +411,13 @@ private slots:
         DataSet bare = *data_;                                           // the specification's own schema: name, x and y
         for (MapInfo& m : bare.maps) for (Poi& p : m.pois) p.outline.clear();
         for (int m = 0; m < 5; m++) {
-            const QStringList left = nameless(bare, m, 636);
+            const QStringList left = nameless(bare, m, 564);
             QVERIFY2(left.isEmpty(), qPrintable(QString::fromStdString(bare.maps[size_t(m)].name) + ": no name for " + left.join(", ")));
         }
     }
     void theNamesStayWhenARingLiesAcrossThem() {
         // rings of the player's own, Ring 2 and then Ring 4 inside it, whose lines and badges cover other places
-        const QStringList left = nameless(*data_, 0, 500, [](GameState& s) { s.placeRing(2, 900, 1000); s.placeRing(3, 960, 1050); s.placeRing(4, 1000, 1080); });
+        const QStringList left = nameless(*data_, 0, 480, [](GameState& s) { s.placeRing(2, 900, 1000); s.placeRing(3, 960, 1050); s.placeRing(4, 1000, 1080); });
         QVERIFY2(left.isEmpty(), qPrintable("no name for " + left.join(", ")));
     }
 
@@ -445,7 +445,7 @@ private slots:
         int wordSpace = 0;
         for (int x = first.left(), last = x; x <= first.right(); x++)
             for (int y = first.top(); y <= first.bottom(); y++) if (whitish(alone.pixelColor(x, y))) { wordSpace = std::max(wordSpace, x - last - 1); last = x; }
-        QVERIFY(wordSpace > 4);
+        QVERIFY(wordSpace >= 3);                                         // between two words, that is, and not between two letters
 
         int side = 0;
         for (int meters = 220; meters <= 340; meters += 3) {
@@ -474,7 +474,7 @@ private slots:
         QVERIFY(results.hasPrediction);
         const SpotLine& best = results.spots.first();
         const QPoint badge = at(*p.map, best.x, best.y);
-        QVERIFY2(reddish(shot.pixelColor(badge + QPoint(-9, -9))), "the corner of badge 1");
+        QVERIFY2(reddish(shot.pixelColor(badge + QPoint(-9, -9))), "badge 1");
     }
 
     void cornerBracketsAndTheScaleBarAreRed() {
@@ -484,6 +484,37 @@ private slots:
         QVERIFY(reddish(shot.pixelColor(590, 30)));                      // top-right bracket, down the side
         QVERIFY(reddish(shot.pixelColor(10, 580)));
         QVERIFY(reddish(shot.pixelColor(26, 30)));                       // the left tick of the scale bar
+    }
+
+    void thePanelIsRoundedLikeTheCardsBesideIt() {
+        Panel p = panel();
+        const QColor behind = colors().background;
+        for (bool close : {false, true}) {
+            p.map->setZoomedIn(close);
+            const QImage shot = p.map->grab().toImage();
+            for (const QPoint corner : {QPoint(0, 0), QPoint(599, 0), QPoint(0, 599), QPoint(599, 599)}) QCOMPARE(shot.pixelColor(corner), behind);
+            for (const QPoint edge : {QPoint(kCardRadius + 1, 1), QPoint(1, kCardRadius + 1), QPoint(300, 598), QPoint(598, 300)}) QVERIFY(shot.pixelColor(edge) != behind);
+        }
+    }
+
+    void aBadgeOnTheMapIsTheOneBesideTheAnswer() {
+        Panel p = panel();
+        p.state->placeRing(2, 1534.6, 947.1);
+        p.map->setZoomedIn(false);
+        const SpotLine& best = p.state->results().spots.first();
+        const QPointF middle = p.map->toWidget(best.x, best.y);
+        const QImage shot = p.map->grab().toImage();
+        // a red square with rounded corners and the number in white, on a dark edge that keeps it apart from the odds
+        QRect red;
+        for (int y = -20; y <= 20; y++) for (int x = -20; x <= 20; x++)
+            if (shot.pixelColor(middle.toPoint() + QPoint(x, y)) == colors().accentFill) red |= QRect(QPoint(x, y), QSize(1, 1));
+        QVERIFY2(red.width() >= 24 && red.width() <= 30 && std::abs(red.width() - red.height()) <= 1, qPrintable(QString("%1 x %2").arg(red.width()).arg(red.height())));
+        const QPoint corner = middle.toPoint() + red.topLeft();
+        QVERIFY(shot.pixelColor(corner) != colors().accentFill);
+        QCOMPARE(shot.pixelColor(corner + QPoint(5, 1)), colors().accentFill);
+        int white = 0;
+        for (int y = -8; y <= 8; y++) for (int x = -8; x <= 8; x++) white += whitish(shot.pixelColor(middle.toPoint() + QPoint(x, y)));
+        QVERIFY(white > 20);
     }
 
     void nothingYellowIsPainted() {

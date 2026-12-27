@@ -2,7 +2,7 @@
 // the three numbered spots, place names, a scale bar and corner brackets. Taps, drags and keys place and move the
 // ring being placed; it zooms between the whole map and a close view of that ring.
 //
-// The drawing and the handling are Ring Predictor V1's (the canvas code in index.html), in red.
+// What is drawn and how it is handled come from Ring Predictor V1 (the canvas code in index.html).
 #pragma once
 
 #include <optional>
@@ -84,7 +84,7 @@ private:
     void describe();
     void pointer();
     double side() const { return std::max(1, std::min(width(), height())); }
-    const QPainterPath& lettering(const QString& text, int pixels, bool bold);
+    const QPainterPath& lettering(const QString& text, int pixels);
 
     GameState* state_;
     MapPictures* pictures_;

@@ -47,6 +47,7 @@ public:
     MapCard(const DataSet& data, int mapIndex, MapPictures* pictures, QWidget* parent = nullptr);
 
     QString mapName() const { return name_; }
+    QString summary() const { return summary_; }       // "20 locations, 4,022 recorded games"
     // The top of the card: the map's name and the expand control, as one button
     QAbstractButton* header() const { return header_; }
     QList<PoiRow*> rows() const { return rows_; }      // in alphabetical order
@@ -61,7 +62,7 @@ protected:
     void paintEvent(QPaintEvent*) override;
 
 private:
-    QString name_;
+    QString name_, summary_;
     QAbstractButton* header_;
     QWidget* body_;
     QList<PoiRow*> rows_;

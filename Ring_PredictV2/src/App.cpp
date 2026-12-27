@@ -8,6 +8,7 @@
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QScreen>
 #include <QShortcut>
 #include <QStandardPaths>
 #include <QUrl>
@@ -103,6 +104,7 @@ void App::sayAlreadyRunning() {
 HomePage* App::home() const { return window_->home(); }
 
 void App::show() {
+    if (!window_->testAttribute(Qt::WA_Resized)) window_->setGeometry(AppWindow::startPlace(window_->screen()->availableGeometry()));
     window_->show();
     if (settings_->settings().overlayEnabled) overlay_->reveal();   // on top of everything, without taking the keyboard
 }
@@ -183,9 +185,9 @@ bool App::takePicture(const QMimeData* from, const QString& name) {
 
 void App::paste() {
     if (flow_->isBusy()) return;
-    if (takePicture(QGuiApplication::clipboard()->mimeData(), QStringLiteral("THE PASTED PICTURE"))) return;
+    if (takePicture(QGuiApplication::clipboard()->mimeData(), QStringLiteral("the pasted picture"))) return;
     window_->showPage(AppWindow::Home);
-    home()->setStatus(QStringLiteral("THERE IS NO PICTURE ON THE CLIPBOARD. COPY A SCREENSHOT OF YOUR MAP FIRST."), true);
+    home()->setStatus(QStringLiteral("There is no picture on the clipboard. Copy a screenshot of your map first."), true);
 }
 
 bool App::eventFilter(QObject* watched, QEvent* event) {
@@ -202,7 +204,7 @@ bool App::eventFilter(QObject* watched, QEvent* event) {
         }
         if (event->type() == QEvent::Drop) {
             QDropEvent* drop = static_cast<QDropEvent*>(event);
-            if (!flow_->isBusy() && takePicture(drop->mimeData(), QStringLiteral("THE DROPPED PICTURE"))) {
+            if (!flow_->isBusy() && takePicture(drop->mimeData(), QStringLiteral("the dropped picture"))) {
                 drop->setDropAction(Qt::CopyAction);
                 drop->accept();
             }
@@ -240,36 +242,27 @@ void App::followOverlaySwitch() {
     if (enabled && !closed_) overlay_->reveal();                    // switched off, the overlay takes itself down
 }
 
-QString App::hotkeyHint() const {
+// The hotkeys that work are named on the Home page and on the overlay. One the system refused is a problem instead.
+void App::refreshHints() {
     const QString capture = hotkeys_->binding(HotkeyAction::Capture).toString(), overlay = hotkeys_->binding(HotkeyAction::Overlay).toString();
     const bool overlayOn = settings_->settings().overlayEnabled;
     const bool captureWorks = hotkeys_->registrationError(HotkeyAction::Capture).isEmpty();
-    const bool overlayWorks = overlayOn && hotkeys_->registrationError(HotkeyAction::Overlay).isEmpty();
-    const QString press = hotkeys_->isGlobal() ? QStringLiteral("IN A MATCH, PRESS") : QStringLiteral("WHILE RING PREDICTOR HAS THE KEYBOARD, PRESS");
+    const bool overlayWorks = hotkeys_->registrationError(HotkeyAction::Overlay).isEmpty();
 
-    QString text;
-    if (captureWorks && overlayWorks) text = QStringLiteral("%1 %2 TO READ THE MAP OFF YOUR SCREEN AND %3 TO SHOW OR HIDE THE OVERLAY.").arg(press, capture, overlay);
-    else if (captureWorks) text = QStringLiteral("%1 %2 TO READ THE MAP OFF YOUR SCREEN.").arg(press, capture);
-    else if (overlayWorks) text = QStringLiteral("%1 %2 TO SHOW OR HIDE THE OVERLAY.").arg(press, overlay);
-
+    QList<KeyHint> hints;
+    if (captureWorks) hints << KeyHint{capture, QStringLiteral("Read the map off your screen")};
+    if (overlayOn && overlayWorks) hints << KeyHint{overlay, QStringLiteral("Show or hide the overlay")};
     QStringList refused;
     if (!captureWorks) refused << capture;
     if (overlayOn && !overlayWorks) refused << overlay;
-    if (!refused.isEmpty()) {
-        const QString trouble = refused.size() == 2
-            ? QStringLiteral("%1 AND %2 COULD NOT BE REGISTERED. PICK OTHER HOTKEYS IN SETTINGS.").arg(refused[0], refused[1])
-            : QStringLiteral("%1 COULD NOT BE REGISTERED. PICK ANOTHER HOTKEY IN SETTINGS.").arg(refused[0]);
-        text = text.isEmpty() ? trouble : text + QLatin1Char(' ') + trouble;
-    }
-    return text;
-}
+    const QString trouble = refused.isEmpty() ? QString()
+        : refused.size() == 2 ? QStringLiteral("%1 and %2 could not be registered. Pick other hotkeys in Settings.").arg(refused[0], refused[1])
+                              : QStringLiteral("%1 could not be registered. Pick another hotkey in Settings.").arg(refused[0]);
+    home()->setHotkeyHints(hotkeys_->isGlobal() ? QStringLiteral("In a match") : QStringLiteral("In this window"), hints, trouble);
 
-void App::refreshHints() {
-    home()->setHotkeyHint(hotkeyHint());
-    const bool captureWorks = hotkeys_->registrationError(HotkeyAction::Capture).isEmpty();
     overlay_->setIdleText(captureWorks
-        ? QStringLiteral("NO RING YET. PRESS %1 WITH THE MAP OPEN, OR TAP THE MAP IN RING PREDICTOR.").arg(hotkeys_->binding(HotkeyAction::Capture).toString())
-        : QStringLiteral("NO RING YET. TAP THE MAP IN RING PREDICTOR, OR UPLOAD A SCREENSHOT THERE."));
+        ? QStringLiteral("No ring yet. Press %1 with the map open, or tap the map in Ring Predictor.").arg(capture)
+        : QStringLiteral("No ring yet. Tap the map in Ring Predictor, or upload a screenshot there."));
 }
 
 // ---- Closing the main window ends the program

@@ -22,9 +22,9 @@ class HomePage;
 class MissCard;
 class OverlayWindow;
 
-// "MATCH 86% (HIGH)": how well the picture agrees with the map, and what to make of that
+// "Match 86% (high)": how well the picture agrees with the map, and what to make of that
 QString matchText(double strength);
-QString confidenceWord(Confidence confidence);                 // HIGH, MEDIUM, LOW
+QString confidenceWord(Confidence confidence);                 // high, medium, low
 
 class CaptureFlow : public QObject {
     Q_OBJECT

@@ -8,6 +8,7 @@
 #include <QFile>
 #include <QFontDatabase>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPalette>
 #include <QPixmap>
 #include <QProxyStyle>
@@ -31,10 +32,15 @@ const Slot kSlots[] = {
     {"accent-inactive", &ThemeColors::accentInactive},
     {"text-secondary", &ThemeColors::textSecondary},
     {"accent-hover", &ThemeColors::accentHover},
+    {"raised-hover", &ThemeColors::raisedHover},
+    {"accent-fill", &ThemeColors::accentFill},
     {"background", &ThemeColors::background},
     {"on-accent", &ThemeColors::onAccent},
+    {"outline", &ThemeColors::outline},
+    {"surface", &ThemeColors::surface},
     {"raised", &ThemeColors::raised},
     {"accent", &ThemeColors::accent},
+    {"line", &ThemeColors::line},
     {"text", &ThemeColors::text},
 };
 
@@ -128,18 +134,17 @@ Theme Theme::load() {
 QList<TextPair> Theme::textPairs() const {
     const ThemeColors& c = colors_;
     return {
-        {"Text on a page", c.text, c.background},
-        {"Small print on a page", c.textSecondary, c.background},
-        {"Text on a red button, card, map button, badge or warning", c.onAccent, c.accent},
+        {"Text on a page, on the overlay, and of place names against their outline", c.text, c.background},
+        {"Small print on a page, on the overlay and in the navigation bar", c.textSecondary, c.background},
+        {"Text on a card", c.text, c.surface},
+        {"Small print on a card", c.textSecondary, c.surface},
+        {"Text on a gray button, a field or a list", c.text, c.raised},
+        {"Small print on a gray button, a field or a list", c.textSecondary, c.raised},
+        {"Text on a control under the pointer", c.text, c.raisedHover},
+        {"Small print on a control under the pointer", c.textSecondary, c.raisedHover},
+        {"Text on a red button, card, map button or badge", c.onAccent, c.accentFill},
         {"Text on a red button under the pointer", c.onAccent, c.accentHover},
-        {"The navigation bar's labels", c.onAccent, c.accent},
-        {"The label of the page that is open, and UPLOAD, in the navigation bar", c.text, c.background},
-        {"Text on an outlined control under the pointer", c.text, c.raised},
-        {"Small print on an outlined control under the pointer", c.textSecondary, c.raised},
-        {"Text on a switched-off red button", c.text, c.accentInactive},
-        {"Place names on the map, against their outline", c.text, c.background},
-        {"Text on the overlay", c.text, c.background},
-        {"Small print on the overlay", c.textSecondary, c.background},
+        {"Text on a switched-off red button", c.onAccent, c.accentInactive},
     };
 }
 
@@ -157,21 +162,31 @@ bool Theme::isYellow(const QColor& color) {
 bool Theme::loadFonts() {
     static const bool loaded = [] {
         bool ok = true;
-        for (const char* file : {":/fonts/Cousine-Regular.ttf", ":/fonts/Cousine-Bold.ttf"}) ok = QFontDatabase::addApplicationFont(QLatin1String(file)) >= 0 && ok;
+        for (const char* file : {"Barlow-Regular", "Barlow-SemiBold", "BarlowSemiCondensed-SemiBold", "BarlowSemiCondensed-Bold"})
+            ok = QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/%1.ttf").arg(QLatin1String(file))) >= 0 && ok;
         return ok;
     }();
     return loaded;
 }
 
-QFont Theme::font(double pixels, bool bold) {
+namespace {
+QFont fontOf(const QString& family, double pixels, QFont::Weight weight) {
     QFont f;
-    f.setFamilies({QStringLiteral("Cousine"), QStringLiteral("Liberation Mono"), QStringLiteral("Courier New")});
-    f.setStyleHint(QFont::Monospace);
-    f.setFixedPitch(true);
+    f.setFamilies({family, QStringLiteral("Segoe UI"), QStringLiteral("Liberation Sans"), QStringLiteral("Arial")});
+    f.setStyleHint(QFont::SansSerif);
     f.setPixelSize(std::max(1, int(std::lround(pixels))));
-    f.setBold(bold);
-    if (pixels >= 24) f.setLetterSpacing(QFont::PercentageSpacing, 95.5);
+    f.setWeight(weight);
     f.setStyleStrategy(kSmoothing);
+    return f;
+}
+}
+
+QFont Theme::font(double pixels, bool bold) { return fontOf(QStringLiteral("Barlow"), pixels, bold ? QFont::DemiBold : QFont::Normal); }
+
+QFont Theme::display(double pixels) {
+    const bool big = pixels >= 24;
+    QFont f = fontOf(QStringLiteral("Barlow Semi Condensed"), pixels, big ? QFont::Bold : QFont::DemiBold);
+    if (!big) f.setLetterSpacing(QFont::PercentageSpacing, 102.5);
     return f;
 }
 
@@ -180,10 +195,15 @@ QIcon Theme::appIcon() {
     QIcon icon;
     for (int side : {16, 24, 32, 48, 64, 128, 256}) {
         QPixmap tile(side, side);
-        tile.fill(colors.accent);
-        const int inset = qRound(side * 5 / 16.0);  // the square is 3/8 as wide as the tile; tools/make_icon.py does the same
+        tile.fill(Qt::transparent);
+        // the corners are rounded by 7/32 of the tile and the square is 3/8 as wide as it; tools/make_icon.py does the same
+        const int inset = qRound(side * 5 / 16.0);
         QPainter painter(&tile);
-        painter.fillRect(inset, inset, side - 2 * inset, side - 2 * inset, colors.onAccent);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QPainterPath shape;
+        shape.addRoundedRect(QRectF(0, 0, side, side), side * 7 / 32.0, side * 7 / 32.0);
+        painter.fillPath(shape, colors.accent);
+        painter.fillRect(inset, inset, side - 2 * inset, side - 2 * inset, colors.background);
         painter.end();
         icon.addPixmap(tile);
     }
@@ -200,12 +220,12 @@ void Theme::install(QApplication& app, const Theme& theme) {
     QPalette p;
     p.setColor(QPalette::Window, c.background);
     p.setColor(QPalette::Base, c.background);
-    p.setColor(QPalette::AlternateBase, c.raised);
-    p.setColor(QPalette::Button, c.background);
-    p.setColor(QPalette::ToolTipBase, c.background);
+    p.setColor(QPalette::AlternateBase, c.surface);
+    p.setColor(QPalette::Button, c.raised);
+    p.setColor(QPalette::ToolTipBase, c.raised);
     for (QPalette::ColorRole role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText, QPalette::ToolTipText, QPalette::BrightText}) p.setColor(role, c.text);
     p.setColor(QPalette::PlaceholderText, c.textSecondary);
-    p.setColor(QPalette::Highlight, c.accent);
+    p.setColor(QPalette::Highlight, c.accentFill);
     p.setColor(QPalette::HighlightedText, c.onAccent);
     p.setColor(QPalette::Link, c.text);
     p.setColor(QPalette::LinkVisited, c.text);

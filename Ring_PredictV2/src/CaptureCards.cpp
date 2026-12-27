@@ -1,28 +1,50 @@
 #include "CaptureCards.h"
 
-#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QPainter>
 #include <QVBoxLayout>
 
 #include "Theme.h"
-#include "Widgets.h"
 
 namespace rp {
 
 namespace {
 
 const int kPictureSide = 168;
-const int kShotWidth = 280, kShotHeight = 158;      // at most, for each screen
+const int kFieldLeast = 150, kFieldsMost = 460;
+const QSize kOneShot(360, 203), kEachShot(240, 135);      // at most, for the only screen, and for each of several
+
+// A field with its name over it and what is known about it underneath
+QWidget* field(const QString& name, ComboBox* choice, QLabel* note) {
+    QWidget* out = new QWidget;
+    QVBoxLayout* down = new QVBoxLayout(out);
+    down->setContentsMargins(0, 0, 0, 0);
+    down->setSpacing(4);
+    QLabel* label = makeLabel(name, 13, false, Tone::Secondary);
+    label->setBuddy(choice);
+    down->addWidget(label);
+    down->addWidget(choice);
+    down->addWidget(note);
+    down->addStretch(1);
+    return out;
+}
+
+QHBoxLayout* sideBySide(QWidget* left, QWidget* right) {
+    QHBoxLayout* across = new QHBoxLayout;
+    across->setSpacing(8);
+    across->addWidget(left);
+    across->addWidget(right);
+    across->addStretch(1);
+    return across;
+}
 
 } // namespace
 
 // ---- ConfirmCard
 
-ConfirmCard::ConfirmCard(QWidget* parent) : QWidget(parent) {
+ConfirmCard::ConfirmCard(QWidget* parent) : Card(QString(), parent) {
+    setAsking(true);
     setAccessibleName(QStringLiteral("Check what was read"));
-    title_ = makeLabel(QString(), 15, true);
     shot_ = new QLabel;
     shot_->setFixedSize(kPictureSide, kPictureSide);
     shot_->setAlignment(Qt::AlignCenter);
@@ -31,6 +53,7 @@ ConfirmCard::ConfirmCard(QWidget* parent) : QWidget(parent) {
     ring_ = new ComboBox;
     map_->setAccessibleName(QStringLiteral("Map"));
     ring_->setAccessibleName(QStringLiteral("Ring"));
+    for (ComboBox* choice : {map_, ring_}) choice->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     mapNote_ = makeLabel(QString(), 13, false, Tone::Primary, true);
     ringNote_ = makeLabel(QString(), 13, false, Tone::Primary, true);
     confirm_ = new Button(QStringLiteral("CONFIRM"), Button::Filled);
@@ -38,41 +61,24 @@ ConfirmCard::ConfirmCard(QWidget* parent) : QWidget(parent) {
     confirm_->setCompact(true);
     discard_->setCompact(true);
 
-    QGridLayout* grid = new QGridLayout;
-    grid->setContentsMargins(0, 0, 0, 0);
-    grid->setHorizontalSpacing(12);
-    grid->setVerticalSpacing(8);
-    QLabel* mapLabel = makeLabel(QStringLiteral("MAP"), 13, false, Tone::Secondary);
-    QLabel* ringLabel = makeLabel(QStringLiteral("RING"), 13, false, Tone::Secondary);
-    mapLabel->setBuddy(map_);
-    ringLabel->setBuddy(ring_);
-    grid->addWidget(mapLabel, 0, 0);
-    grid->addWidget(map_, 0, 1);
-    grid->addWidget(mapNote_, 0, 2);
-    grid->addWidget(ringLabel, 1, 0);
-    grid->addWidget(ring_, 1, 1);
-    grid->addWidget(ringNote_, 1, 2);
-    grid->setColumnStretch(2, 1);
-
-    QHBoxLayout* buttons = new QHBoxLayout;
-    buttons->setSpacing(12);
-    buttons->addWidget(confirm_);
-    buttons->addWidget(discard_);
-    buttons->addStretch(1);
+    QWidget* fields = new QWidget;
+    fields->setMaximumWidth(kFieldsMost);
+    ColumnsLayout* columns = new ColumnsLayout(fields, kFieldLeast, 16, 10);
+    columns->addWidget(field(QStringLiteral("Map"), map_, mapNote_));
+    columns->addWidget(field(QStringLiteral("Ring"), ring_, ringNote_));
 
     QVBoxLayout* right = new QVBoxLayout;
-    right->setSpacing(10);
-    right->addWidget(title_);
-    right->addLayout(grid);
-    right->addLayout(buttons);
-    right->addWidget(makeLabel(QStringLiteral("IF THE MAP OR THE RING IS WRONG, CHANGE IT HERE. IF THE CIRCLE IS OFF, DRAG IT ON THE MAP."), 13, false, Tone::Secondary, true));
+    right->setSpacing(12);
+    right->addWidget(fields);
+    right->addLayout(sideBySide(confirm_, discard_));
+    right->addWidget(makeLabel(QStringLiteral("If the map or the ring is wrong, change it here. If the circle is off, drag it on the map."), 13, false, Tone::Secondary, true));
     right->addStretch(1);
 
-    QHBoxLayout* across = new QHBoxLayout(this);
-    across->setContentsMargins(16, 16, 16, 16);
-    across->setSpacing(16);
+    QHBoxLayout* across = new QHBoxLayout;
+    across->setSpacing(18);
     across->addWidget(shot_, 0, Qt::AlignTop);
     across->addLayout(right, 1);
+    inside()->addLayout(across);
 
     connect(map_, &QComboBox::activated, this, [this](int index) { emit mapChosen(index); });
     connect(ring_, &QComboBox::activated, this, [this](int index) {
@@ -83,23 +89,21 @@ ConfirmCard::ConfirmCard(QWidget* parent) : QWidget(parent) {
     connect(discard_, &Button::clicked, this, &ConfirmCard::discarded);
 }
 
-QString ConfirmCard::title() const { return title_->text(); }
 QString ConfirmCard::mapNote() const { return mapNote_->text(); }
 QString ConfirmCard::ringNote() const { return ringNote_->text(); }
 QRect ConfirmCard::pictureRect() const { return QRect(shot_->mapTo(this, QPoint()), shot_->size()); }
 
 void ConfirmCard::setReading(const Reading& reading) {
-    title_->setText(reading.title);
+    setHeading(reading.title);
     picture_ = reading.picture;
     if (picture_.isNull()) {
         shot_->setPixmap(QPixmap());
-        shot_->setText(QStringLiteral("NO PICTURE"));
-        shot_->setFont(Theme::font(12));
+        shot_->setText(QStringLiteral("No picture"));
+        shot_->setFont(Theme::font(13));
     } else {
-        const double ratio = devicePixelRatioF();
-        QPixmap small = QPixmap::fromImage(picture_.scaled(QSize(kPictureSide, kPictureSide) * ratio, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-        small.setDevicePixelRatio(ratio);
-        shot_->setPixmap(small);
+        // the whole map, in the middle of its square
+        const QSize size = picture_.size().scaled(shot_->size(), Qt::KeepAspectRatio).expandedTo(QSize(1, 1));
+        shot_->setPixmap(roundedPicture(picture_, size, devicePixelRatioF()));
     }
     map_->clear();
     map_->addItems(reading.maps);
@@ -110,7 +114,7 @@ void ConfirmCard::setReading(const Reading& reading) {
         for (int n = 2; n <= 4; n++) ring_->addItem(QStringLiteral("RING %1").arg(n), n);
         ring_->setCurrentIndex(reading.ring - 2);
     } else {
-        ring_->addItem(QStringLiteral("NONE"), 0);
+        ring_->addItem(QStringLiteral("None"), 0);
     }
     mapNote_->setText(reading.mapNote);
     ringNote_->setText(reading.ringNote);
@@ -125,48 +129,38 @@ void ConfirmCard::setBusy(bool busy) {
     discard_->setEnabled(!busy);
 }
 
-void ConfirmCard::paintEvent(QPaintEvent*) {
-    QPainter p(this);
-    p.fillRect(rect(), colors().background);
-    p.setPen(QPen(colors().accent, 1));
-    p.drawRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5));
-    p.fillRect(pictureRect(), blend(colors().textSecondary, .12, colors().background));
-}
-
 // ---- MissCard
 
-MissCard::MissCard(QWidget* parent) : QWidget(parent) {
+MissCard::MissCard(QWidget* parent) : Card(QString(), parent) {
     setAccessibleName(QStringLiteral("What the app saw"));
-    title_ = makeLabel(QString(), 15, true, Tone::Primary, true);
-    advice_ = makeLabel(QString(), 13, false, Tone::Primary, true);
+    advice_ = makeLabel(QString(), 14, false, Tone::Primary, true);
     notice_ = new Notice(13);
-    save_ = new Button(QStringLiteral("SAVE PICTURE"), Button::Outlined);
-    close_ = new Button(QStringLiteral("CLOSE"), Button::Outlined);
+    save_ = new Button(QStringLiteral("SAVE PICTURE"), Button::Quiet);
+    close_ = new Button(QStringLiteral("CLOSE"), Button::Quiet);
     save_->setCompact(true);
     close_->setCompact(true);
     shots_ = new QWidget;
     new FlowLayout(shots_, 12, 12);
 
-    QHBoxLayout* buttons = new QHBoxLayout;
-    buttons->setSpacing(12);
-    buttons->addWidget(save_);
-    buttons->addWidget(close_);
-    buttons->addStretch(1);
-
-    QVBoxLayout* down = new QVBoxLayout(this);
-    down->setContentsMargins(16, 16, 16, 16);
+    QWidget* words = new QWidget;
+    QVBoxLayout* down = new QVBoxLayout(words);
+    down->setContentsMargins(0, 0, 0, 0);
     down->setSpacing(12);
-    down->addWidget(title_);
-    down->addWidget(shots_);
     down->addWidget(advice_);
-    down->addLayout(buttons);
+    down->addLayout(sideBySide(save_, close_));
     down->addWidget(notice_);
+    down->addStretch(1);
+
+    QWidget* both = new QWidget;
+    parts_ = new ColumnsLayout(both, kOneShot.width(), 18, 12);
+    parts_->addWidget(shots_);
+    parts_->addWidget(words);
+    inside()->addWidget(both);
 
     connect(save_, &Button::clicked, this, &MissCard::saveRequested);
     connect(close_, &Button::clicked, this, &MissCard::closed);
 }
 
-QString MissCard::title() const { return title_->text(); }
 QString MissCard::advice() const { return advice_->text(); }
 QString MissCard::notice() const { return notice_->text(); }
 void MissCard::say(const QString& text, bool problem) { notice_->say(text, problem); }
@@ -180,26 +174,24 @@ QList<QRect> MissCard::pictureRects() const {
 void MissCard::setPictures(const QList<QImage>& pictures, bool blank) {
     clear();
     pictures_ = pictures;
+    const bool one = pictures_.size() == 1;
+    parts_->setMostColumns(one ? 2 : 1);                             // one picture has the words beside it, several have them below
     for (const QImage& picture : pictures_) {
-        const QSize size = picture.size().scaled(QSize(kShotWidth, kShotHeight), Qt::KeepAspectRatio).expandedTo(QSize(1, 1));
-        const double ratio = devicePixelRatioF();
-        QPixmap small = QPixmap::fromImage(picture.convertToFormat(QImage::Format_ARGB32_Premultiplied).scaled(size * ratio, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
-        small.setDevicePixelRatio(ratio);
+        const QSize size = picture.size().scaled(one ? kOneShot : kEachShot, Qt::KeepAspectRatio).expandedTo(QSize(1, 1));
         QLabel* thumb = new QLabel;
         thumb->setFixedSize(size);
-        thumb->setPixmap(small);
-        thumb->setAccessibleName(pictures_.size() == 1 ? QStringLiteral("What your screen showed") : QStringLiteral("What screen %1 showed").arg(thumbs_.size() + 1));
+        thumb->setPixmap(roundedPicture(picture, size, devicePixelRatioF()));
+        thumb->setAccessibleName(one ? QStringLiteral("What your screen showed") : QStringLiteral("What screen %1 showed").arg(thumbs_.size() + 1));
         shots_->layout()->addWidget(thumb);
         thumbs_ << thumb;
     }
-    const bool one = pictures_.size() == 1;
     if (blank) {
-        title_->setText(QStringLiteral("YOUR SCREEN CAME OUT BLACK"));
+        setHeading(QStringLiteral("Your screen came out black"));
         advice_->setText(QStringLiteral("Set Display Mode to Borderless Window in the game's video settings, then press the capture hotkey again."));
     } else {
-        title_->setText(QStringLiteral("WHAT RING PREDICTOR SAW"));
-        advice_->setText((one ? QStringLiteral("Is your map in this picture? If not, open it in the game and press the capture hotkey while it is up. If it is, save the picture and send it with a problem report.")
-                              : QStringLiteral("Is your map in one of these pictures? If not, open it in the game and press the capture hotkey while it is up. If it is, save the pictures and send them with a problem report.")));
+        setHeading(QStringLiteral("What Ring Predictor saw"));
+        advice_->setText(one ? QStringLiteral("Is your map in this picture? If not, open it in the game and press the capture hotkey while it is up. If it is, save the picture and send it with a problem report.")
+                             : QStringLiteral("Is your map in one of these pictures? If not, open it in the game and press the capture hotkey while it is up. If it is, save the pictures and send them with a problem report."));
     }
     save_->setText(one ? QStringLiteral("SAVE PICTURE") : QStringLiteral("SAVE PICTURES"));
 }
@@ -209,13 +201,6 @@ void MissCard::clear() {
     thumbs_.clear();
     pictures_.clear();
     notice_->say(QString());
-}
-
-void MissCard::paintEvent(QPaintEvent*) {
-    QPainter p(this);
-    p.fillRect(rect(), colors().background);
-    p.setPen(QPen(colors().accentInactive, 1));
-    p.drawRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5));
 }
 
 } // namespace rp

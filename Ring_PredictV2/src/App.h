@@ -64,8 +64,6 @@ public:
     void upload();
     // Reads the picture on the clipboard
     void paste();
-    // The small print on the Home page that names the hotkeys that work
-    QString hotkeyHint() const;
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;     // pictures dragged onto the main window

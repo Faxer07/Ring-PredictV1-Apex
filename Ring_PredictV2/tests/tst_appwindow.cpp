@@ -6,6 +6,7 @@
 #include <QLabel>
 
 #include "AppWindow.h"
+#include "Crowded.h"
 #include "GameState.h"
 #include "HomePage.h"
 #include "MapRenderer.h"
@@ -76,18 +77,34 @@ private slots:
         QVERIFY(upload->mapTo(w, QPoint()).x() + upload->width() >= w->width() - 40);    // at the right end
     }
 
-    void theBarIsRedWithASmallBlackSquareForALogo() {
+    // The logo is a small black square; on a black bar it lies on a red tile, as in the program's icon
+    void theBarIsBlackWithASmallBlackSquareOnRedForALogo() {
         Main m = main();
         QWidget* bar = m.window->navigationBar();
         const QImage shot = bar->grab().toImage();
-        QCOMPARE(shot.pixelColor(3, 3), colors().accent);
-        QCOMPARE(shot.pixelColor(shot.width() / 2, shot.height() - 2), colors().accent);
+        QCOMPARE(shot.pixelColor(3, 3), colors().background);
+        QCOMPARE(shot.pixelColor(shot.width() / 2, shot.height() - 1), colors().line);          // a hairline sets it off from the page
         const QRect logo = m.window->logoRect();
-        QVERIFY(logo.width() == logo.height() && logo.width() >= 16 && logo.width() <= 32);
-        QCOMPARE(shot.pixelColor(logo.center()), QColor(Qt::black));
-        QCOMPARE(shot.pixelColor(logo.topLeft() + QPoint(1, 1)), QColor(Qt::black));
+        QVERIFY(logo.width() == logo.height() && logo.width() >= 8 && logo.width() <= 24);
+        for (const QPoint& inside : {logo.center(), logo.topLeft(), logo.bottomRight()}) QCOMPARE(shot.pixelColor(inside), QColor(Qt::black));
+        for (const QPoint& around : {logo.topLeft() - QPoint(2, 2), logo.bottomRight() + QPoint(2, 2)}) QCOMPARE(shot.pixelColor(around), colors().accent);
         QLabel* title = withText<QLabel>(bar, "RING PREDICTOR");
         QVERIFY(logo.right() < title->mapTo(bar, QPoint()).x());
+    }
+
+    // The mark of the open page lies on the bar's lower edge, and only there
+    void theOpenPageHasARedMarkOnTheBarsEdge() {
+        Main m = main();
+        QWidget* bar = m.window->navigationBar();
+        const auto marked = [&](const char* name) {
+            const QAbstractButton* b = withText<QAbstractButton>(bar, name);
+            return bar->grab().toImage().pixelColor(b->mapTo(bar, b->rect().center()).x(), bar->height() - 1) == colors().accent;
+        };
+        QVERIFY(marked("Home") && !marked("Maps") && !marked("Settings"));
+        m.window->showPage(AppWindow::Settings);
+        QVERIFY(!marked("Home") && !marked("Maps") && marked("Settings"));
+        m.window->showPage(AppWindow::Detail);
+        QVERIFY(marked("Maps"));
     }
 
     void itOpensOnHome() {
@@ -153,14 +170,62 @@ private slots:
         Main m = main();
         QCOMPARE(m.window->windowTitle(), QString("Ring Predictor V2"));
         QVERIFY(!m.window->windowIcon().isNull());
-        // one picture for the title bar, the taskbar and the .exe: the logo, a black square on the red
+        // one picture for the title bar, the taskbar and the .exe: the logo, a black square on a red tile
         const QImage icon = m.window->windowIcon().pixmap(QSize(32, 32), 1.0).toImage();
-        QCOMPARE(icon.pixelColor(0, 0), QColor("#FF0000"));
+        QCOMPARE(icon.pixelColor(16, 1), QColor("#FF0000"));
         QCOMPARE(icon.pixelColor(16, 16), QColor("#000000"));
-        QCOMPARE(icon.pixelColor(31, 31), QColor("#FF0000"));
+        QCOMPARE(icon.pixelColor(30, 16), QColor("#FF0000"));
         QVERIFY(m.window->minimumWidth() <= 800);
-        QVERIFY(m.window->sizeHint().width() >= 1200);
-        QVERIFY(m.window->sizeHint().height() >= 760);
+        QCOMPARE(m.window->sizeHint(), QSize(1440, 940));                // the Home page shows all of itself in it: see tst_home
+    }
+
+    // Left to itself Qt opens a window no bigger than two thirds of the screen, 1280 by 720 on an ordinary monitor,
+    // and that is too small for the Home page
+    void theWindowOpensAsBigAsItLikesWhereThereIsRoom() {
+        const QRect ordinary(0, 0, 1920, 1032);                          // a monitor of 1920 by 1080 with a taskbar
+        const QRect place = AppWindow::startPlace(ordinary);
+        QCOMPARE(place.size(), QSize(1440, 940));
+        QVERIFY(std::abs(place.center().x() - ordinary.center().x()) <= 1);
+        QCOMPARE(AppWindow::startPlace(QRect(0, 0, 3840, 2112)).size(), QSize(1440, 940));
+        // smaller monitors, one with its picture enlarged to 125%, and one to the left of the first
+        const int title = 32;
+        for (const QRect& room : {ordinary, QRect(0, 0, 1536, 816), QRect(0, 0, 1366, 720), QRect(-1280, 200, 1280, 976), QRect(0, 48, 1280, 672)}) {
+            const QRect here = AppWindow::startPlace(room);
+            QVERIFY2(room.adjusted(0, title, 0, 0).contains(here), qPrintable(QString("%1x%2").arg(room.width()).arg(room.height())));
+            QVERIFY(here.width() >= std::min(1440, room.width() - 40));
+            QVERIFY(here.height() >= std::min(940, room.height() - title - 40));
+        }
+        // too small a screen: the title bar stays within reach
+        const QRect tiny = AppWindow::startPlace(QRect(0, 0, 640, 480));
+        QVERIFY(tiny.top() >= title && tiny.left() >= 0);
+    }
+
+    // Qt needs a round of events for every layout that lies in another one and paints in between, so new text would show
+    // cut, or on top of the next line, for a moment: each time a ring is placed, and all along while one is dragged
+    void newTextIsNotPaintedBeforeItHasItsPlace() {
+        Main m = main({1440, 940});
+        struct Watch : QObject {
+            QWidget* page = nullptr;
+            int paints = 0;
+            QStringList found;
+            bool eventFilter(QObject* o, QEvent* e) override {
+                if (e->type() != QEvent::Paint || !o->isWidgetType()) return false;
+                paints++;
+                if (const QString now = crowded::trouble(page); !now.isEmpty()) found << now;
+                return false;
+            }
+        } watch;
+        watch.page = m.window->home();
+        m.window->home()->map()->setAnimated(false);
+        qApp->installEventFilter(&watch);
+        for (const char* map : {"WORLD'S EDGE", "OLYMPUS", "E-DISTRICT"}) {
+            m.state->setMapByName(map);
+            m.state->placeRing(2, 1534.6, 947.1);
+            for (int i = 0; i < 10; i++) QApplication::processEvents();
+        }
+        qApp->removeEventFilter(&watch);
+        QVERIFY(watch.paints > 20);
+        QVERIFY2(watch.found.isEmpty(), qPrintable(QString("%1 of %2 paints, first: %3").arg(watch.found.size()).arg(watch.paints).arg(watch.found.value(0))));
     }
 
     void nothingIsYellowAndTheAccentIsRed() {

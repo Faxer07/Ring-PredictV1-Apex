@@ -238,11 +238,11 @@ private slots:
         QCOMPARE(shareText(.1668), QString("16.7%"));
         QCOMPARE(shareText(.003), QString("0.3%"));
         QCOMPARE(shareText(1), QString("100.0%"));
-        QCOMPARE(metersText(207.4), QString("210 M"));
-        QCOMPARE(metersText(1016), QString("1,020 M"));
-        QCOMPARE(metersText(42.4), QString("40 M"));
-        QCOMPARE(metersText(13.4), QString("15 M"));
-        QCOMPARE(metersText(0), QString("0 M"));
+        QCOMPARE(metersText(207.4), QString("210 m"));
+        QCOMPARE(metersText(1016), QString("1,020 m"));
+        QCOMPARE(metersText(42.4), QString("40 m"));
+        QCOMPARE(metersText(13.4), QString("15 m"));
+        QCOMPARE(metersText(0), QString("0 m"));
     }
 
     void theTitleNamesTheLocationAndItsMap() {
@@ -256,14 +256,14 @@ private slots:
         const DataSet d = small(true);
         const PoiCopy c = poiCopy(d, 0, 0);
         QCOMPARE(c.frequency.figure, QString("75.0%"));
-        QCOMPARE(c.frequency.caption, QString("OF THE 4 RECORDED GAMES ON TEST RANGE ENDED ON FIRING LINE."));
-        QCOMPARE(c.frequency.lines, QStringList{"RANK 1 OF 2 LOCATIONS ON TEST RANGE. AN EVEN SPLIT WOULD GIVE EACH 50.0%."});
+        QCOMPARE(c.frequency.caption, QString("of the 4 recorded games on Test Range ended on Firing Line."));
+        QCOMPARE(c.frequency.lines, QStringList{"Rank 1 of 2 locations on Test Range. An even split would give each 50.0%."});
         QVERIFY(!c.frequency.placeholder);
         QCOMPARE(int(c.frequencyBars.size()), 2);
-        QCOMPARE(c.frequencyBars[0].label, QString("FIRING LINE"));
+        QCOMPARE(c.frequencyBars[0].label, QString("Firing Line"));
         QCOMPARE(c.frequencyBars[0].percent, QString("75.0%"));
         QCOMPARE(c.frequencyBars[0].share, .75);
-        QCOMPARE(c.frequencyBars[1].label, QString("EVEN SPLIT"));
+        QCOMPARE(c.frequencyBars[1].label, QString("Even split"));
         QCOMPARE(c.frequencyBars[1].share, .5);
     }
 
@@ -271,32 +271,32 @@ private slots:
         const PoiCopy c = poiCopy(small(true), 0, 2);                        // Unknown Yet
         QCOMPARE(c.frequency.figure, QString("N/A (PLACEHOLDER)"));
         QVERIFY(c.frequency.placeholder);
-        QCOMPARE(c.frequency.caption, QString("NO SHARE HAS BEEN MEASURED FOR UNKNOWN YET."));
-        QVERIFY(c.frequency.lines.join(' ').contains("ZONESTATS.JSON"));
+        QCOMPARE(c.frequency.caption, QString("No share has been measured for Unknown Yet."));
+        QVERIFY(c.frequency.lines.join(' ').contains("zoneStats.json"));
         QVERIFY(c.frequencyBars.isEmpty());
     }
 
     void thePullSectionGivesTheAverageDistanceOfEndingsHere() {
         const DataSet d = small(true);
         const PoiCopy c = poiCopy(d, 0, 0);                                  // endings 300, 320 and 280 m out: 300 on average
-        QCOMPARE(c.pull.figure, QString("300 M"));
-        QCOMPARE(c.pull.caption, QString("AVERAGE DISTANCE FROM THE PULL CENTER TO THE 3 RECORDED ENDINGS ON FIRING LINE."));
+        QCOMPARE(c.pull.figure, QString("300 m"));
+        QCOMPARE(c.pull.caption, QString("Average distance from the pull center to the 3 recorded endings on Firing Line."));
         QCOMPARE(int(c.pull.lines.size()), 3);
-        QCOMPARE(c.pull.lines[0], QString("FIRING LINE IS 300 M EAST OF THE PULL CENTER (THE CROSS), MEASURED FROM ITS NAME ON THE MAP."));
-        QCOMPARE(c.pull.lines[1], QString("THE PULL IS AT 67% HERE: RING 2 LEANS TOWARD THE PULL CENTER AROUND A RING 3 CENTERED HERE."));
-        QCOMPARE(c.pull.lines[2], QString("IN THOSE GAMES RING 3 WAS CENTERED 180 M FARTHER FROM THE PULL CENTER THAN THE ENDING, ON AVERAGE."));
+        QCOMPARE(c.pull.lines[0], QString("Firing Line is 300 m east of the pull center (the cross), measured from its name on the map."));
+        QCOMPARE(c.pull.lines[1], QString("The pull is at 67% here: Ring 2 leans toward the pull center around a Ring 3 centered here."));
+        QCOMPARE(c.pull.lines[2], QString("In those games Ring 3 was centered 180 m farther from the pull center than the ending, on average."));
         const PoiCopy one = poiCopy(d, 0, 1);                                // Bunker: one ending
-        QCOMPARE(one.pull.caption, QString("DISTANCE FROM THE PULL CENTER TO THE ONE RECORDED ENDING ON BUNKER."));
-        QVERIFY(one.pull.lines[1].startsWith("THIS FAR OUT THE PULL IS TOTAL"));
-        QCOMPARE(one.pull.lines[2], QString("IN THAT GAME RING 3 WAS CENTERED 70 M CLOSER TO THE PULL CENTER THAN THE ENDING."));
+        QCOMPARE(one.pull.caption, QString("Distance from the pull center to the one recorded ending on Bunker."));
+        QVERIFY(one.pull.lines[1].startsWith("This far out the pull is total"));
+        QCOMPARE(one.pull.lines[2], QString("In that game Ring 3 was centered 70 m closer to the pull center than the ending."));
     }
 
     void withoutEndingsThePullFigureIsTheLocationsOwnDistance() {
         const PoiCopy c = poiCopy(small(true), 0, 3);                        // Middle: nothing ended there
-        QCOMPARE(c.pull.figure, QString("40 M"));
-        QCOMPARE(c.pull.caption, QString("FROM THE PULL CENTER (THE CROSS) EAST TO MIDDLE, MEASURED TO ITS NAME ON THE MAP. NO RECORDED GAME ENDED ON MIDDLE, SO THERE IS NO AVERAGE OVER ENDINGS."));
+        QCOMPARE(c.pull.figure, QString("40 m"));
+        QCOMPARE(c.pull.caption, QString("From the pull center (the cross) east to Middle, measured to its name on the map. No recorded game ended on Middle, so there is no average over endings."));
         QCOMPARE(int(c.pull.lines.size()), 1);
-        QVERIFY(c.pull.lines[0].startsWith("THIS CLOSE TO THE PULL CENTER, RINGS ARE NOT PUSHED"));
+        QVERIFY(c.pull.lines[0].startsWith("This close to the pull center, rings are not pushed"));
         QVERIFY(!c.pull.placeholder);
     }
 
@@ -305,12 +305,12 @@ private slots:
         QCOMPARE(c.title, QString("Unknown Yet (on TEST RANGE)"));
         QCOMPARE(c.pull.figure, QString("N/A (PLACEHOLDER)"));
         QVERIFY(c.pull.placeholder);
-        QVERIFY(c.pull.caption.contains("NO POINT ON THE MAP"));
-        QVERIFY(c.pull.lines.join(' ').contains("MAPS.JSON"));
+        QVERIFY(c.pull.caption.contains("no point on the map"));
+        QVERIFY(c.pull.lines.join(' ').contains("maps.json"));
         QVERIFY(c.steps.isEmpty());
-        QVERIFY(c.transitionsMissing.contains("NO POINT ON THE MAP"));
+        QVERIFY(c.transitionsMissing.contains("no point on the map"));
         QVERIFY(c.zonesLead.isEmpty());
-        QVERIFY(c.zonesMissing.contains("MAPS.JSON"));
+        QVERIFY(c.zonesMissing.contains("maps.json"));
     }
 
     void transitionsAreTwoStepsWithBars() {
@@ -318,35 +318,35 @@ private slots:
         const PoiCopy c = poiCopy(d, 0, 1);                                  // Bunker
         QVERIFY(c.transitionsMissing.isEmpty());
         QCOMPARE(int(c.steps.size()), 2);
-        QCOMPARE(c.steps[0].heading, QString("FROM RING 3 TO RING 4"));
-        QCOMPARE(c.steps[0].lead, QString("IN THE 2 RECORDED GAMES WITH RING 3 CENTERED ON BUNKER, RING 4 WAS CENTERED ON:"));
+        QCOMPARE(c.steps[0].heading, QString("From Ring 3 to Ring 4"));
+        QCOMPARE(c.steps[0].lead, QString("In the 2 recorded games with Ring 3 centered on Bunker, Ring 4 was centered on:"));
         QCOMPARE(int(c.steps[0].bars.size()), 2);
-        QCOMPARE(c.steps[0].bars[0].label, QString("FIRING LINE"));
+        QCOMPARE(c.steps[0].bars[0].label, QString("Firing Line"));
         QCOMPARE(c.steps[0].bars[0].percent, QString("50%"));
-        QCOMPARE(c.steps[0].bars[1].label, QString("BUNKER"));
-        QCOMPARE(c.steps[0].note, QString("RING 4 STAYED ON BUNKER IN 50% OF THEM. THE CENTER MOVED 600 M ON AVERAGE."));
-        QCOMPARE(c.steps[1].heading, QString("FROM RING 4 TO THE LAST RING"));
-        QCOMPARE(c.steps[1].lead, QString("IN THE ONE RECORDED GAME WITH RING 4 CENTERED ON BUNKER, THE LAST RING CLOSED ON:"));
+        QCOMPARE(c.steps[0].bars[1].label, QString("Bunker"));
+        QCOMPARE(c.steps[0].note, QString("Ring 4 stayed on Bunker in 50% of them. The center moved 600 m on average."));
+        QCOMPARE(c.steps[1].heading, QString("From Ring 4 to the last ring"));
+        QCOMPARE(c.steps[1].lead, QString("In the one recorded game with Ring 4 centered on Bunker, the last ring closed on:"));
         QCOMPARE(c.steps[1].bars[0].percent, QString("100%"));
-        QCOMPARE(c.steps[1].note, QString("THE CENTER MOVED 20 M."));
+        QCOMPARE(c.steps[1].note, QString("The center moved 20 m."));
         const PoiCopy line = poiCopy(d, 0, 0);
-        QCOMPARE(line.steps[1].note, QString("THE LAST RING CLOSED ON FIRING LINE IN 100% OF THEM. THE CENTER MOVED 15 M ON AVERAGE."));
+        QCOMPARE(line.steps[1].note, QString("The last ring closed on Firing Line in 100% of them. The center moved 15 m on average."));
     }
 
     void aStepNoGameTookSaysSo() {
         const PoiCopy c = poiCopy(small(true), 0, 3);                        // Middle
         QCOMPARE(int(c.steps.size()), 2);
-        QCOMPARE(c.steps[0].lead, QString("NO RECORDED GAME HAD RING 3 CENTERED ON MIDDLE."));
+        QCOMPARE(c.steps[0].lead, QString("No recorded game had Ring 3 centered on Middle."));
         QVERIFY(c.steps[0].bars.isEmpty());
         QVERIFY(c.steps[0].note.isEmpty());
-        QCOMPARE(c.steps[1].lead, QString("NO RECORDED GAME HAD RING 4 CENTERED ON MIDDLE."));
+        QCOMPARE(c.steps[1].lead, QString("No recorded game had Ring 4 centered on Middle."));
     }
 
     void withoutRecordedGamesTransitionsAreAPlaceholder() {
         const PoiCopy c = poiCopy(small(false), 0, 0);
         QVERIFY(c.steps.isEmpty());
-        QCOMPARE(c.transitionsMissing, QString("THERE ARE NO RECORDED GAMES FOR TEST RANGE. ADD THEM TO RECORDEDGAMES.JSON IN THE DATA FOLDER; DATA/README.MD SAYS HOW."));
-        QCOMPARE(c.zonesLead, QString("WHERE THE LAST RING CLOSES WHEN RING 2 IS CENTERED ON FIRING LINE:"));
+        QCOMPARE(c.transitionsMissing, QString("There are no recorded games for Test Range. Add them to recordedGames.json in the data folder; data/README.md says how."));
+        QCOMPARE(c.zonesLead, QString("Where the last ring closes when Ring 2 is centered on Firing Line:"));
         QVERIFY(c.zonesMissing.isEmpty());
     }
 
@@ -357,7 +357,7 @@ private slots:
                 QVERIFY(c.exists && !c.frequency.placeholder && !c.pull.placeholder);
                 QVERIFY(c.transitionsMissing.isEmpty() && c.steps.size() == 2 && !c.zonesLead.isEmpty());
                 for (const QString& text : QStringList{c.frequency.caption, c.pull.caption, c.zonesLead} + c.frequency.lines + c.pull.lines)
-                    QVERIFY2(text == text.toUpper() && !text.contains("NAN") && !text.contains("INF"), qPrintable(text));
+                    QVERIFY2(text != text.toUpper() && text.endsWith(text == c.zonesLead ? ':' : '.') && !text.contains("nan") && !text.contains("inf "), qPrintable(text));
             }
         }
         QVERIFY(!poiCopy(*data_, 0, 999).exists);

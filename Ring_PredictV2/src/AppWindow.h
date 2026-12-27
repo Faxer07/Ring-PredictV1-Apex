@@ -1,4 +1,4 @@
-// The main window: a red navigation bar (logo, RING PREDICTOR, Home / Maps / Settings, UPLOAD) over the pages.
+// The main window: a navigation bar (logo, RING PREDICTOR, Home / Maps / Settings, UPLOAD) over the pages.
 #pragma once
 
 #include <array>
@@ -25,7 +25,7 @@ public:
 
     HomePage* home() const { return home_; }
     QWidget* navigationBar() const { return bar_; }
-    QRect logoRect() const;                            // in the navigation bar
+    QRect logoRect() const;                            // the black square of the logo, in the navigation bar
 
     // Puts a page behind its label. The window owns the page from then on.
     void setPage(Page page, QWidget* widget);
@@ -34,7 +34,9 @@ public:
     // While a screenshot is being read, the upload buttons wait
     void setBusy(bool busy);
 
-    QSize sizeHint() const override { return {1360, 860}; }
+    // Where the window opens on a screen with this much room: in the middle, with its title bar and frame inside
+    static QRect startPlace(const QRect& room);
+    QSize sizeHint() const override;
 
 signals:
     void pageChanged(rp::AppWindow::Page page);
@@ -42,6 +44,7 @@ signals:
     void closing();
 
 protected:
+    bool event(QEvent*) override;
     void keyPressEvent(QKeyEvent*) override;
     void closeEvent(QCloseEvent*) override;
 
