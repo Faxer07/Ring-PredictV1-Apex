@@ -1,4 +1,6 @@
 // The theme: black, red and white, legible everywhere, and no yellow left over from V1.
+#include <memory>
+
 #include <QtTest>
 
 #include <QApplication>
@@ -9,6 +11,7 @@
 #include <QLabel>
 #include <QListView>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPainter>
 #include <QProxyStyle>
 #include <QRegularExpression>
@@ -34,8 +37,12 @@ public:
 
 // ... and fonts of its own for menus and tips, which the font of the app does not replace
 void bringSystemFonts() {
-    for (const char* widget : {"QMenu", "QTipLabel"}) QApplication::setFont(QFont(QStringLiteral("DejaVu Serif"), 9), widget);
+    for (const char* widget : {"QMenu", "QTipLabel", "QMessageBox"}) QApplication::setFont(QFont(QStringLiteral("DejaVu Serif"), 9), widget);
 }
+
+// ... and, on many Linux desktops, text smoothed with the red, green and blue stripes of the screen. Said before the
+// application starts, because that is when Qt asks.
+const bool colorStripes = qputenv("FONTCONFIG_FILE", RP_FIXTURES_DIR "/subpixel-fonts.conf");
 
 } // namespace
 
@@ -206,6 +213,34 @@ private slots:
     }
 
     // No source file, style sheet or data file carries one of V1's yellows
+    // Smoothing with the stripes of the screen gives white letters yellow and blue edges. Qt does that on widgets only.
+    void textIsSmoothedInGrayOnEverySystem() {
+        QVERIFY(colorStripes);
+        const auto colored = [](QWidget& w) {
+            const QImage image = w.grab().toImage();
+            int n = 0;
+            for (int y = 0; y < image.height(); y++) for (int x = 0; x < image.width(); x++) {
+                const QColor c = image.pixelColor(x, y);
+                n += c.red() != c.green() || c.green() != c.blue();
+            }
+            return n;
+        };
+        const auto label = [](const QFont& font) {
+            auto l = std::make_unique<QLabel>(QStringLiteral("WHERE IT SHOULD END 25%"));
+            l->setFont(font);
+            l->setStyleSheet(QStringLiteral("background: #000000; color: #FFFFFF"));
+            return l;
+        };
+        QFont system = Theme::font(15);
+        system.setStyleStrategy(QFont::PreferDefault);
+#if defined(Q_OS_LINUX)
+        QVERIFY2(colored(*label(system)) > 0, "this machine does not smooth with stripes, so the test shows nothing");
+#endif
+        for (const bool bold : {false, true}) for (const int pixels : {12, 13, 15, 20, 44}) QCOMPARE(colored(*label(Theme::font(pixels, bold))), 0);
+        Theme::install(*qApp);
+        QCOMPARE(colored(*label(qApp->font())), 0);
+    }
+
     void noSourceFileHoldsAYellow() {
         const QRegularExpression hex("#([0-9a-fA-F]{8}|[0-9a-fA-F]{6})\\b"), triple("(?:QColor|qRgba?|rgba?)\\(\\s*(\\d{1,3})\\s*,\\s*(\\d{1,3})\\s*,\\s*(\\d{1,3})");
         int files = 0, colors = 0;
@@ -273,6 +308,18 @@ private slots:
             QVERIFY(tip);
             QCOMPARE(QFontInfo(tip->font()).family(), QString("Cousine"));
             QCOMPARE(QFontInfo(tip->font()).pixelSize(), 15);
+            QMessageBox box(QMessageBox::NoIcon, "Ring Predictor V2", "Ring Predictor is already running.", QMessageBox::Ok, &page);
+            box.ensurePolished();
+            // smoothed in gray as well: with colored edges, black, white and red are no longer all there is to see
+            for (QWidget* w : {static_cast<QWidget*>(&menu), tip, static_cast<QWidget*>(&box)}) {
+                const QImage shot = w->grab().toImage();
+                int edges = 0;
+                for (int y = 0; y < shot.height(); y++) for (int x = 0; x < shot.width(); x++) {
+                    const QColor c = shot.pixelColor(x, y);
+                    edges += qAbs(c.green() - c.blue()) > 8 || c.green() > c.red() + 8;
+                }
+                QVERIFY2(edges == 0, qPrintable(QString("%1: %2 pixels").arg(w->metaObject()->className()).arg(edges)));
+            }
             QToolTip::hideText();
         };
         bringSystemFonts();

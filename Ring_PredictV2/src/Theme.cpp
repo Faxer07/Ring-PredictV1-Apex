@@ -10,8 +10,9 @@
 #include <QPainter>
 #include <QPalette>
 #include <QPixmap>
+#include <QProxyStyle>
 #include <QRegularExpression>
-#include <QStyleFactory>
+#include <QWidget>
 
 namespace rp {
 
@@ -48,6 +49,25 @@ double linear(int channel) {
     return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
 }
 double luminance(const QColor& c) { return 0.2126 * linear(c.red()) + 0.7152 * linear(c.green()) + 0.0722 * linear(c.blue()); }
+
+// White text on black gets colored edges when it is smoothed with the red, green and blue stripes of the screen
+const QFont::StyleStrategy kSmoothing = QFont::NoSubpixelAntialias;
+
+// One style on every system. Windows' own paints the chosen row of a list in a blue of its own, whatever the palette says.
+class Style : public QProxyStyle {
+public:
+    Style() : QProxyStyle(QStringLiteral("Fusion")) {}
+    using QProxyStyle::polish;
+    // Menus, tips and message boxes get their fonts from the system. The style sheet replaces typeface and size, and this
+    // the smoothing. It asks for the font of the widget's class: the widget itself is given it only after this.
+    void polish(QWidget* widget) override {
+        QProxyStyle::polish(widget);
+        if (QApplication::font(widget).styleStrategy() & kSmoothing) return;
+        QFont font = widget->testAttribute(Qt::WA_SetFont) ? widget->font() : QFont();
+        font.setStyleStrategy(kSmoothing);
+        widget->setFont(font);
+    }
+};
 
 Theme& installed() {
     static Theme theme;
@@ -151,6 +171,7 @@ QFont Theme::font(double pixels, bool bold) {
     f.setPixelSize(std::max(1, int(std::lround(pixels))));
     f.setBold(bold);
     if (pixels >= 24) f.setLetterSpacing(QFont::PercentageSpacing, 95.5);
+    f.setStyleStrategy(kSmoothing);
     return f;
 }
 
@@ -174,8 +195,7 @@ void Theme::install(QApplication& app) { install(app, load()); }
 void Theme::install(QApplication& app, const Theme& theme) {
     installed() = theme;
     loadFonts();
-    // One style on every system. Windows' own paints the chosen row of a list in a blue of its own, whatever the palette says.
-    app.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
+    app.setStyle(new Style);
     const ThemeColors& c = theme.colors();
     QPalette p;
     p.setColor(QPalette::Window, c.background);
