@@ -21,7 +21,7 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
-const qint64 kMomentMore = 100;                    // milliseconds
+const qint64 kMoment = 100;                        // milliseconds
 
 // How much light the white of ordinary programs is on an HDR monitor, in the measure its frames come in. 0 when
 // Windows does not say.
@@ -88,17 +88,13 @@ struct DesktopDuplication::Monitor {
     ComPtr<IDXGIOutput1> output;
     DXGI_OUTPUT_DESC place{};
     ComPtr<IDXGIOutputDuplication> duplication;
-    bool held = false;                             // a frame is kept until the next one is wanted: Windows need not copy those between
     bool drawn = false;                            // the picture is of a frame that something was drawn in
     bool opened = false;
     QImage picture;
     HRESULT trouble = S_OK;
 
-    ~Monitor() { close(); }
-
     void close() {
-        if (held && duplication) duplication->ReleaseFrame();
-        held = drawn = false;
+        drawn = false;
         picture = QImage();
         duplication.Reset();
     }
@@ -117,26 +113,26 @@ struct DesktopDuplication::Monitor {
 
     // Asks for the next frame. True when there is nothing more to wait for.
     bool next(UINT milliseconds) {
-        if (held) duplication->ReleaseFrame();
-        held = false;
         DXGI_OUTDUPL_FRAME_INFO info{};
         ComPtr<IDXGIResource> resource;
         trouble = duplication->AcquireNextFrame(milliseconds, &info, resource.GetAddressOf());
-        if (trouble == DXGI_ERROR_WAIT_TIMEOUT) return drawn;       // nothing has changed since the last picture
+        if (trouble == DXGI_ERROR_WAIT_TIMEOUT) return false;
         if (FAILED(trouble)) {
             const bool again = trouble == DXGI_ERROR_ACCESS_LOST && !opened;    // the game has just changed how it fills the screen
             opened = true;
             close();
             return !(again && open());
         }
-        held = true;
         const bool fresh = info.LastPresentTime.QuadPart != 0;      // 0: only the mouse has moved, or nothing has been shown yet
         if (fresh || picture.isNull()) {
             ComPtr<ID3D11Texture2D> texture;
             if (SUCCEEDED(resource.As(&texture))) picture = download(device.Get(), context.Get(), texture.Get(), place.DeviceName);
         }
+        // Given back at once: while a frame is held, Windows only notes down what changes and does not draw it into the
+        // next one. Held until the next picture was wanted, it made that picture an old one.
+        duplication->ReleaseFrame();
         drawn = drawn || (fresh && !picture.isNull());
-        return drawn;
+        return fresh && !picture.isNull();
     }
 };
 
@@ -174,12 +170,16 @@ QList<DesktopDuplication::Frame> DesktopDuplication::frames(int patience) {
     }
     const size_t all = waiting.size();
     qint64 until = patience;
-    while (!waiting.empty() && since.elapsed() < until) {
+    while (!waiting.empty()) {
         const UINT turn = waiting.size() > 1 ? 8 : 16;
-        waiting.erase(std::remove_if(waiting.begin(), waiting.end(), [&](Monitor* monitor) { return monitor->next(turn); }), waiting.end());
+        waiting.erase(std::remove_if(waiting.begin(), waiting.end(), [&](Monitor* monitor) {
+            if (monitor->next(turn)) return true;
+            // From a monitor that has given a picture before, no frame for a moment means that it still shows the same
+            return since.elapsed() >= (monitor->drawn ? std::min(until, kMoment) : until);
+        }), waiting.end());
         // One monitor shows the game. On the others nothing may be moving, and they must not hold up the answer:
         // from the first frame on they have a moment more.
-        if (waiting.size() < all) until = std::min(until, since.elapsed() + kMomentMore);
+        if (waiting.size() < all) until = std::min(until, since.elapsed() + kMoment);
     }
     QList<Frame> out;
     trouble_.clear();

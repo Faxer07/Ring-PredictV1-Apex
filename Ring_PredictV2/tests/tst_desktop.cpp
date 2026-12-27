@@ -6,6 +6,7 @@
 #include <cmath>
 #include <random>
 
+#include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QPainter>
 #include <QRasterWindow>
@@ -132,17 +133,25 @@ private slots:
     void theFrameOfTheGraphicsCardShowsTheScreen() {
         Stage stage;
         DesktopDuplication duplication;
-        for (const int number : {3, 4}) {
-            stage.show(number);
+        const auto look = [&](const char* what) {
+            QElapsedTimer took;
+            took.start();
             const QList<DesktopDuplication::Frame> frames = duplication.frames();
-            qInfo().noquote() << "Desktop Duplication:" << frames.size() << "of" << QGuiApplication::screens().size() << "screens." << duplication.trouble();
+            qInfo().noquote() << what << "| Desktop Duplication:" << frames.size() << "of" << QGuiApplication::screens().size() << "screens in" << took.elapsed() << "ms." << duplication.trouble();
             // A PC may have no such frames; then the other way is all there is, and the test above speaks for it
             for (const DesktopDuplication::Frame& frame : frames) {
                 if (frame.corner != stage.screen->geometry().topLeft()) continue;
-                const double share = agreement(number == 3 ? "The graphics card's first frame" : "Its frame after a change", frame.picture, stage.window.image);
-                QVERIFY2(share > .9, qPrintable(QString::number(share)));
+                const double share = agreement(what, frame.picture, stage.window.image);
+                QVERIFY2(share > .9, qPrintable(QStringLiteral("%1: %2").arg(QLatin1String(what)).arg(share)));
             }
-        }
+        };
+        stage.show(3);
+        look("The first frame");
+        stage.show(4);
+        look("After a change");
+        look("Unchanged since");
+        stage.show(5);
+        look("After the next change");
     }
 };
 
