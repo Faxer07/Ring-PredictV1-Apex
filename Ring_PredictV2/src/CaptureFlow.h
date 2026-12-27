@@ -4,71 +4,27 @@
 // be read in the game; DISCARD puts everything back the way it was.
 #pragma once
 
+#include <functional>
+
 #include <QImage>
 #include <QObject>
 #include <QPointer>
-#include <QStringList>
-#include <QWidget>
+#include <QRect>
+#include <QString>
 
 #include "GameState.h"
 #include "ScreenshotManager.h"
 
-class QLabel;
-
 namespace rp {
 
-class Button;
-class ComboBox;
+class ConfirmCard;
 class HomePage;
+class MissCard;
 class OverlayWindow;
 
 // "MATCH 86% (HIGH)": how well the picture agrees with the map, and what to make of that
 QString matchText(double strength);
 QString confidenceWord(Confidence confidence);                 // HIGH, MEDIUM, LOW
-
-// The card that asks whether a picture was read correctly
-class ConfirmCard : public QWidget {
-    Q_OBJECT
-public:
-    struct Reading {
-        QString title;                 // "READ OFF YOUR SCREEN"
-        QImage picture;                // the map cut out of the picture, with the circles that were found
-        QStringList maps;
-        int map = -1;
-        int ring = 0;                  // the newest ring, 2 to 4; 0 when there is none to use
-        QString mapNote, ringNote;     // how sure the reading is
-    };
-    explicit ConfirmCard(QWidget* parent = nullptr);
-
-    void setReading(const Reading& reading);
-    void setBusy(bool busy);           // while the picture is read again nothing can be chosen
-
-    QString title() const;
-    QString mapNote() const;
-    QString ringNote() const;
-    QImage picture() const { return picture_; }
-    QRect pictureRect() const;
-    ComboBox* mapChoice() const { return map_; }
-    ComboBox* ringChoice() const { return ring_; }
-    Button* confirmButton() const { return confirm_; }
-    Button* discardButton() const { return discard_; }
-
-signals:
-    void mapChosen(int mapIndex);
-    void ringChosen(int ring);
-    void confirmed();
-    void discarded();
-
-protected:
-    void paintEvent(QPaintEvent*) override;
-
-private:
-    QLabel *title_, *shot_, *mapNote_, *ringNote_;
-    ComboBox *map_, *ring_;
-    Button *confirm_, *discard_;
-    QImage picture_;
-    bool busy_ = false, hasRing_ = false;
-};
 
 class CaptureFlow : public QObject {
     Q_OBJECT
@@ -84,12 +40,15 @@ public:
     bool isPending() const { return pending_; }                  // a reading waits for CONFIRM or DISCARD
     bool isWaiting() const { return waiting_; }                  // the overlay is stepping out of the picture
     bool isBusy() const;                                         // from the request until the answer is in
-    ConfirmCard* card() const { return card_; }
+    ConfirmCard* card() const;
+    MissCard* missCard() const;                                  // what the app saw, after a capture without a map
     // Lets go of a reading that waits, keeping what it filled in. For when the data files change under it.
     void dismiss();
 
     // How long an overlay that would be in the picture is given to leave the screen
     int settleMilliseconds = 80;
+    // SAVE PICTURE: where to. Opens a file dialog unless replaced; an empty answer means nowhere.
+    std::function<QString(const QString& suggested)> chooseSaveFile;
 
 signals:
     void busyChanged(bool busy);
@@ -103,6 +62,8 @@ private:
     void apply();
     void showCard();
     void drop();
+    void closeMiss();
+    void saveMiss();
     void chooseMap(int mapIndex);
     void chooseRing(int ring);
     int newestRing() const;
@@ -114,6 +75,7 @@ private:
     HomePage* home_;
     OverlayWindow* overlay_;
     QPointer<ConfirmCard> card_;
+    QPointer<MissCard> miss_;
     bool pending_ = false, waiting_ = false, busy_ = false;
     bool applying_ = false;            // the flow itself is changing the session
     int wanted_ = -1;                  // the map the user named last, while the picture is read again

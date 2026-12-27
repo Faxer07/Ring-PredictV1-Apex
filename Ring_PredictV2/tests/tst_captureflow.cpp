@@ -3,10 +3,12 @@
 #include <QtTest>
 
 #include <QApplication>
+#include <QDir>
 #include <QLabel>
 #include <QRegularExpression>
 #include <QTemporaryDir>
 
+#include "CaptureCards.h"
 #include "CaptureFlow.h"
 #include "GameState.h"
 #include "HomePage.h"
@@ -50,6 +52,7 @@ class TestCaptureFlow : public QObject {
             home.show();
             [&] { QVERIFY(QTest::qWaitForWindowExposed(&home)); }();
             flow.settleMilliseconds = 10;
+            shots.moreLooks = {};                                    // one look, unless a test asks for more
             shots.grabScreens = [this](const QList<QRect>& own) {
                 grabs++;
                 covered = own;
@@ -69,6 +72,8 @@ class TestCaptureFlow : public QObject {
         }
         ConfirmCard* card() const { return flow.card(); }
         bool cardShows() const { return card() && card()->isVisible(); }
+        MissCard* miss() const { return flow.missCard(); }
+        bool missShows() const { return miss() && miss()->isVisible(); }
         Point ring(int n) const { return state.ring(n).value_or(Point{-1, -1}); }
     };
     double size(const char* map) const { return kit_->data->maps[size_t(kit_->map(map))].sizeMeters; }
@@ -404,6 +409,180 @@ private slots:
         r.capture(desktop_);
         QVERIFY(r.covered.contains(r.home.frameGeometry()));         // its own map panel must never be read as the game's
         for (const QRect& own : r.covered) QVERIFY(own != r.overlay.frameGeometry() || !r.overlay.isVisible());
+    }
+
+    // ---- The map opens with an animation, so the screen is looked at more than once
+    void aMapThatIsStillOpeningWhenTheKeyIsPressedIsRead() {
+        Rig r(*kit_);
+        r.shots.moreLooks = {150};
+        QSignalSpy answered(&r.flow, &CaptureFlow::answered), busy(&r.flow, &CaptureFlow::busyChanged);
+        r.screens = {desktop_};
+        r.flow.captureScreen();
+        r.screens = {ring2_};                                        // by the second look the map is up
+        r.settle();
+        QCOMPARE(r.grabs, 2);
+        QCOMPARE(answered.count(), 1);
+        QCOMPARE(answered[0][0].toBool(), true);
+        QCOMPARE(busy.count(), 2);
+        QCOMPARE(r.state.mapName(), QString("E-DISTRICT"));
+        QVERIFY(!r.missShows());
+    }
+
+    void anOverlayThatIsBackForALaterLookIsCutOutOfIt() {
+        Rig r(*kit_);
+        r.shots.moreLooks = {150};
+        QList<QList<QRect>> own;
+        QList<double> opacity;
+        r.shots.grabScreens = [&](const QList<QRect>& covered) {
+            r.grabs++;
+            own << covered;
+            opacity << r.overlay.windowOpacity();
+            return QList<QImage>{desktop_};
+        };
+        r.overlay.toggle();
+        r.flow.captureScreen();
+        r.settle();
+        QCOMPARE(own.size(), 2);
+        QCOMPARE(opacity[0], 0.0);                                   // the first look: not there, so nothing to cut out
+        QVERIFY(!own[0].contains(r.overlay.frameGeometry()));
+        QVERIFY(opacity[1] > .5);                                    // the second: it says "READING THE MAP..."
+        QVERIFY(own[1].contains(r.overlay.frameGeometry()));
+        QVERIFY(own[1].contains(r.home.frameGeometry()));
+    }
+
+    // ---- A capture without a map: the user gets to see what the app saw
+    void afterACaptureWithoutAMapTheAppShowsWhatItSaw() {
+        Rig r(*kit_);
+        r.capture(desktop_);
+        QCOMPARE(r.home.status(), kNoMap);
+        QVERIFY(r.missShows());
+        QVERIFY(r.home.isAncestorOf(r.miss()));
+        QCOMPARE(r.miss()->pictures().size(), 1);
+        QCOMPARE(r.miss()->pictures().first().size(), desktop_.size());
+        QVERIFY(r.miss()->title().contains("SAW"));
+        QVERIFY2(r.miss()->advice().contains("save", Qt::CaseInsensitive), qPrintable(r.miss()->advice()));
+        QTest::mouseClick(r.miss()->closeButton(), Qt::LeftButton);
+        QVERIFY(!r.missShows());
+        QVERIFY(r.miss()->pictures().isEmpty());                     // a picture of the screen is not kept
+        QCOMPARE(r.home.status(), kNoMap);
+    }
+
+    void everyScreenIsShown() {
+        Rig r(*kit_);
+        r.screens = {desktop_, QImage(), kit_->desktop(5, 720)};
+        r.flow.captureScreen();
+        r.settle();
+        QCOMPARE(r.miss()->pictures().size(), 2);                    // a screen that gave no picture has none to show
+        QCOMPARE(r.miss()->pictures()[1].size(), QSize(1280, 720));
+    }
+
+    void aScreenThatCameOutBlackIsExplained() {
+        Rig r(*kit_);
+        QImage black(1920, 1080, QImage::Format_RGB32);
+        black.fill(Qt::black);
+        r.capture(black);
+        QCOMPARE(r.home.status(), kNoMap);                           // the message stays the one of the specification
+        QVERIFY(r.missShows());
+        QVERIFY(r.miss()->title().contains("BLACK"));
+        QVERIFY2(r.miss()->advice().contains("Borderless Window"), qPrintable(r.miss()->advice()));
+        r.capture(desktop_);
+        QVERIFY(!r.miss()->title().contains("BLACK"));
+    }
+
+    void theNextReadingTakesTheCardAway() {
+        Rig r(*kit_);
+        r.capture(desktop_);
+        QVERIFY(r.missShows());
+        r.screens = {ring2_};
+        r.flow.captureScreen();
+        QTRY_VERIFY(r.shots.isBusy());
+        QVERIFY(!r.missShows());                                     // it belongs to the capture before
+        r.settle();
+        QVERIFY(r.cardShows() && !r.missShows());
+        QVERIFY(r.miss()->pictures().isEmpty());
+        r.flow.dismiss();
+        r.capture(desktop_);
+        QVERIFY(r.missShows());
+        r.flow.readImage(ring2_, "MY PICTURE");
+        QVERIFY(!r.missShows());
+        r.settle();
+        QVERIFY(r.cardShows());
+    }
+
+    void aReadingThatWaitsKeepsItsCard() {
+        Rig r(*kit_);
+        r.capture(ring2_);
+        r.capture(desktop_);
+        QCOMPARE(r.home.status(), kNoMap);
+        QVERIFY(r.flow.isPending());
+        QVERIFY(r.cardShows() && !r.missShows());
+    }
+
+    void aNewGameTakesTheCardAway() {
+        Rig r(*kit_);
+        r.capture(desktop_);
+        QVERIFY(r.missShows());
+        r.state.newGame();
+        QVERIFY(!r.missShows());
+        QVERIFY(r.home.status().isEmpty());
+    }
+
+    void anUploadWithoutAMapNeedsNoSuchCard() {
+        Rig r(*kit_);
+        r.flow.readImage(desktop_, "THE PASTED PICTURE");
+        r.settle();
+        QVERIFY(r.home.status().startsWith("No map detected in THE PASTED PICTURE"));
+        QVERIFY(!r.missShows());                                     // the user knows that picture
+    }
+
+    void thePictureIsSavedWhenTheUserAsksForIt() {
+        Rig r(*kit_);
+        const QImage second = kit_->desktop(5, 720);
+        r.screens = {desktop_, second};
+        r.flow.captureScreen();
+        r.settle();
+        QCOMPARE(QDir(r.dir.path()).entryList({"*.png"}, QDir::Files).size(), 0);       // nothing by itself
+        const QString path = r.dir.filePath("what it saw.png"), other = r.dir.filePath("what it saw 2.png");
+        QString suggested;
+        r.flow.chooseSaveFile = [&](const QString& name) { suggested = name; return QString(); };
+        QTest::mouseClick(r.miss()->saveButton(), Qt::LeftButton);
+        QVERIFY(suggested.endsWith(".png"));
+        QCOMPARE(QDir(r.dir.path()).entryList({"*.png"}, QDir::Files).size(), 0);       // the dialog was closed again
+        QVERIFY(r.miss()->notice().isEmpty());
+
+        // Two screens, two files, and no file of the user's is overwritten without being asked for
+        QFile there(other);
+        QVERIFY(there.open(QIODevice::WriteOnly) && there.write("mine") == 4);
+        there.close();
+        r.flow.chooseSaveFile = [&](const QString&) { return path; };
+        QTest::mouseClick(r.miss()->saveButton(), Qt::LeftButton);
+        QCOMPARE(QImage(path).size(), desktop_.size());
+        QCOMPARE(QImage(path).pixelColor(500, 500), desktop_.pixelColor(500, 500));
+        QCOMPARE(QFileInfo(other).size(), qint64(4));
+        QCOMPARE(QImage(r.dir.filePath("what it saw 3.png")).size(), second.size());
+        QVERIFY2(r.miss()->notice().contains("what it saw.png"), qPrintable(r.miss()->notice()));
+        QVERIFY(r.missShows());                                      // still there, until it is closed
+    }
+
+    void aPictureThatCannotBeSavedSaysSo() {
+        Rig r(*kit_);
+        r.capture(desktop_);
+        r.flow.chooseSaveFile = [&](const QString&) { return r.dir.filePath("no such folder/a.png"); };
+        QTest::mouseClick(r.miss()->saveButton(), Qt::LeftButton);
+        QVERIFY2(r.miss()->notice().contains("could not be saved", Qt::CaseInsensitive), qPrintable(r.miss()->notice()));
+    }
+
+    void theCardOfAMissIsBlackAndRedWithNoYellow() {
+        Rig r(*kit_);
+        r.capture(desktop_);
+        const QImage shot = r.miss()->grab().toImage();
+        int yellow = 0;
+        for (int y = 0; y < shot.height(); y++) for (int x = 0; x < shot.width(); x++) {
+            bool picture = false;
+            for (const QRect& own : r.miss()->pictureRects()) picture = picture || own.contains(x, y);
+            yellow += !picture && Theme::isYellow(shot.pixelColor(x, y));
+        }
+        QCOMPARE(yellow, 0);
     }
 
     // ---- The app's own window in front of the game's map

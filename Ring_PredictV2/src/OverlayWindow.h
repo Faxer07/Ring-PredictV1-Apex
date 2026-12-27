@@ -42,6 +42,7 @@ public:
 
     // For the moment a capture is taken: fully transparent, so it is not in the picture
     void setConcealed(bool on);
+    bool isConcealed() const { return concealed_; }
     // True when the system leaves this window out of screen captures by itself (Windows 10 2004 and later)
     bool isExcludedFromCapture() const { return excluded_; }
     // Whether a system can do that. Windows 10 before version 2004 accepts the request too, but then shows the window

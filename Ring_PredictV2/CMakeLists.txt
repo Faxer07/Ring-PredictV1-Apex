@@ -76,15 +76,21 @@ add_library(ringui STATIC
   src/SettingsPage.cpp src/SettingsPage.h
   src/HotkeyBackends.cpp src/HotkeyBackends.h
   src/OverlayWindow.cpp src/OverlayWindow.h
+  src/ScreenGrab.cpp src/ScreenGrab.h
+  src/DesktopDuplication.cpp src/DesktopDuplication.h
   src/ScreenshotManager.cpp src/ScreenshotManager.h
   src/OwnWindows.cpp src/OwnWindows.h
+  src/CaptureCards.cpp
+  src/CaptureCards.cpp src/CaptureCards.h
   src/CaptureFlow.cpp src/CaptureFlow.h
   src/AppWindow.cpp src/AppWindow.h
   src/App.cpp src/App.h
 )
 target_link_libraries(ringui PUBLIC ringvision Qt6::Widgets Qt6::Concurrent)
 if(WIN32)
-  target_link_libraries(ringui PUBLIC dwmapi)      # asks which windows are in front of this app's (src/OwnWindows.cpp)
+  target_link_libraries(ringui PUBLIC
+    dwmapi                                         # asks which windows are in front of this app's (src/OwnWindows.cpp)
+    d3d11 dxgi dxguid)                             # the frame a monitor has just shown (src/DesktopDuplication.cpp)
 endif()
 # Fonts, the style sheet and the map pictures travel inside the program
 file(GLOB RP_IMAGES CONFIGURE_DEPENDS resources/images/*.webp)

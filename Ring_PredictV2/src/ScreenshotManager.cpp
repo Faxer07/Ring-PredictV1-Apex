@@ -1,15 +1,13 @@
 #include "ScreenshotManager.h"
 
+#include <algorithm>
 #include <cmath>
 #include <mutex>
 #include <tuple>
+#include <utility>
 
 #include <QFile>
 #include <QFileInfo>
-#include <QGuiApplication>
-#include <QPainter>
-#include <QPixmap>
-#include <QScreen>
 #include <QtConcurrent>
 
 #include "MapPictures.h"
@@ -35,31 +33,7 @@ bool better(const Detection& a, const Detection& b) {
     return std::make_tuple(a.found(), !a.rings.empty(), a.strength) > std::make_tuple(b.found(), !b.rings.empty(), b.strength);
 }
 
-// Every screen as it looks now, in the screen's own pixels. Nothing but the picture on the screen is read.
-QList<QImage> grabEveryScreen(const QList<QRect>& covered) {
-    QList<QImage> out;
-    for (QScreen* screen : QGuiApplication::screens()) {
-        const QImage picture = screen->grabWindow(0).toImage().convertToFormat(QImage::Format_RGB32);        // no transparency but our own
-        out << blankOut(picture, screen->geometry(), screen->devicePixelRatio(), covered);
-    }
-    return out;
-}
-
 } // namespace
-
-QImage blankOut(const QImage& picture, const QRect& screen, double ratio, const QList<QRect>& covered) {
-    if (picture.isNull() || covered.isEmpty()) return picture;
-    QImage out = picture.convertToFormat(QImage::Format_ARGB32);
-    QPainter painter(&out);
-    painter.setCompositionMode(QPainter::CompositionMode_Source);
-    for (const QRect& window : covered) {
-        const QRect shared = window.intersected(screen);
-        if (!shared.isValid()) continue;
-        const QRectF pixels((shared.x() - screen.x()) * ratio, (shared.y() - screen.y()) * ratio, shared.width() * ratio, shared.height() * ratio);
-        painter.fillRect(pixels, Qt::transparent);
-    }
-    return out;
-}
 
 // What pictures are compared with. The comparison tables take a moment to make, so they are made on the worker
 // thread, once, when the first picture comes in.
@@ -82,8 +56,8 @@ struct ScreenshotManager::Job {
     QList<QImage> pictures;
     int onlyMap = -1;
 
-    // Runs on the worker thread. Gives the answer and the picture it came from.
-    std::pair<ScreenRead, QImage> run(const std::shared_ptr<Reader>& reader) {
+    // Runs on the worker thread
+    Answer run(const std::shared_ptr<Reader>& reader) {
         ScreenRead out;
         out.source = source;
         out.name = name;
@@ -101,6 +75,8 @@ struct ScreenshotManager::Job {
         if (onlyMap >= 0 && size_t(onlyMap) < reader->references.size())
             oneMap = std::make_unique<MapDetector>(std::vector<MapReference>{reader->references[size_t(onlyMap)]});
 
+        const bool screens = source == ScreenRead::Source::Screen;
+        out.blank = screens;
         QImage best;
         Detection found;
         for (int i = 0; i < pictures.size(); i++) {
@@ -108,11 +84,14 @@ struct ScreenshotManager::Job {
             if (picture.isNull()) continue;
             out.opened = true;
             Detection d;
-            const cv::Mat shot = toMat(picture, source == ScreenRead::Source::Screen);
-            if (onlyMap < 0) d = reader->detector().detect(shot);
-            else if (oneMap) {
-                d = oneMap->detect(shot);
-                if (d.found()) d.mapIndex = onlyMap;
+            if (!screens || !isOneColor(picture)) {
+                out.blank = false;
+                const cv::Mat shot = toMat(picture, screens);
+                if (onlyMap < 0) d = reader->detector().detect(shot);
+                else if (oneMap) {
+                    d = oneMap->detect(shot);
+                    if (d.found()) d.mapIndex = onlyMap;
+                }
             }
             if (out.screen < 0 || better(d, found)) {
                 best = picture;
@@ -141,10 +120,41 @@ struct ScreenshotManager::Job {
     }
 };
 
+// One request, from the asking to the answer. It is compared with the data it began with, even if the files change
+// meanwhile.
+struct ScreenshotManager::Request {
+    std::shared_ptr<const DataSet> data;
+    std::shared_ptr<Reader> reader;
+    QList<Job> jobs;                               // pictures still to be read, in this order
+    bool reading = false;                          // one is on the worker thread, or its answer is on the way back
+    std::function<QList<QRect>()> covered;         // for a capture
+    QElapsedTimer since;
+    QList<int> looks;                              // when to look again
+    QList<QImage> others;                          // the first look again, captured the other way: read when nothing else shows the map
+    QList<QImage> seen;
+    bool any = false;
+    bool blank = true;                             // so far every picture was one single color
+    Answer best;
+
+    // Whether an answer is the one to give: a map with a ring beats a map alone, and that beats none
+    static int worth(const ScreenRead& read) { return !read.opened ? 0 : !read.found() ? 1 : read.rings.empty() ? 2 : 3; }
+    void take(const Answer& answer) {
+        if (answer.read.opened) blank = blank && answer.read.blank;
+        if (!any || worth(answer.read) > worth(best.read)) best = answer;
+        any = true;
+    }
+};
+
 ScreenshotManager::ScreenshotManager(std::shared_ptr<const DataSet> data, MapPictures* pictures, QObject* parent)
     : QObject(parent), pictures_(pictures), data_(std::move(data)) {
     qRegisterMetaType<rp::ScreenRead>();
-    grabScreens = grabEveryScreen;
+    grabScreens = [this](const QList<QRect>& covered) {
+        if (!grabber_) grabber_ = std::make_unique<ScreenGrabber>();
+        return grabber_->grab(covered);
+    };
+    nextLook_.setSingleShot(true);
+    nextLook_.setTimerType(Qt::PreciseTimer);
+    connect(&nextLook_, &QTimer::timeout, this, &ScreenshotManager::look);
     connect(&watcher_, &QFutureWatcherBase::finished, this, &ScreenshotManager::done);
 }
 
@@ -155,31 +165,71 @@ ScreenshotManager::~ScreenshotManager() {
 
 void ScreenshotManager::setData(std::shared_ptr<const DataSet> data) {
     data_ = std::move(data);
-    reader_.reset();                               // a reading that is still running keeps the one it started with
+    reader_.reset();                               // a request that is still running keeps the one it started with
 }
 
-bool ScreenshotManager::start(Job job) {
-    if (busy_) return false;
-    busy_ = true;
-    running_ = data_;
-    emit busyChanged(true);
+void ScreenshotManager::begin() {
     if (!reader_) {
         reader_ = std::make_shared<Reader>();
         if (data_ && pictures_) reader_->references = mapReferences(*data_, [this](const std::string& file) { return pictures_->matchPicture(file); });
     }
-    watcher_.setFuture(QtConcurrent::run([job = std::move(job), reader = reader_]() mutable { return job.run(reader); }));
-    return true;
+    request_ = std::make_unique<Request>();
+    request_->data = data_;
+    request_->reader = reader_;
+}
+
+// One look at the screens. The timer brings the next one.
+void ScreenshotManager::look() {
+    if (!request_) return;
+    const ScreenGrab grab = grabScreens ? grabScreens(request_->covered ? request_->covered() : QList<QRect>()) : ScreenGrab();
+    if (request_->seen.isEmpty()) {
+        for (const QList<QImage>& pictures : {grab.pictures, grab.others}) for (const QImage& picture : pictures) if (!picture.isNull()) request_->seen << picture;
+        request_->others = grab.others;
+    }
+    Job job;
+    job.source = ScreenRead::Source::Screen;
+    job.pictures = grab.pictures;
+    request_->jobs << job;
+    if (!request_->looks.isEmpty()) nextLook_.start(int(std::max<qint64>(0, request_->looks.takeFirst() - request_->since.elapsed())));
+    if (!request_->reading) readNext();
+}
+
+void ScreenshotManager::readNext() {
+    if (request_->jobs.isEmpty()) {
+        if (nextLook_.isActive()) return;          // there is more to come
+        if (request_->others.isEmpty() || request_->best.read.found()) { finish(); return; }
+        Job job;
+        job.source = ScreenRead::Source::Screen;
+        job.pictures = std::exchange(request_->others, {});
+        request_->jobs << job;
+    }
+    request_->reading = true;
+    watcher_.setFuture(QtConcurrent::run([job = request_->jobs.takeFirst(), reader = request_->reader]() mutable { return job.run(reader); }));
 }
 
 void ScreenshotManager::done() {
-    std::pair<ScreenRead, QImage> answer = watcher_.result();
-    ScreenRead& read = answer.first;
-    if (running_ != data_) {
+    if (!request_) return;
+    request_->reading = false;
+    const Answer answer = watcher_.result();
+    request_->take(answer);
+    const bool settled = answer.read.source == ScreenRead::Source::Screen && !answer.read.again && Request::worth(answer.read) == 3;
+    if (settled) finish();
+    else readNext();
+}
+
+void ScreenshotManager::finish() {
+    nextLook_.stop();
+    grabber_.reset();
+    const std::unique_ptr<Request> request = std::move(request_);
+    ScreenRead& read = request->best.read;
+    read.blank = read.opened && !read.found() && read.source == ScreenRead::Source::Screen && request->blank;
+    if (read.opened && !read.found()) read.seen = request->seen;
+    if (request->data != data_) {
         // The data changed while the picture was read: the maps are found again by name, and a map that is gone
         // was not found.
-        const auto numberNow = [this](int index) {
-            if (index < 0 || !running_ || !data_ || size_t(index) >= running_->maps.size()) return -1;
-            return data_->mapIndex(running_->maps[size_t(index)].name);
+        const auto numberNow = [&](int index) {
+            if (index < 0 || !request->data || !data_ || size_t(index) >= request->data->maps.size()) return -1;
+            return data_->mapIndex(request->data->maps[size_t(index)].name);
         };
         read.askedMap = numberNow(read.askedMap);
         read.mapIndex = numberNow(read.mapIndex);
@@ -189,47 +239,64 @@ void ScreenshotManager::done() {
             read.panel = QImage();
         }
     }
-    running_.reset();
     if (read.found() && !read.again) {                             // a picture without a map is not worth keeping
-        last_ = answer.second;
+        last_ = request->best.picture;
         lastSource_ = read.source;
         lastName_ = read.name;
     }
-    busy_ = false;
     emit busyChanged(false);
     emit finished(read);
 }
 
+// ---- Requests
+
 bool ScreenshotManager::readFile(const QString& path) {
+    if (request_) return false;
+    begin();
     Job job;
     job.name = QFileInfo(path).fileName();
     job.path = path;
-    return start(std::move(job));
+    request_->jobs << job;
+    emit busyChanged(true);
+    readNext();
+    return true;
 }
 
 bool ScreenshotManager::readImage(const QImage& image, const QString& name) {
+    if (request_) return false;
+    begin();
     Job job;
     job.name = name;
     job.pictures << image;
-    return start(std::move(job));
+    request_->jobs << job;
+    emit busyChanged(true);
+    readNext();
+    return true;
 }
 
-bool ScreenshotManager::captureScreens(const QList<QRect>& covered) {
-    if (busy_) return false;                       // before anything is grabbed
-    Job job;
-    job.source = ScreenRead::Source::Screen;
-    job.pictures = grabScreens ? grabScreens(covered) : QList<QImage>();
-    return start(std::move(job));
+bool ScreenshotManager::captureScreens(std::function<QList<QRect>()> covered) {
+    if (request_) return false;
+    begin();
+    request_->covered = std::move(covered);
+    request_->looks = moreLooks;
+    request_->since.start();
+    emit busyChanged(true);
+    look();
+    return true;
 }
 
 bool ScreenshotManager::rereadAs(int mapIndex) {
-    if (last_.isNull() || !data_ || mapIndex < 0 || mapIndex >= int(data_->maps.size())) return false;
+    if (request_ || last_.isNull() || !data_ || mapIndex < 0 || mapIndex >= int(data_->maps.size())) return false;
+    begin();
     Job job;
     job.source = lastSource_;
     job.name = lastName_;
     job.pictures << last_;
     job.onlyMap = mapIndex;
-    return start(std::move(job));
+    request_->jobs << job;
+    emit busyChanged(true);
+    readNext();
+    return true;
 }
 
 void ScreenshotManager::forget() { last_ = QImage(); }

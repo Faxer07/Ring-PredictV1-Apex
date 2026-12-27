@@ -4,6 +4,7 @@
 
 #include <QApplication>
 #include <QTemporaryDir>
+#include <QThread>
 
 #include <opencv2/imgcodecs.hpp>
 
@@ -23,7 +24,7 @@ class TestCapture : public QObject {
         ScreenshotManager shots;
         QSignalSpy finished{&shots, &ScreenshotManager::finished};
         QSignalSpy busy{&shots, &ScreenshotManager::busyChanged};
-        explicit Rig(const shotkit::Kit& kit) : shots(kit.data, const_cast<MapPictures*>(&kit.pictures)) {}
+        explicit Rig(const shotkit::Kit& kit) : shots(kit.data, const_cast<MapPictures*>(&kit.pictures)) { shots.moreLooks = {}; }
         ScreenRead wait() {
             [&] { QVERIFY(finished.wait(60000)); }();
             return finished.takeFirst()[0].value<ScreenRead>();
@@ -198,6 +199,192 @@ private slots:
         QVERIFY(!read.opened);
         QVERIFY(!read.found());
         QCOMPARE(read.source, ScreenRead::Source::Screen);
+    }
+
+    // ---- Looking more than once: the game's map opens with an animation, and players only flash it
+
+    void aMapThatOpensAMomentLaterIsStillRead() {
+        Rig r(*kit_);
+        r.shots.moreLooks = {60, 160};
+        int looks = 0;
+        r.shots.grabScreens = [&](const QList<QRect>&) { return QList<QImage>{++looks < 3 ? desktop_ : ring2_}; };
+        QVERIFY(r.shots.captureScreens());
+        const ScreenRead read = r.wait();
+        QCOMPARE(looks, 3);
+        QCOMPARE(read.source, ScreenRead::Source::Screen);
+        QCOMPARE(read.mapIndex, kit_->map("E-DISTRICT"));
+        QVERIFY(ringNumber(read, 2));
+        QCOMPARE(r.busy.count(), 2);                                 // one request: busy once, and one answer
+        QTest::qWait(50);
+        QCOMPARE(r.finished.count(), 0);
+    }
+
+    void aMapThatIsClosedAgainAtOnceIsRead() {
+        Rig r(*kit_);
+        r.shots.moreLooks = {1, 2};
+        int looks = 0;
+        r.shots.grabScreens = [&](const QList<QRect>&) { return QList<QImage>{++looks == 1 ? ring2_ : desktop_}; };
+        QVERIFY(r.shots.captureScreens());
+        const ScreenRead read = r.wait();
+        QCOMPARE(read.mapIndex, kit_->map("E-DISTRICT"));
+        QVERIFY(ringNumber(read, 2));
+        QCOMPARE(r.finished.count(), 0);
+    }
+
+    void aMapWhoseRingsAreNotDrawnYetIsLookedAtAgain() {
+        Rig r(*kit_);
+        r.shots.moreLooks = {50};
+        const QImage bare = kit_->screen("E-DISTRICT", 0, 0, 0, 0, 0, 0);
+        int looks = 0;
+        r.shots.grabScreens = [&](const QList<QRect>&) { return QList<QImage>{++looks == 1 ? bare : ring2_}; };
+        QVERIFY(r.shots.captureScreens());
+        QVERIFY(ringNumber(r.wait(), 2));
+    }
+
+    void aMapWithoutRingsIsTheAnswerWhenNoLookShowsAny() {
+        Rig r(*kit_);
+        r.shots.moreLooks = {50, 90};
+        const QImage bare = kit_->screen("OLYMPUS", 0, 0, 0, 0, 0, 0);
+        int looks = 0;
+        r.shots.grabScreens = [&](const QList<QRect>&) { return QList<QImage>{++looks == 2 ? bare : desktop_}; };
+        QVERIFY(r.shots.captureScreens());
+        const ScreenRead read = r.wait();
+        QCOMPARE(looks, 3);
+        QCOMPARE(read.mapIndex, kit_->map("OLYMPUS"));
+        QVERIFY(read.rings.empty());
+        QVERIFY(!read.panel.isNull());
+        QVERIFY(r.shots.canReread());
+    }
+
+    void withNoMapInAnyLookThePictureOfTheFirstMomentIsHandedBack() {
+        Rig r(*kit_);
+        r.shots.moreLooks = {40, 80};
+        const QList<QImage> first{desktop_, kit_->desktop(5)};
+        int looks = 0;
+        r.shots.grabScreens = [&](const QList<QRect>&) { return ++looks == 1 ? first : QList<QImage>{kit_->desktop(6), kit_->desktop(7)}; };
+        QVERIFY(r.shots.captureScreens());
+        const ScreenRead read = r.wait();
+        QCOMPARE(looks, 3);
+        QVERIFY(read.opened);
+        QVERIFY(!read.found());
+        QCOMPARE(read.seen, first);                                  // what was on the screens when the key was pressed
+        QVERIFY(!read.blank);
+        QVERIFY(!r.shots.canReread());
+    }
+
+    void aPictureWithTheMapIsNotHandedBackWhole() {
+        Rig r(*kit_);
+        r.shots.grabScreens = [&](const QList<QRect>&) { return QList<QImage>{ring2_}; };
+        QVERIFY(r.shots.captureScreens());
+        QVERIFY(r.wait().seen.isEmpty());                            // the cut-out map says it all
+        QVERIFY(r.shots.readImage(desktop_));
+        QVERIFY(r.wait().seen.isEmpty());                            // and a file the user picked they know
+    }
+
+    void screensThatCameOutInOneColorAreToldApart() {
+        QImage black(1920, 1080, QImage::Format_RGB32);
+        black.fill(Qt::black);
+        Rig r(*kit_);
+        r.shots.grabScreens = [&](const QList<QRect>&) { return QList<QImage>{black}; };
+        QVERIFY(r.shots.captureScreens());
+        ScreenRead read = r.wait();
+        QVERIFY(read.opened && !read.found());
+        QVERIFY(read.blank);
+        r.shots.grabScreens = [&](const QList<QRect>&) { return QList<QImage>{black, desktop_}; };
+        QVERIFY(r.shots.captureScreens());
+        read = r.wait();
+        QVERIFY(!read.found());
+        QVERIFY(!read.blank);                                        // a screen that is off, beside one that shows something
+    }
+
+    void aScreenThatFailsOnceIsTriedAgain() {
+        Rig r(*kit_);
+        r.shots.moreLooks = {40};
+        int looks = 0;
+        r.shots.grabScreens = [&](const QList<QRect>&) { return QList<QImage>{++looks == 1 ? QImage() : ring2_}; };
+        QVERIFY(r.shots.captureScreens());
+        const ScreenRead read = r.wait();
+        QVERIFY(read.opened);
+        QCOMPARE(read.mapIndex, kit_->map("E-DISTRICT"));
+    }
+
+    void theScreensCapturedAnotherWayAreReadWhenTheFirstWayShowsNoMap() {
+        // the first way hands over an old frame of a full-screen game, from before the map was opened
+        Rig r(*kit_);
+        r.shots.grabScreens = [&](const QList<QRect>&) { return ScreenGrab{{kit_->desktop(5), desktop_}, {QImage(), ring2_}}; };
+        QVERIFY(r.shots.captureScreens());
+        ScreenRead read = r.wait();
+        QCOMPARE(read.mapIndex, kit_->map("E-DISTRICT"));
+        QCOMPARE(read.screen, 1);
+        // when the first way does show the map, the other is left alone
+        r.shots.grabScreens = [&](const QList<QRect>&) { return ScreenGrab{{ring2_}, {ring23_}}; };
+        QVERIFY(r.shots.captureScreens());
+        read = r.wait();
+        QCOMPARE(read.mapIndex, kit_->map("E-DISTRICT"));
+        // and when neither does, both can be looked at
+        r.shots.grabScreens = [&](const QList<QRect>&) { return ScreenGrab{{desktop_}, {kit_->desktop(5)}}; };
+        QVERIFY(r.shots.captureScreens());
+        read = r.wait();
+        QCOMPARE(read.seen, (QList<QImage>{desktop_, kit_->desktop(5)}));
+    }
+
+    void whatIsInTheWayIsAskedForAtEveryLook() {
+        Rig r(*kit_);
+        r.shots.moreLooks = {40};
+        QList<QList<QRect>> given;
+        int asked = 0;
+        r.shots.grabScreens = [&](const QList<QRect>& covered) { given << covered; return QList<QImage>{desktop_}; };
+        QVERIFY(r.shots.captureScreens([&] { ++asked; return QList<QRect>{QRect(asked, 0, 10, 10)}; }));
+        r.wait();
+        QCOMPARE(given, (QList<QList<QRect>>{{QRect(1, 0, 10, 10)}, {QRect(2, 0, 10, 10)}}));
+    }
+
+    void anAnswerEndsTheLooking() {
+        Rig r(*kit_);
+        r.shots.moreLooks = {3000};
+        int looks = 0;
+        r.shots.grabScreens = [&](const QList<QRect>&) { looks++; return QList<QImage>{ring2_}; };
+        QVERIFY(r.shots.captureScreens());
+        r.wait();
+        QVERIFY(!r.shots.isBusy());
+        r.shots.moreLooks = {};
+        r.shots.grabScreens = [&](const QList<QRect>&) { looks++; return QList<QImage>{desktop_}; };
+        QVERIFY(r.shots.captureScreens());                           // the next request is a request of its own
+        QVERIFY(!r.wait().found());
+        QTest::qWait(3200);
+        QCOMPARE(looks, 2);                                          // the look that was still to come never came
+        QCOMPARE(r.finished.count(), 0);
+    }
+
+    void aLookTakenWhileAnAnswerIsOnItsWayLosesNothing() {
+        Rig r(*kit_);
+        r.shots.moreLooks = {1};
+        int looks = 0;
+        r.shots.grabScreens = [&](const QList<QRect>&) {
+            if (++looks == 2) QThread::msleep(3000);                 // meanwhile the first picture has been read
+            return QList<QImage>{looks == 1 ? ring2_ : desktop_};
+        };
+        QVERIFY(r.shots.captureScreens());
+        const ScreenRead read = r.wait();
+        QCOMPARE(looks, 2);
+        QCOMPARE(read.mapIndex, kit_->map("E-DISTRICT"));
+    }
+
+    void newDataBetweenTwoLooksStillNamesTheRightMap() {
+        Rig r(*kit_);
+        r.shots.moreLooks = {1500};
+        auto turned = std::make_shared<DataSet>(*kit_->data);
+        std::reverse(turned->maps.begin(), turned->maps.end());
+        const QImage bare = kit_->screen("E-DISTRICT", 0, 0, 0, 0, 0, 0);
+        int looks = 0;
+        r.shots.grabScreens = [&](const QList<QRect>&) {
+            if (++looks == 2) r.shots.setData(turned);               // the first look has been read, the second is being taken
+            return QList<QImage>{looks == 1 ? bare : desktop_};
+        };
+        QVERIFY(r.shots.captureScreens());
+        const ScreenRead read = r.wait();
+        QCOMPARE(looks, 2);
+        QCOMPARE(read.mapIndex, turned->mapIndex("E-DISTRICT"));
     }
 
     void theAppsOwnWindowsAreCutOutOfACapture() {

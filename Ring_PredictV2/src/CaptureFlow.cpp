@@ -3,26 +3,24 @@
 #include <cmath>
 
 #include <QApplication>
+#include <QDir>
+#include <QFileDialog>
 #include <QFileInfo>
-#include <QGridLayout>
-#include <QHBoxLayout>
-#include <QLabel>
 #include <QPainter>
 #include <QScopedValueRollback>
+#include <QStandardPaths>
 #include <QTimer>
-#include <QVBoxLayout>
 
+#include "CaptureCards.h"
 #include "HomePage.h"
 #include "OverlayWindow.h"
 #include "OwnWindows.h"
 #include "Theme.h"
-#include "Widgets.h"
 
 namespace rp {
 
 namespace {
 
-const int kPictureSide = 168;
 const double kPartHidden = 0.1;            // the app's own window hid this much of the map: worth a word
 const QString kNoMapDetected = QString::fromUtf8("No map detected — open the map and try again.");
 
@@ -62,126 +60,12 @@ QString matchText(double strength) {
     return QStringLiteral("MATCH %1% (%2)").arg(int(std::lround(std::clamp(strength, 0.0, 1.0) * 100))).arg(confidenceWord(mapConfidence(strength)));
 }
 
-// ---- ConfirmCard
-
-ConfirmCard::ConfirmCard(QWidget* parent) : QWidget(parent) {
-    setAccessibleName(QStringLiteral("Check what was read"));
-    title_ = makeLabel(QString(), 15, true);
-    shot_ = new QLabel;
-    shot_->setFixedSize(kPictureSide, kPictureSide);
-    shot_->setAlignment(Qt::AlignCenter);
-    shot_->setAccessibleName(QStringLiteral("The map as it was read, with the circles that were found"));
-    map_ = new ComboBox;
-    ring_ = new ComboBox;
-    map_->setAccessibleName(QStringLiteral("Map"));
-    ring_->setAccessibleName(QStringLiteral("Ring"));
-    mapNote_ = makeLabel(QString(), 13, false, Tone::Primary, true);
-    ringNote_ = makeLabel(QString(), 13, false, Tone::Primary, true);
-    confirm_ = new Button(QStringLiteral("CONFIRM"), Button::Filled);
-    discard_ = new Button(QStringLiteral("DISCARD"), Button::Outlined);
-    confirm_->setCompact(true);
-    discard_->setCompact(true);
-
-    QGridLayout* grid = new QGridLayout;
-    grid->setContentsMargins(0, 0, 0, 0);
-    grid->setHorizontalSpacing(12);
-    grid->setVerticalSpacing(8);
-    QLabel* mapLabel = makeLabel(QStringLiteral("MAP"), 13, false, Tone::Secondary);
-    QLabel* ringLabel = makeLabel(QStringLiteral("RING"), 13, false, Tone::Secondary);
-    mapLabel->setBuddy(map_);
-    ringLabel->setBuddy(ring_);
-    grid->addWidget(mapLabel, 0, 0);
-    grid->addWidget(map_, 0, 1);
-    grid->addWidget(mapNote_, 0, 2);
-    grid->addWidget(ringLabel, 1, 0);
-    grid->addWidget(ring_, 1, 1);
-    grid->addWidget(ringNote_, 1, 2);
-    grid->setColumnStretch(2, 1);
-
-    QHBoxLayout* buttons = new QHBoxLayout;
-    buttons->setSpacing(12);
-    buttons->addWidget(confirm_);
-    buttons->addWidget(discard_);
-    buttons->addStretch(1);
-
-    QVBoxLayout* right = new QVBoxLayout;
-    right->setSpacing(10);
-    right->addWidget(title_);
-    right->addLayout(grid);
-    right->addLayout(buttons);
-    right->addWidget(makeLabel(QStringLiteral("IF THE MAP OR THE RING IS WRONG, CHANGE IT HERE. IF THE CIRCLE IS OFF, DRAG IT ON THE MAP."), 13, false, Tone::Secondary, true));
-    right->addStretch(1);
-
-    QHBoxLayout* across = new QHBoxLayout(this);
-    across->setContentsMargins(16, 16, 16, 16);
-    across->setSpacing(16);
-    across->addWidget(shot_, 0, Qt::AlignTop);
-    across->addLayout(right, 1);
-
-    connect(map_, &QComboBox::activated, this, [this](int index) { emit mapChosen(index); });
-    connect(ring_, &QComboBox::activated, this, [this](int index) {
-        const int n = ring_->itemData(index).toInt();
-        if (n) emit ringChosen(n);
-    });
-    connect(confirm_, &Button::clicked, this, &ConfirmCard::confirmed);
-    connect(discard_, &Button::clicked, this, &ConfirmCard::discarded);
-}
-
-QString ConfirmCard::title() const { return title_->text(); }
-QString ConfirmCard::mapNote() const { return mapNote_->text(); }
-QString ConfirmCard::ringNote() const { return ringNote_->text(); }
-QRect ConfirmCard::pictureRect() const { return QRect(shot_->mapTo(this, QPoint()), shot_->size()); }
-
-void ConfirmCard::setReading(const Reading& reading) {
-    title_->setText(reading.title);
-    picture_ = reading.picture;
-    if (picture_.isNull()) {
-        shot_->setPixmap(QPixmap());
-        shot_->setText(QStringLiteral("NO PICTURE"));
-        shot_->setFont(Theme::font(12));
-    } else {
-        const double ratio = devicePixelRatioF();
-        QPixmap small = QPixmap::fromImage(picture_.scaled(QSize(kPictureSide, kPictureSide) * ratio, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-        small.setDevicePixelRatio(ratio);
-        shot_->setPixmap(small);
-    }
-    map_->clear();
-    map_->addItems(reading.maps);
-    map_->setCurrentIndex(reading.map);
-    ring_->clear();
-    hasRing_ = reading.ring >= 2;
-    if (hasRing_) {
-        for (int n = 2; n <= 4; n++) ring_->addItem(QStringLiteral("RING %1").arg(n), n);
-        ring_->setCurrentIndex(reading.ring - 2);
-    } else {
-        ring_->addItem(QStringLiteral("NONE"), 0);
-    }
-    mapNote_->setText(reading.mapNote);
-    ringNote_->setText(reading.ringNote);
-    setBusy(busy_);
-}
-
-void ConfirmCard::setBusy(bool busy) {
-    busy_ = busy;
-    map_->setEnabled(!busy);
-    ring_->setEnabled(!busy && hasRing_);
-    confirm_->setEnabled(!busy);
-    discard_->setEnabled(!busy);
-}
-
-void ConfirmCard::paintEvent(QPaintEvent*) {
-    QPainter p(this);
-    p.fillRect(rect(), colors().background);
-    p.setPen(QPen(colors().accent, 1));
-    p.drawRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5));
-    p.fillRect(pictureRect(), blend(colors().textSecondary, .12, colors().background));
-}
-
 // ---- CaptureFlow
 
 CaptureFlow::CaptureFlow(GameState* state, ScreenshotManager* shots, HomePage* home, OverlayWindow* overlay, QObject* parent)
-    : QObject(parent), state_(state), shots_(shots), home_(home), overlay_(overlay), card_(new ConfirmCard) {
+    : QObject(parent), state_(state), shots_(shots), home_(home), overlay_(overlay), card_(new ConfirmCard), miss_(new MissCard) {
     card_->hide();
+    miss_->hide();
     connect(shots_, &ScreenshotManager::finished, this, &CaptureFlow::finished);
     connect(shots_, &ScreenshotManager::busyChanged, this, &CaptureFlow::refreshBusy);
     // While a reading waits, the map chosen on the page says which map the picture shows
@@ -203,14 +87,25 @@ CaptureFlow::CaptureFlow(GameState* state, ScreenshotManager* shots, HomePage* h
     });
     // NEW GAME while a reading waits: the reading belongs to the game that is over
     connect(state_, &GameState::cleared, this, [this] {
-        if (!pending_) return;
-        drop();
+        if (!pending_ && miss_->pictures().isEmpty()) return;
+        closeMiss();
+        if (pending_) drop();
         home_->setStatus(QString());
     });
+    connect(miss_, &MissCard::closed, this, &CaptureFlow::closeMiss);
+    connect(miss_, &MissCard::saveRequested, this, &CaptureFlow::saveMiss);
+    chooseSaveFile = [this](const QString& suggested) {
+        const QDir pictures(QStandardPaths::writableLocation(QStandardPaths::PicturesLocation));
+        return QFileDialog::getSaveFileName(home_->window(), QStringLiteral("Save Picture"), pictures.filePath(suggested), QStringLiteral("PNG picture (*.png)"));
+    };
 }
+
+ConfirmCard* CaptureFlow::card() const { return card_; }
+MissCard* CaptureFlow::missCard() const { return miss_; }
 
 CaptureFlow::~CaptureFlow() {
     if (card_) delete card_.data();
+    if (miss_) delete miss_.data();
 }
 
 QString CaptureFlow::mapName(int index) const {
@@ -227,11 +122,12 @@ int CaptureFlow::newestRing() const {
     return newest;
 }
 
-// What can be seen of this app's windows, the overlay aside: it steps out of the picture by itself
+// What can be seen of this app's windows. The overlay only counts where it is in the picture: not when the system
+// leaves it out, and not while it has stepped aside for the first look.
 QList<QRect> CaptureFlow::ownWindows() const {
     QList<QRect> out;
     for (const QWidget* window : QApplication::topLevelWidgets())
-        if (window != overlay_) out << visibleParts(window);
+        if (window != overlay_ || !(overlay_->isExcludedFromCapture() || overlay_->isConcealed())) out << visibleParts(window);
     return out;
 }
 
@@ -250,6 +146,36 @@ void CaptureFlow::dismiss() {
     home_->setStatus(QString());
 }
 
+// ---- A capture without a map
+
+void CaptureFlow::closeMiss() {
+    if (miss_->pictures().isEmpty()) return;
+    miss_->clear();
+    if (!pending_) home_->setConfirmCard(nullptr);
+}
+
+// One file for each screen: the first under the name the user chose, the others beside it under names nothing has yet
+void CaptureFlow::saveMiss() {
+    const QList<QImage> pictures = miss_->pictures();
+    QString path = chooseSaveFile && !pictures.isEmpty() ? chooseSaveFile(QStringLiteral("ring-predictor-screen.png")) : QString();
+    if (path.isEmpty()) return;
+    const QFileInfo chosen(path);
+    const QDir folder = chosen.dir();
+    const QString base = chosen.completeBaseName();
+    if (chosen.suffix().compare(QLatin1String("png"), Qt::CaseInsensitive) != 0) path += QLatin1String(".png");
+    QStringList saved;
+    int number = 2;
+    for (int i = 0; i < pictures.size(); i++) {
+        if (i > 0) do path = folder.filePath(QStringLiteral("%1 %2.png").arg(base).arg(number++)); while (QFileInfo::exists(path));
+        if (!pictures[i].save(path, "PNG")) {
+            miss_->say(QStringLiteral("%1 could not be saved. Pick another folder.").arg(QDir::toNativeSeparators(path)), true);
+            return;
+        }
+        saved << QDir::toNativeSeparators(path);
+    }
+    miss_->say(QStringLiteral("Saved: %1").arg(saved.join(QStringLiteral(", "))));
+}
+
 // ---- Asking for a reading
 
 void CaptureFlow::captureScreen() {
@@ -266,10 +192,11 @@ void CaptureFlow::captureScreen() {
 }
 
 void CaptureFlow::grab() {
-    const bool started = shots_->captureScreens(ownWindows());      // the screens are grabbed before this returns
+    const bool started = shots_->captureScreens([this] { return ownWindows(); });      // the first look is taken before this returns
     if (overlay_) overlay_->setConcealed(false);
     refreshBusy();
     if (!started) return;
+    closeMiss();
     home_->setStatus(QStringLiteral("READING THE MAP OFF YOUR SCREEN..."));
     if (overlay_) {
         overlay_->reveal();                                         // the answer is wanted in the game
@@ -279,11 +206,13 @@ void CaptureFlow::grab() {
 
 void CaptureFlow::readFile(const QString& path) {
     if (waiting_ || !shots_->readFile(path)) return;
+    closeMiss();
     home_->setStatus(QStringLiteral("READING %1...").arg(QFileInfo(path).fileName()));
 }
 
 void CaptureFlow::readImage(const QImage& image, const QString& name) {
     if (waiting_ || !shots_->readImage(image, name)) return;
+    closeMiss();
     home_->setStatus(QStringLiteral("READING %1...").arg(name.isEmpty() ? QStringLiteral("THE PICTURE") : name));
 }
 
@@ -329,6 +258,10 @@ void CaptureFlow::finished(const ScreenRead& read) {
                                     : QString::fromUtf8("No map detected in %1 — use a screenshot of the in-game map and try again.").arg(read.name);
         home_->setStatus(text, true);
         if (screen && overlay_) overlay_->say(text, true);
+        if (screen && !pending_) {                                  // a reading that waits keeps its card
+            miss_->setPictures(read.seen, read.blank);
+            home_->setConfirmCard(miss_);
+        }
         emit answered(false);
         return;
     }

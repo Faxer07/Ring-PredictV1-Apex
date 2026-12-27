@@ -14,6 +14,7 @@
 
 #include "App.h"
 #include "AppWindow.h"
+#include "CaptureCards.h"
 #include "CaptureFlow.h"
 #include "DataModels.h"
 #include "GameState.h"
@@ -109,6 +110,7 @@ class TestApp : public QObject {
             app->home()->map()->setAnimated(false);
             app->flow()->settleMilliseconds = 10;
             app->shots()->grabScreens = [this](const QList<QRect>&) { grabs++; return screens; };
+            app->shots()->moreLooks = {};
             app->window()->resize(1360, 840);
             app->window()->move(40, 40);
             app->show();
