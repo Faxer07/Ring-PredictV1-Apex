@@ -1,5 +1,7 @@
 #include "CaptureCards.h"
 
+#include <algorithm>
+
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QVBoxLayout>
@@ -13,6 +15,7 @@ namespace {
 const int kPictureSide = 168;
 const int kFieldLeast = 150, kFieldsMost = 460;
 const QSize kOneShot(360, 203), kEachShot(240, 135);      // at most, for the only screen, and for each of several
+const double kMayHideTheMap = 0.1;                         // so much of a screen behind the app's own windows
 
 // A field with its name over it and what is known about it underneath
 QWidget* field(const QString& name, ComboBox* choice, QLabel* note) {
@@ -27,6 +30,14 @@ QWidget* field(const QString& name, ComboBox* choice, QLabel* note) {
     down->addWidget(note);
     down->addStretch(1);
     return out;
+}
+
+// How much of a screen the app's own windows hid: they are cut out of its picture
+double hiddenShare(const QImage& picture) {
+    if (!picture.hasAlphaChannel()) return 0;
+    int hidden = 0, all = 0;
+    for (int y = 4; y < picture.height(); y += 8) for (int x = 4; x < picture.width(); x += 8) { all++; hidden += qAlpha(picture.pixel(x, y)) == 0; }
+    return all ? double(hidden) / all : 0;
 }
 
 QHBoxLayout* sideBySide(QWidget* left, QWidget* right) {
@@ -189,9 +200,11 @@ void MissCard::setPictures(const QList<QImage>& pictures, bool blank) {
         setHeading(QStringLiteral("Your screen came out black"));
         advice_->setText(QStringLiteral("Set Display Mode to Borderless Window in the game's video settings, then press the capture hotkey again."));
     } else {
+        const bool hidden = std::any_of(pictures_.begin(), pictures_.end(), [](const QImage& picture) { return hiddenShare(picture) >= kMayHideTheMap; });
         setHeading(QStringLiteral("What Ring Predictor saw"));
-        advice_->setText(one ? QStringLiteral("Is your map in this picture? If not, open it in the game and press the capture hotkey while it is up. If it is, save the picture and send it with a problem report.")
-                             : QStringLiteral("Is your map in one of these pictures? If not, open it in the game and press the capture hotkey while it is up. If it is, save the pictures and send them with a problem report."));
+        advice_->setText((one ? QStringLiteral("Is your map in this picture? If not, open it in the game and press the capture hotkey while it is up. If it is, save the picture and send it with a problem report.")
+                              : QStringLiteral("Is your map in one of these pictures? If not, open it in the game and press the capture hotkey while it is up. If it is, save the pictures and send them with a problem report."))
+                         + (hidden ? QStringLiteral(" If Ring Predictor's own window is in front of your map, move the window away and try again.") : QString()));
     }
     save_->setText(one ? QStringLiteral("SAVE PICTURE") : QStringLiteral("SAVE PICTURES"));
 }

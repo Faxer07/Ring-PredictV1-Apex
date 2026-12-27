@@ -121,6 +121,7 @@ Close the map (show the desktop or the game without its map) and press ALT+Z.
       the page are unchanged.
 - [ ] A card on the Home page shows the picture the app took. It must show your screen as it was when you
       pressed the keys, not black and not an earlier moment. `SAVE PICTURE` writes it to a file.
+- [ ] Put the app's window over the whole map and press ALT+Z: the card now also says to move the window away.
 
 ### 8. ALT+Y and the overlay (Windows)
 

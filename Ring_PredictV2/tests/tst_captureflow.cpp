@@ -385,6 +385,9 @@ private slots:
         QCOMPARE(r.state.mapName(), QString("BROKEN MOON"));
         QVERIFY(r.flow.isPending());
         QCOMPARE(r.card()->ringNote(), QString("No ring found"));
+        QCOMPARE(r.card()->ringChoice()->currentText(), QString("None"));
+        QVERIFY(!r.card()->ringChoice()->isEnabled());                   // nothing to choose from,
+        QVERIFY(r.card()->mapChoice()->isEnabled());                     // but the map can be corrected
         QCOMPARE(r.home.status(), QString("Broken Moon, but no ring found. Tap the map to place your newest ring."));
     }
 
@@ -553,6 +556,46 @@ private slots:
         r.settle();
         QCOMPARE(r.miss()->pictures().size(), 2);                    // a screen that gave no picture has none to show
         QCOMPARE(r.miss()->pictures()[1].size(), QSize(1280, 720));
+        QCOMPARE(r.miss()->saveButton()->text(), QString("SAVE PICTURES"));
+        r.capture(desktop_);
+        QCOMPARE(r.miss()->saveButton()->text(), QString("SAVE PICTURE"));
+    }
+
+    void thePicturesOfTheScreensKeepTheirShapeAndHaveNames() {
+        const auto names = [](const MissCard& card) {
+            QStringList out;
+            for (const QLabel* l : card.findChildren<QLabel*>()) if (l->accessibleName().startsWith("What ")) out << l->accessibleName();
+            return out;
+        };
+        MissCard card;
+        const QImage wide(3440, 1440, QImage::Format_RGB32), upright(1080, 1920, QImage::Format_RGB32);
+        card.setPictures({wide, desktop_, upright}, false);
+        QCOMPARE(names(card), QStringList({"What screen 1 showed", "What screen 2 showed", "What screen 3 showed"}));
+        const QList<QImage> pictures = card.pictures();
+        for (int i = 0; i < 3; i++) {
+            const QSizeF shown = card.pictureRects()[i].size(), real = pictures[i].size();
+            QVERIFY2(std::abs(shown.width() / shown.height() - real.width() / real.height()) < .02, qPrintable(QString::number(i)));
+        }
+        card.setPictures({desktop_}, false);
+        QCOMPARE(names(card), QStringList({"What your screen showed"}));
+    }
+
+    // One picture has the words beside it. Several are smaller and take the whole width, with the words below.
+    void theWordsStandBesideOnePictureAndBelowSeveral() {
+        const auto placed = [](MissCard& card) {
+            card.resize(860, card.heightForWidth(860));
+            card.show();
+            for (int i = 0; i < 12; i++) QApplication::processEvents();
+            const QLabel* words = nullptr;
+            for (const QLabel* l : card.findChildren<QLabel*>()) if (l->text() == card.advice()) words = l;
+            const QRect last = card.pictureRects().last();
+            return words ? words->mapTo(&card, QPoint()) - QPoint(last.right(), last.bottom()) : QPoint(-9999, -9999);
+        };
+        MissCard one, two;
+        one.setPictures({desktop_}, false);
+        two.setPictures({desktop_, desktop_}, false);
+        QVERIFY(placed(one).x() > 0 && placed(one).y() < 0);
+        QVERIFY(placed(two).y() > 0);
     }
 
     void aScreenThatCameOutBlackIsExplained() {
@@ -566,6 +609,24 @@ private slots:
         QVERIFY2(r.miss()->advice().contains("Borderless Window"), qPrintable(r.miss()->advice()));
         r.capture(desktop_);
         QVERIFY(!r.miss()->title().contains("black"));
+    }
+
+    // The app's own window is cut out of the picture, so a map behind it cannot be found
+    void aWindowOfTheAppInFrontOfTheScreenIsNamedAsAPossibleCause() {
+        Rig r(*kit_);
+        const QRect all(0, 0, 1920, 1080);
+        const QString move = "If Ring Predictor's own window is in front of your map, move the window away and try again.";
+        r.capture(blankOut(desktop_, all, 1.0, {QRect(300, 100, 1288, 754)}));
+        QCOMPARE(r.home.status(), kNoMap);                           // the message stays the one of the specification
+        QVERIFY2(r.miss()->advice().startsWith("Is your map in this picture?") && r.miss()->advice().endsWith(move), qPrintable(r.miss()->advice()));
+        r.capture(blankOut(desktop_, all, 1.0, {QRect(1700, 980, 300, 200)}));       // a corner of it hides no map
+        QVERIFY2(!r.miss()->advice().contains(move), qPrintable(r.miss()->advice()));
+        r.capture(desktop_);
+        QVERIFY(!r.miss()->advice().contains(move));
+
+        MissCard card;                                               // on either screen
+        card.setPictures({desktop_, blankOut(desktop_, all, 1.0, {QRect(300, 100, 1288, 754)})}, false);
+        QVERIFY2(card.advice().startsWith("Is your map in one of these pictures?") && card.advice().endsWith(move), qPrintable(card.advice()));
     }
 
     void theNextReadingTakesTheCardAway() {
@@ -649,6 +710,8 @@ private slots:
         r.flow.chooseSaveFile = [&](const QString&) { return r.dir.filePath("no such folder/a.png"); };
         QTest::mouseClick(r.miss()->saveButton(), Qt::LeftButton);
         QVERIFY2(r.miss()->notice().contains("could not be saved", Qt::CaseInsensitive), qPrintable(r.miss()->notice()));
+        r.capture(desktop_);
+        QVERIFY(r.miss()->notice().isEmpty());                       // that was about the picture before
     }
 
     void theCardOfAMissLooksLikeTheOthersOnThePage() {
@@ -664,7 +727,8 @@ private slots:
     }
 
     void theCardOfAMissFitsEveryColumn() {
-        const QList<QList<QImage>> sets = {{desktop_}, {desktop_, kit_->desktop(5, 720)}, {desktop_, desktop_, kit_->desktop(5, 720)}};
+        const QImage hidden = blankOut(desktop_, QRect(0, 0, 1920, 1080), 1.0, {QRect(300, 100, 1288, 754)});       // with the longest advice
+        const QList<QList<QImage>> sets = {{desktop_}, {hidden}, {desktop_, kit_->desktop(5, 720)}, {hidden, desktop_, kit_->desktop(5, 720)}};
         for (const QList<QImage>& set : sets) for (bool blank : {false, true}) {
             MissCard card;
             card.setPictures(set, blank);
@@ -763,7 +827,41 @@ private slots:
             QApplication::processEvents();
             QCOMPARE(card.width(), width);                                       // it does not insist on more
             QVERIFY2(crowded::trouble(&card).isEmpty(), qPrintable(QString("%1 px: %2").arg(width).arg(crowded::trouble(&card))));
+            const auto place = [&](QWidget* w) { return QRect(w->mapTo(&card, QPoint()), w->size()); };
+            QVERIFY((place(card.mapChoice()) | place(card.ringChoice())).width() <= 460);        // nor stretch short names over all of it
         }
+        QCOMPARE(card.mapChoice()->accessibleName(), QString("Map"));
+        QCOMPARE(card.ringChoice()->accessibleName(), QString("Ring"));
+    }
+
+    void thePictureOnTheCardKeepsItsShape() {
+        ConfirmCard card;
+        ConfirmCard::Reading reading;
+        reading.title = "Read from map.png";
+        reading.maps = QStringList{"E-DISTRICT"};
+        reading.picture = QImage(640, 320, QImage::Format_RGB32);
+        reading.picture.fill(QColor(0, 90, 200));
+        card.setReading(reading);
+        card.resize(700, card.heightForWidth(700));
+        card.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&card));
+        const auto shape = [&] {
+            const QImage shot = card.grab().toImage();
+            QRect blue;
+            for (int y = 0; y < shot.height(); y++) for (int x = 0; x < shot.width(); x++) if (shot.pixelColor(x, y) == QColor(0, 90, 200)) blue |= QRect(x, y, 1, 1);
+            return blue;
+        };
+        const QRect shown = shape();
+        QCOMPARE(shown.width(), card.pictureRect().width());
+        QVERIFY2(std::abs(shown.width() - 2 * shown.height()) <= 2, qPrintable(QString("%1 x %2").arg(shown.width()).arg(shown.height())));
+        QVERIFY(std::abs(shown.center().y() - card.pictureRect().center().y()) <= 1);
+
+        reading.picture = QImage();                                  // a map the user named, and nothing cut out for it
+        card.setReading(reading);
+        QVERIFY(!shape().isValid());
+        QStringList texts;
+        for (const QLabel* l : card.findChildren<QLabel*>()) texts << l->text();
+        QVERIFY(texts.contains("No picture"));
     }
 
     void aLongFileNameLosesItsMiddle() {
