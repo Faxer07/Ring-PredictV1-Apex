@@ -37,6 +37,9 @@ public:
     // Where the window opens on a screen with this much room: in the middle, with its title bar and frame inside
     static QRect startPlace(const QRect& room);
     QSize sizeHint() const override;
+    // Every page fits itself to the height it gets, or scrolls. Asked this, Qt would otherwise hold the window on Windows
+    // to a height that goes with its width, up to one taller than the screen.
+    bool hasHeightForWidth() const override { return false; }
 
 signals:
     void pageChanged(rp::AppWindow::Page page);

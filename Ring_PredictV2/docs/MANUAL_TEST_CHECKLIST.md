@@ -35,6 +35,8 @@ Start `Ring_PredictV2`.
       for your game. It steps aside where it would cover Ring Predictor.` After six seconds it is gone.
 - [ ] Bring another program to the front that fills the screen: the overlay is back, now see-through, on top of
       it. Click the main window in the taskbar: the overlay goes away again.
+- [ ] Drag the lower right corner of the window in and out: the window follows the mouse in both directions, down to
+      about 760 by 560, and the page arranges itself anew. No text is cut.
 
 ### 2. Upload a screenshot
 

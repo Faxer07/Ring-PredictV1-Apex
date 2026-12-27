@@ -55,9 +55,8 @@ class TestHome : public QObject {
         Home h;
         h.state = std::make_unique<GameState>(data ? data : data_);
         h.pictures = std::make_unique<MapPictures>();
-        h.page = std::make_unique<HomePage>(h.state.get(), h.pictures.get());
+        h.page = std::make_unique<crowded::AnySize<HomePage>>(h.state.get(), h.pictures.get());
         h.page->map()->setAnimated(false);
-        h.page->setMinimumSize(1, 1);                                // in the app's window the page takes the size it is given
         h.page->resize(size);
         h.page->show();
         [&] { QVERIFY(QTest::qWaitForWindowExposed(h.page.get())); }();
@@ -279,9 +278,11 @@ private slots:
     // No text is cut short, and nothing lies on anything else, in any window and whatever the page has to say
     void nothingIsCutOrCoveredAtAnySize() {
         for (const QSize& size : {QSize(760, 504), QSize(900, 700), QSize(1040, 700), QSize(1060, 800), QSize(1260, 570), QSize(1280, 664), QSize(1366, 640), QSize(1440, 884), QSize(1920, 976), QSize(2560, 1300)}) {
-            Home h = home(size);
+            Home h = home(size.boundedTo({1440, 884}));                      // Windows opens none bigger than the screen
+            h.page->resize(size);
             const auto check = [&](const char* when) {
                 for (int i = 0; i < 12; i++) QApplication::processEvents();      // a round for every layout in another one
+                QCOMPARE(h.page->size(), size);
                 const QString found = crowded::trouble(h.page.get());
                 QVERIFY2(found.isEmpty(), qPrintable(QString("%1x%2, %3: %4").arg(size.width()).arg(size.height()).arg(QLatin1String(when), found)));
             };

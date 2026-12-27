@@ -35,7 +35,7 @@ class TestCaptureFlow : public QObject {
         SettingsManager settings{dir.filePath("config.json")};
         GameState state;
         MapPictures pictures;
-        HomePage home;
+        crowded::AnySize<HomePage> home;
         OverlayWindow overlay;
         ScreenshotManager shots;
         CaptureFlow flow;
@@ -48,7 +48,6 @@ class TestCaptureFlow : public QObject {
             : state(kit.data), home(&state, &pictures), overlay(&state, &settings), shots(kit.data, &pictures), flow(&state, &shots, &home, &overlay) {
             settings.load();
             home.map()->setAnimated(false);
-            home.setMinimumSize(1, 1);                               // in the app's window the page takes the size it is given
             home.resize(1280, 800);
             home.move(40, 40);
             home.show();

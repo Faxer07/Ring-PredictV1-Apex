@@ -230,20 +230,29 @@ private slots:
     // Each has to be the file it is meant to be, not the system's idea of a bolder or narrower one.
     void theTypefaceIsBarlow() {
         QVERIFY(Theme::loadFonts());
-        const struct { const char* what; QFont font; const char* family; int weight; const char* file; } cuts[] = {
-            {"text", Theme::font(15), "Barlow", QFont::Normal, "Barlow-Regular"},
-            {"strong text", Theme::font(15, true), "Barlow", QFont::DemiBold, "Barlow-SemiBold"},
-            {"a label", Theme::display(15), "Barlow Semi Condensed", QFont::DemiBold, "BarlowSemiCondensed-SemiBold"},
-            {"a headline", Theme::display(40), "Barlow Semi Condensed", QFont::Bold, "BarlowSemiCondensed-Bold"},
+        const struct { const char* what; QFont font; const char* family; const char* file; } cuts[] = {
+            {"text", Theme::font(15), "Barlow", "Barlow-Regular"},
+            {"strong text", Theme::font(15, true), "Barlow", "Barlow-SemiBold"},
+            {"a label", Theme::display(15), "Barlow Semi Condensed", "BarlowSemiCondensed-SemiBold"},
+            {"a headline", Theme::display(40), "Barlow Semi Condensed", "BarlowSemiCondensed-Bold"},
         };
         for (const auto& cut : cuts) {
-            QCOMPARE(QFontInfo(cut.font).family(), QString(cut.family));
-            QCOMPARE(QFontInfo(cut.font).weight(), cut.weight);
+            QVERIFY2(QFontInfo(cut.font).family().startsWith(cut.family), qPrintable(QFontInfo(cut.font).family()));
             QVERIFY(!QFontInfo(cut.font).fixedPitch());
             // the table named "head" holds a checksum of the whole file, so it tells the files apart
             const QRawFont meant(QStringLiteral(":/fonts/%1.ttf").arg(cut.file), 15);
             QVERIFY2(meant.isValid(), cut.file);
             QVERIFY2(!meant.fontTable("head").isEmpty() && QRawFont::fromFont(cut.font).fontTable("head") == meant.fontTable("head"), cut.what);
+            // and as wide as it was drawn: a face that the system makes bolder has every letter a pixel wider
+            const QString text = QStringLiteral("BETWEEN HAZMAT TUNNEL AND STASIS ARRAY, Between Stadium and The Lotus 0123456789%");
+            const QRawFont large(QStringLiteral(":/fonts/%1.ttf").arg(cut.file), 1000);
+            double drawn = 0;
+            for (const QPointF& step : large.advancesForGlyphIndexes(large.glyphIndexesForString(text))) drawn += step.x() * cut.font.pixelSize() / 1000;
+            QFont plain = cut.font;
+            plain.setLetterSpacing(QFont::PercentageSpacing, 100);
+            plain.setKerning(false);
+            const double set = QFontMetricsF(plain).horizontalAdvance(text);
+            QVERIFY2(qAbs(set / drawn - 1) < .04, qPrintable(QStringLiteral("%1 is %2 wide instead of %3").arg(cut.what).arg(set).arg(drawn)));
         }
         QCOMPARE(Theme::font(15).pixelSize(), 15);
         QCOMPARE(Theme::display(40).pixelSize(), 40);

@@ -97,7 +97,7 @@ Ring_PredictV2/
     fonts/                      Barlow and Barlow Semi Condensed (SIL Open Font License)
     stylesheets/theme.qss       the colors and the style rules
     app.ico, app.rc             the program's icon
-  tests/                        24 test programs, with real screenshots of the game in fixtures/screens
+  tests/                        25 test programs, with real screenshots of the game in fixtures/screens
   tools/                        scripts that rebuild the data, the test references and the icon
   docs/
     MANUAL_TEST_CHECKLIST.md    the step-by-step manual test
@@ -346,10 +346,11 @@ files cannot be written, the others stay as they were.
 
 ## Acceptance criteria
 
-How each criterion of the build specification is covered. "Tests" are the automated tests in `tests/`: 22
-programs with 786 test cases that run without a display, on Linux and on Windows, and two that need the desktop
+How each criterion of the build specification is covered. "Tests" are the automated tests in `tests/`: 23
+programs with 812 test cases that run without a display, on Linux and on Windows, and two that need the desktop
 of a Windows machine. Of those, `tst_desktop` captures it and `tst_desktopapp` runs the whole app beside a
-stand-in for the game, at 100% and at 150% scaling. "Windows" marks what only the game and a PC for playing can show
+stand-in for the game, at 100% and at 150% scaling. Whether every text finds its room is tried on that desktop once
+more, because Windows sets text its own way. "Windows" marks what only the game and a PC for playing can show
 (see [Limits](#limits)); the manual checklist covers it.
 
 | Criterion | Covered by |

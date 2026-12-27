@@ -72,8 +72,7 @@ struct Rig {
         hotkeys->start(Hotkey::parse(settings->settings().captureHotkey), Hotkey::parse(settings->settings().overlayHotkey));
         store = std::make_unique<DataStore>(dir.filePath("data"));
         store->load();
-        page = std::make_unique<SettingsPage>(settings.get(), hotkeys.get(), store.get());
-        page->setMinimumSize(1, 1);                                  // in the app's window the page takes the size it is given
+        page = std::make_unique<crowded::AnySize<SettingsPage>>(settings.get(), hotkeys.get(), store.get());
         page->resize(1100, 900);
         page->move(300, 200);
         page->show();

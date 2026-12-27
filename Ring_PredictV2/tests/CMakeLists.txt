@@ -48,6 +48,22 @@ rp_test(tst_capture ringui)
 rp_test(tst_captureflow ringui)
 rp_test(tst_appwindow ringui)
 rp_test(tst_app ringui)
+if(WIN32)
+  # Windows sets text its own way, with letters a little wider or narrower. Is it the right typeface there as well, and
+  # does all of it still find its room?
+  function(rp_on_the_desktop_too name)
+    add_test(NAME tst_desktop_${name} COMMAND tst_${name} ${ARGN})
+    set_tests_properties(tst_desktop_${name} PROPERTIES RUN_SERIAL ON ENVIRONMENT "${on_the_desktop}")
+  endfunction()
+  rp_on_the_desktop_too(theme)
+  rp_on_the_desktop_too(overlay nothingIsCutAtAnySize)
+  rp_on_the_desktop_too(home nothingIsCutOrCoveredAtAnySize theAlternativesStandBesideEachOtherWhereThereIsRoom
+    otherHotkeysFindTheirRoomAtOnce theWholePageFitsTheWindowItOpensWith)
+  rp_on_the_desktop_too(maps nothingOnTheMapsPageIsCutOrCoveredAtAnySize nothingOnTheLocationPageIsCutOrCoveredAtAnySize
+    theMapGetsTheRoomThereIs)
+  rp_on_the_desktop_too(settingspage nothingOnThePageIsCutOrCoveredAtAnySize)
+  rp_on_the_desktop_too(captureflow theCardFitsEveryColumn theCardOfAMissFitsEveryColumn)
+endif()
 
 # Not a test: writes the sample screenshots of docs/samples
 add_executable(rp_samples samples.cpp)

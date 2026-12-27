@@ -484,12 +484,11 @@ private slots:
         const QPoint corner = done.topLeft() + QPoint(6, 4);
         QTest::mouseMove(r.overlay.get(), QPoint(30, 100));
         const QColor idle = r.overlay->grab().toImage().pixelColor(corner);
-        QTest::mouseMove(r.overlay.get(), done.center());
-        const QColor under = r.overlay->grab().toImage().pixelColor(corner);
         QVERIFY(reddish(idle));
-        QVERIFY2(under != idle, "the button looks the same under the mouse");
+        QTest::mouseMove(r.overlay.get(), done.center());
+        QTRY_VERIFY2(r.overlay->grab().toImage().pixelColor(corner) != idle, "the button looks the same under the mouse");
         QTest::mouseMove(r.overlay.get(), QPoint(30, 100));
-        QCOMPARE(r.overlay->grab().toImage().pixelColor(corner), idle);
+        QTRY_COMPARE(r.overlay->grab().toImage().pixelColor(corner), idle);
     }
 
     void atFullOpacityItStaysALayeredWindow() {

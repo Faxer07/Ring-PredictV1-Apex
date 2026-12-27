@@ -12,6 +12,16 @@
 
 namespace crowded {
 
+// A page by itself that takes the size it is given, as it does in the app's window. An ordinary window would not always on
+// Windows: it gets no more than the screen has, and no less height than its texts would like.
+template <typename Page> struct AnySize : Page {
+    template <typename... Args> explicit AnySize(Args&&... args) : Page(std::forward<Args>(args)...) {
+        this->setWindowFlag(Qt::FramelessWindowHint);
+        this->setMinimumSize(1, 1);
+    }
+    bool hasHeightForWidth() const override { return false; }
+};
+
 inline QString nameOf(const QWidget* w) {
     QString text = w->accessibleName();
     if (const auto* label = qobject_cast<const QLabel*>(w)) text = label->text();

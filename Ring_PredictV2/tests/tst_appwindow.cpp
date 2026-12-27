@@ -210,6 +210,15 @@ private slots:
         QCOMPARE(m.window->sizeHint(), QSize(1440, 940));                // the Home page shows all of itself in it: see tst_home
     }
 
+    // On Windows, and only there, Qt raises a window that has a height to go with its width: see tst_desktopapp
+    void theWindowLeavesItsHeightToTheUser() {
+        Main m = main();
+        for (const AppWindow::Page page : {AppWindow::Home, AppWindow::Maps, AppWindow::Detail, AppWindow::Settings}) {
+            m.window->showPage(page);
+            QVERIFY(!m.window->hasHeightForWidth());
+        }
+    }
+
     // Left to itself Qt opens a window no bigger than two thirds of the screen, 1280 by 720 on an ordinary monitor,
     // and that is too small for the Home page
     void theWindowOpensAsBigAsItLikesWhereThereIsRoom() {

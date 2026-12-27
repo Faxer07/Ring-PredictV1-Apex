@@ -373,6 +373,27 @@ private slots:
         QVERIFY(agreement("The overlay is there", expected, behind) < .6);
     }
 
+    // On Windows, and only there, Qt raises a window to the height its layout would like as soon as a text in it wraps
+    void theWindowTakesEverySizeItIsGiven() {
+        Rig r;
+        AppWindow* window = r.app->window();
+        const QSize most = (window->screen()->availableGeometry().size() - QSize(20, 60)).boundedTo({1500, 940}), least = window->minimumSize();
+        QStringList refused;
+        for (const AppWindow::Page page : {AppWindow::Home, AppWindow::Maps, AppWindow::Settings}) {
+            window->showPage(page);
+            for (const QSize& size : {most, QSize(most.width(), 640), QSize(most.width(), least.height()), most, QSize(1040, most.height()), QSize(1040, least.height()), QSize(least.width(), most.height()), most, least}) {
+                window->resize(size);
+                QTest::qWait(50);
+                if (window->size() != size) refused << QString("page %1: %2x%3 became %4x%5").arg(page).arg(size.width()).arg(size.height()).arg(window->width()).arg(window->height());
+            }
+        }
+        QVERIFY2(refused.isEmpty(), qPrintable(refused.join("; ")));
+        window->showMaximized();
+        QTRY_VERIFY(window->width() >= most.width() && window->height() >= most.height());
+        window->showNormal();
+        QTRY_COMPARE(window->size(), least);                     // back at the size it had
+    }
+
     // On the app's own window the overlay would only be in the way
     void theOverlayMakesWayForTheMainWindowAndIsBackInTheGame() {
         Rig r;

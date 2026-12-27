@@ -84,17 +84,15 @@ class TestMaps : public QObject {
     }
 
     std::unique_ptr<MapsPage> maps(QSize size = {1200, 800}, std::shared_ptr<const DataSet> data = nullptr) {
-        auto page = std::make_unique<MapsPage>(data ? data : data_, &pictures_);
-        page->setMinimumSize(1, 1);                                  // in the app's window a page takes the size it is given
+        auto page = std::make_unique<crowded::AnySize<MapsPage>>(data ? data : data_, &pictures_);
         page->resize(size);
         page->show();
         [&] { QVERIFY(QTest::qWaitForWindowExposed(page.get())); }();
         return page;
     }
     std::unique_ptr<PoiDetailPage> detail(const QString& map, const QString& poi, QSize size = {1360, 800}, std::shared_ptr<const DataSet> data = nullptr) {
-        auto page = std::make_unique<PoiDetailPage>(data ? data : data_, &pictures_);
+        auto page = std::make_unique<crowded::AnySize<PoiDetailPage>>(data ? data : data_, &pictures_);
         page->map()->setAnimated(false);
-        page->setMinimumSize(1, 1);
         page->resize(size);
         page->showPoi(map, poi);
         page->show();
@@ -778,9 +776,8 @@ private slots:
 
     void nothingOnTheLocationPageIsCutOrCoveredAtAnySize() {
         const auto data = withPlaceholders();
-        PoiDetailPage page(data, &pictures_);
+        crowded::AnySize<PoiDetailPage> page(data, &pictures_);
         page.map()->setAnimated(false);
-        page.setMinimumSize(1, 1);
         page.show();
         QVERIFY(QTest::qWaitForWindowExposed(&page));
         const QList<QPair<QString, QString>> locations{{"E-DISTRICT", "Vibe Isle"}, {"OLYMPUS", "Somers University"}, {"BROKEN MOON", "Experimental Labs"},
