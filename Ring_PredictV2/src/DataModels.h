@@ -9,6 +9,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <QFileSystemWatcher>
@@ -163,6 +164,7 @@ signals:
 private:
     QString path(const QString& name) const;
     bool fail(const QString& message);
+    bool put(const std::vector<std::pair<QString, std::string>>& files, const QString& folder);      // all of them, or none
     void rewatch();
 
     QString dir_, error_;

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <set>
 #include <tuple>
 
@@ -46,7 +47,7 @@ json parseText(const std::string& text, const char* file) {
         std::string why = e.what();                              // "[json.exception.parse_error.101] parse error at line 1, ..."
         const auto cut = why.find("] ");
         if (cut != std::string::npos) why = why.substr(cut + 2);
-        throw DataError(file, "is not valid JSON (" + why + ")");
+        throw DataError(file, "not valid JSON (" + why + ")");
     }
 }
 
@@ -71,6 +72,12 @@ int count(const json& obj, const char* key, const char* file, const std::string&
     if (!obj.contains(key) || !obj[key].is_number_integer() || obj[key].get<double>() < 0 || obj[key].get<double>() > kMostGames)
         throw DataError(file, where + ": " + inQuotes(key) + " must be a whole number from 0 to " + plain(kMostGames));
     return obj[key].get<int>();
+}
+// One of the rings the odds are for
+int ringNumber(const json& obj, const char* file, const std::string& where) {
+    if (!obj.contains("ring") || !obj["ring"].is_number_integer() || obj["ring"].get<long long>() < 2 || obj["ring"].get<long long>() > 4)
+        throw DataError(file, where + ": \"ring\" must be 2, 3 or 4");
+    return obj["ring"].get<int>();
 }
 std::string text(const json& obj, const char* key, const char* file, const std::string& where) {
     if (!obj.contains(key) || !obj[key].is_string() || obj[key].get<std::string>().empty())
@@ -155,8 +162,7 @@ std::vector<MapInfo> readMaps(const json& root) {
                 const std::string inner = where + ", \"accuracy\"";
                 if (!a.is_object()) throw DataError(kMapsFile, inner + ": each entry must be an object");
                 RingAccuracy acc;
-                acc.ring = int(number(a, "ring", kMapsFile, inner));
-                if (acc.ring < 2 || acc.ring > 4) throw DataError(kMapsFile, inner + ": \"ring\" must be 2, 3 or 4");
+                acc.ring = ringNumber(a, kMapsFile, inner);
                 acc.top1 = number(a, "top1", kMapsFile, inner);
                 acc.top3 = number(a, "top3", kMapsFile, inner);
                 acc.ringCenter = a.contains("ringCenter") ? number(a, "ringCenter", kMapsFile, inner) : 0;
@@ -209,9 +215,7 @@ std::vector<ZoneStat> readStats(const json& root, const std::vector<MapInfo>& ma
         s.map = text(j, "map", kStatsFile, where);
         const auto map = std::find_if(maps.begin(), maps.end(), [&](const MapInfo& m) { return m.name == s.map; });
         if (map == maps.end()) throw DataError(kStatsFile, where + ": there is no map " + inQuotes(s.map) + " in maps.json");
-        if (!j.contains("ring") || !j["ring"].is_number_integer() || j["ring"].get<long long>() < 2 || j["ring"].get<long long>() > 4)
-            throw DataError(kStatsFile, where + ": \"ring\" must be 2, 3 or 4");
-        s.ring = j["ring"].get<int>();
+        s.ring = ringNumber(j, kStatsFile, where);
         s.poi = text(j, "poi", kStatsFile, where);
         if (map->poiIndex(s.poi) < 0) throw DataError(kStatsFile, where + ": the map " + inQuotes(s.map) + " has no location " + inQuotes(s.poi) + " in maps.json");
         s.probability = number(j, "probability", kStatsFile, where);
@@ -283,11 +287,9 @@ std::vector<Reach> reaches(const MapInfo& map, double x, double y) {
     return out;
 }
 
-QString defaultText(const QString& name, bool* ok = nullptr) {
+QString defaultText(const QString& name) {
     QFile f(QStringLiteral(":/defaults/") + name);
-    const bool opened = f.open(QIODevice::ReadOnly);
-    if (ok) *ok = opened;
-    return opened ? QString::fromUtf8(f.readAll()) : QString();
+    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
 }
 bool readText(const QString& path, std::string& out) {
     QFile f(path);
@@ -300,6 +302,31 @@ bool writeText(const QString& path, const std::string& textToWrite) {
     if (!f.open(QIODevice::WriteOnly)) return false;
     f.write(textToWrite.data(), qint64(textToWrite.size()));
     return f.commit();
+}
+
+using NamedText = std::pair<QString, std::string>;
+// Several files, or none of them. Each is written out in full beside its place first. Should one then not go in, because
+// another program holds the old one open, those before it are put back. Gives back the name of the one that failed.
+QString writeTogether(const QDir& folder, const std::vector<NamedText>& files) {
+    std::vector<std::unique_ptr<QSaveFile>> drafts;
+    for (const auto& [name, content] : files) {
+        drafts.push_back(std::make_unique<QSaveFile>(folder.filePath(name)));
+        QSaveFile& draft = *drafts.back();
+        const qint64 size = qint64(content.size());
+        if (!draft.open(QIODevice::WriteOnly) || draft.write(content.data(), size) != size || !draft.flush()) return name;
+    }
+    std::vector<std::optional<std::string>> before;              // what stood in the places taken so far
+    for (size_t i = 0; i < files.size(); i++) {
+        std::string old;
+        before.push_back(readText(folder.filePath(files[i].first), old) ? std::optional(old) : std::nullopt);
+        if (drafts[i]->commit()) continue;
+        for (size_t k = 0; k < i; k++) {
+            const QString place = folder.filePath(files[k].first);
+            if (before[k]) writeText(place, *before[k]); else QFile::remove(place);
+        }
+        return files[i].first;
+    }
+    return {};
 }
 
 // Which of the three files a piece of JSON is: 0 maps, 1 statistics, 2 games, -1 none of them
@@ -471,6 +498,12 @@ bool DataStore::load() {
     return true;
 }
 
+bool DataStore::put(const std::vector<std::pair<QString, std::string>>& files, const QString& folder) {
+    QDir().mkpath(folder);
+    const QString failed = writeTogether(QDir(folder), files);
+    return failed.isEmpty() || fail(QStringLiteral("%1 could not be written to %2").arg(failed, folder));
+}
+
 bool DataStore::importFiles(const QStringList& files) {
     const QStringList names = fileNames();
     std::string texts[3];
@@ -480,7 +513,11 @@ bool DataStore::importFiles(const QStringList& files) {
         std::string content;
         if (!readText(file, content)) return fail(QStringLiteral("%1: the file could not be read").arg(shortName));
         const int kind = kindOf(content, shortName);
-        if (kind < 0) return fail(QStringLiteral("%1: not a Ring_PredictV2 data file. Expected a list of maps, zone statistics or recorded games.").arg(shortName));
+        if (kind < 0) {
+            try { parseText(content, qUtf8Printable(shortName)); }          // a slip of the pen, or a file of another sort?
+            catch (const DataError& e) { return fail(QString::fromStdString(e.what())); }
+            return fail(QStringLiteral("%1: not a Ring_PredictV2 data file. Expected a list of maps, zone statistics or recorded games.").arg(shortName));
+        }
         if (!from[kind].isEmpty()) return fail(QStringLiteral("%1 and %2 hold the same kind of data. Import one of them.").arg(from[kind], shortName));
         texts[kind] = content;
         from[kind] = shortName;
@@ -495,9 +532,9 @@ bool DataStore::importFiles(const QStringList& files) {
         if (kind >= 0 && !from[kind].isEmpty() && from[kind] != names[kind]) message = from[kind] + message.mid(names[kind].size());
         return fail(message);
     }
-    QDir().mkpath(dir_);
-    for (int i = 0; i < 3; i++)
-        if (!from[i].isEmpty() && !writeText(path(names[i]), texts[i])) return fail(QStringLiteral("%1 could not be written to %2").arg(names[i], dir_));
+    std::vector<NamedText> chosen;
+    for (int i = 0; i < 3; i++) if (!from[i].isEmpty()) chosen.push_back({names[i], texts[i]});
+    if (!put(chosen, dir_)) return false;
     const bool ok = load();
     rewatch();
     return ok;
@@ -505,22 +542,21 @@ bool DataStore::importFiles(const QStringList& files) {
 
 bool DataStore::exportTo(const QString& folder) {
     if (!QDir().mkpath(folder)) return fail(QStringLiteral("The folder %1 could not be created").arg(folder));
+    std::vector<NamedText> files;
     for (const QString& name : fileNames()) {
         std::string content;
         if (!readText(path(name), content)) content = defaultText(name).toStdString();
-        if (!writeText(QDir(folder).filePath(name), content)) return fail(QStringLiteral("%1 could not be written to %2").arg(name, folder));
+        files.push_back({name, content});
     }
+    if (!put(files, folder)) return false;
     error_.clear();
     return true;
 }
 
 bool DataStore::resetToDefaults() {
-    QDir().mkpath(dir_);
-    for (const QString& name : fileNames()) {
-        bool found = false;
-        const QString content = defaultText(name, &found);
-        if (!found || !writeText(path(name), content.toStdString())) return fail(QStringLiteral("%1 could not be written to %2").arg(name, dir_));
-    }
+    std::vector<NamedText> files;
+    for (const QString& name : fileNames()) files.push_back({name, defaultText(name).toStdString()});
+    if (!put(files, dir_)) return false;
     const bool ok = load();
     rewatch();
     return ok;

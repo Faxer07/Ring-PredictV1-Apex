@@ -10,6 +10,10 @@
 
 #include "DataModels.h"
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
 using namespace rp;
 
 static std::string readFile(const QString& path) {
@@ -179,6 +183,7 @@ private slots:
         QTest::newRow("more games than were ever played") << m << "[{\"map\": \"TEST MAP\", \"ring\": 2, \"poi\": \"Alpha\", \"probability\": 0.1, \"sampleSize\": 4022000000000}]" << "" << "zoneStats.json" << "sampleSize";
         QTest::newRow("other pictures are not a list") << mapWith("\"otherMatchImages\": \"a2.png\"") << "[]" << "" << "maps.json" << "otherMatchImages";
         QTest::newRow("one of the other pictures has no name") << mapWith("\"otherMatchImages\": [\"a2.png\", \"\"]") << "[]" << "" << "maps.json" << "otherMatchImages";
+        QTest::newRow("accuracy for a ring and a half") << mapWith("\"accuracy\": [{\"ring\": 2.7, \"top1\": 0.5, \"top3\": 0.9}]") << "[]" << "" << "maps.json" << "\"ring\" must be 2, 3 or 4";
         QTest::newRow("placeholder mark is not true or false") << mapWith("\"placeholderGeometry\": \"yes\"") << "[]" << "" << "maps.json" << "placeholderGeometry";
 
         // sizes that cannot be a map's or a ring's in meters: with these the odds took minutes, or all the memory there was
@@ -393,6 +398,77 @@ private slots:
         QVERIFY(!store.importFiles({from.filePath("notes.json")}));
         QVERIFY2(store.lastError().contains("notes.json"), qPrintable(store.lastError()));
     }
+    // A slip of the pen in a file with a name of its own: the reason is the slip, not that the file is a stranger
+    void aBrokenFileUnderAnotherNameIsCalledBroken() {
+        QTemporaryDir dir, from;
+        DataStore store(dir.path());
+        QVERIFY(store.load());
+        writeFile(from.filePath("my-maps.json"), "[{\"name\": \"KINGS CANYON\",\n \"pois\": [}]");
+        QVERIFY(!store.importFiles({from.filePath("my-maps.json")}));
+        QVERIFY2(store.lastError().startsWith("my-maps.json: not valid JSON"), qPrintable(store.lastError()));
+        QVERIFY2(store.lastError().contains("line 2"), qPrintable(store.lastError()));
+    }
+    // Several files go in together or not at all, so that "Nothing was imported" is true. Here a folder has the name of
+    // the second one.
+    void anImportThatFailsHalfwayLeavesEveryFileAsItWas() {
+        QTemporaryDir dir, from;
+        DataStore store(dir.path());
+        QVERIFY(store.load());
+        const std::string maps = readFile(dir.filePath("maps.json")), games = readFile(dir.filePath("recordedGames.json"));
+        QVERIFY(QFile::remove(dir.filePath("zoneStats.json")));
+        QVERIFY(QDir(dir.path()).mkpath("zoneStats.json/in the way"));
+        writeFile(from.filePath("maps.json"), kMaps);
+        writeFile(from.filePath("zoneStats.json"), kStats);
+        writeFile(from.filePath("recordedGames.json"), "[]");
+        QVERIFY(!store.importFiles({from.filePath("maps.json"), from.filePath("zoneStats.json"), from.filePath("recordedGames.json")}));
+        QVERIFY2(store.lastError().startsWith("zoneStats.json could not be written"), qPrintable(store.lastError()));
+        QVERIFY(readFile(dir.filePath("maps.json")) == maps);
+        QVERIFY(readFile(dir.filePath("recordedGames.json")) == games);
+        QCOMPARE(QDir(dir.path()).entryList(QDir::Files).size(), 3);         // the two and the note: nothing half written is left behind
+    }
+    void anExportThatFailsHalfwayLeavesTheFolderAsItWas() {
+        QTemporaryDir dir, to;
+        DataStore store(dir.path());
+        QVERIFY(store.load());
+        writeFile(to.filePath("maps.json"), "somebody else's");
+        QVERIFY(QDir(to.path()).mkpath("recordedGames.json/in the way"));
+        QVERIFY(!store.exportTo(to.path()));
+        QVERIFY2(store.lastError().startsWith("recordedGames.json could not be written"), qPrintable(store.lastError()));
+        QCOMPARE(readFile(to.filePath("maps.json")), std::string("somebody else's"));
+        QCOMPARE(QDir(to.path()).entryList(QDir::Files), QStringList{"maps.json"});
+    }
+    void aResetThatFailsHalfwayLeavesEveryFileAsItWas() {
+        QTemporaryDir dir;
+        DataStore store(dir.path());
+        QVERIFY(store.load());
+        writeFile(dir.filePath("maps.json"), kMaps);
+        QVERIFY(QFile::remove(dir.filePath("zoneStats.json")));
+        QVERIFY(QDir(dir.path()).mkpath("zoneStats.json/in the way"));
+        QVERIFY(!store.resetToDefaults());
+        QCOMPARE(readFile(dir.filePath("maps.json")), std::string(kMaps));
+    }
+#ifdef Q_OS_WIN
+    // A program that keeps a file open can stop it from being replaced, which only shows when that is tried
+    void aFileHeldOpenElsewhereLeavesTheOthersAsTheyWere() {
+        QTemporaryDir dir, from;
+        DataStore store(dir.path());
+        QVERIFY(store.load());
+        const std::string maps = readFile(dir.filePath("maps.json"));
+        writeFile(from.filePath("maps.json"), kMaps);
+        writeFile(from.filePath("zoneStats.json"), kStats);
+        writeFile(from.filePath("recordedGames.json"), "[]");
+        const QString stats = QDir::toNativeSeparators(dir.filePath("zoneStats.json"));
+        const HANDLE held = CreateFileW(reinterpret_cast<const wchar_t*>(stats.utf16()), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        QVERIFY(held != INVALID_HANDLE_VALUE);
+        const bool imported = store.importFiles({from.filePath("maps.json"), from.filePath("zoneStats.json"), from.filePath("recordedGames.json")});
+        CloseHandle(held);
+        QVERIFY(!imported);
+        QVERIFY2(store.lastError().startsWith("zoneStats.json could not be written"), qPrintable(store.lastError()));
+        QVERIFY(readFile(dir.filePath("maps.json")) == maps);
+        QVERIFY(store.load());                                               // and the three still fit together
+        QCOMPARE(store.data()->maps.size(), size_t(5));
+    }
+#endif
     void exportCopiesTheThreeFiles() {
         QTemporaryDir dir, to;
         DataStore store(dir.path());
