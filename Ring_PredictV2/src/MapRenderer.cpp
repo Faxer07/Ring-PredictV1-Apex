@@ -389,7 +389,7 @@ void MapRenderer::paintEvent(QPaintEvent*) {
     QColor sea(QString::fromStdString(m->background));
     c.fillRect(rect(), sea.isValid() ? sea : QColor(0x14, 0x14, 0x14));
     const QList<QImage>* art = picturesShown_ ? &pictures_->art(*m) : nullptr;
-    if (art && !art->isEmpty() && m->sizeMeters > 0) {
+    if (art && !art->isEmpty()) {
         // the smallest copy that still has a pixel for every pixel of the screen
         const double across = m->sizeMeters * k * devicePixelRatioF();
         qsizetype level = 0;

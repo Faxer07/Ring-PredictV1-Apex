@@ -4,6 +4,7 @@
 #include <QAbstractButton>
 #include <QApplication>
 #include <QLabel>
+#include <QPointer>
 
 #include "AppWindow.h"
 #include "Crowded.h"
@@ -150,6 +151,34 @@ private slots:
         QVERIFY(withText<QAbstractButton>(m.window->navigationBar(), "Maps")->isChecked());
         QTest::keyClick(m.window.get(), Qt::Key_Escape);                 // Escape goes back to the list
         QCOMPARE(m.window->currentPage(), AppWindow::Maps);
+        for (AppWindow::Page page : {AppWindow::Home, AppWindow::Settings}) {        // there is nothing to go back to from these
+            m.window->showPage(page);
+            QTest::keyClick(m.window.get(), Qt::Key_Escape);
+            QCOMPARE(m.window->currentPage(), page);
+        }
+    }
+
+    void aPagePutInPlaceOfTheOpenOneIsShown() {
+        Main m = main();
+        QPointer<QWidget> first = new QWidget;
+        QWidget* second = new QWidget;
+        m.window->setPage(AppWindow::Maps, first);
+        m.window->showPage(AppWindow::Maps);
+        QVERIFY(first->isVisible());
+        m.window->setPage(AppWindow::Maps, second);
+        QCOMPARE(m.window->currentPage(), AppWindow::Maps);
+        QVERIFY(second->isVisible());
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(first.isNull());                                         // and the old one does not stay behind
+    }
+
+    void closingIsToldBeforeTheWindowGoes() {
+        Main m = main();
+        bool there = false;
+        connect(m.window.get(), &AppWindow::closing, this, [&] { there = m.window->isVisible(); });
+        QVERIFY(m.window->close());
+        QVERIFY(there);
+        QVERIFY(!m.window->isVisible());
     }
 
     void uploadAsksForAPictureFromAnyPage() {
@@ -176,6 +205,8 @@ private slots:
         QCOMPARE(icon.pixelColor(16, 16), QColor("#000000"));
         QCOMPARE(icon.pixelColor(30, 16), QColor("#FF0000"));
         QVERIFY(m.window->minimumWidth() <= 800);
+        m.window->resize(200, 200);                                      // no smaller than its pages can be read
+        QCOMPARE(m.window->size(), QSize(760, 560));
         QCOMPARE(m.window->sizeHint(), QSize(1440, 940));                // the Home page shows all of itself in it: see tst_home
     }
 

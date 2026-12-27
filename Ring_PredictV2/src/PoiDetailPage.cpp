@@ -22,7 +22,7 @@ namespace {
 const int kWideFrom = 1040, kSmallestPicture = 340;
 const int kMargin = 24, kGap = 16;
 const int kBetween = 28;                                     // from the map to the figures
-const int kColumn = 760, kConsole = 900, kLeastConsole = 440;
+const int kColumn = 760, kConsole = 900;
 const int kPart = 300;                                       // two cards, or two halves of one, stand side by side from this width on
 
 // A numbered spot: its badge, "43% — ENERGY BANK", and how far from the middle of the ring it is
@@ -69,7 +69,6 @@ void addFigure(Card* card, const PoiCopy::Figure& f) {
 QWidget* inHalves(const QList<QWidget*>& parts, int across, int down) {
     QWidget* w = new QWidget;
     ColumnsLayout* columns = new ColumnsLayout(w, kPart, across, down);
-    columns->setMostColumns(2);
     for (QWidget* part : parts) columns->addWidget(part);
     return w;
 }
@@ -246,7 +245,7 @@ void PoiDetailPage::fit() {
     const int header = kMargin + std::max(title_->heightForWidth(inner - 180), 40) + 18;
     int side = 0;
     if (hasPicture_ && width() >= kWideFrom) {
-        const int most = std::min(int(width() * .42), inner - kBetween - kLeastConsole);
+        const int most = int(width() * .42);
         side = most;
         for (int pass = 0; pass < 3 && side > 0; pass++) {
             int around = header + kMargin;

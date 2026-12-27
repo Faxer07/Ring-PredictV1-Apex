@@ -6,7 +6,6 @@
 #include <QCloseEvent>
 #include <QCoreApplication>
 #include <QHBoxLayout>
-#include <QIcon>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QPainter>
@@ -48,7 +47,6 @@ protected:
 
 AppWindow::AppWindow(GameState* state, MapPictures* pictures, QWidget* parent) : QWidget(parent) {
     setWindowTitle(QStringLiteral("Ring Predictor V2"));
-    setWindowIcon(Theme::appIcon());                   // the logo: the same picture as the program's icon file
     setMinimumSize(kLeast);
 
     NavigationBar* bar = new NavigationBar;

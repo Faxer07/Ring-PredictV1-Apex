@@ -210,6 +210,15 @@ private slots:
         QCOMPARE(empty.colors().accent, QColor("#FF0000"));
     }
 
+    // A color that does not exist is told once, and the rule that uses it still does the rest of its work
+    void aColorTheThemeDoesNotHaveIsTold() {
+        const Theme theme(QStringLiteral("/* @banana: #FFFFFF; */ QMenu { color: @apple; padding: 4px; }"));
+        const QString told = theme.problems().join(' ');
+        QCOMPARE(told.count("@banana"), 1);
+        QCOMPARE(told.count("@apple"), 1);
+        QCOMPARE(theme.styleSheet(), QString("QMenu { color: #ffffff; padding: 4px; }"));
+    }
+
     // A theme file that would make text unreadable is reported, so the app can say so
     void aThemeFileWithUnreadableTextIsReported() {
         const Theme theme(QStringLiteral("/* @text-secondary: #333333; */"));

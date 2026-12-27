@@ -24,6 +24,23 @@ std::string readText(const QString& path) {
 }
 bool reddish(const QColor& c) { return c.red() > 180 && c.green() < 90 && c.blue() < 90; }
 bool whitish(const QColor& c) { return c.red() > 190 && c.green() > 190 && c.blue() > 190; }
+int countIn(const QImage& shot, const QRect& part, bool (*is)(const QColor&)) {
+    int n = 0;
+    for (int y = part.top(); y <= part.bottom(); y++) for (int x = part.left(); x <= part.right(); x++) n += is(shot.pixelColor(x, y));
+    return n;
+}
+// A key that is held down goes on and on
+void hold(QWidget* w, Qt::Key key, int times) {
+    for (int i = 0; i < times; i++) {
+        QKeyEvent again(QEvent::KeyPress, key, Qt::NoModifier, QString(), true);
+        QApplication::sendEvent(w, &again);
+    }
+}
+bool wheel(QWidget* w, int notches) {                                    // true when the widget kept it for itself
+    QWheelEvent e(QPointF(300, 300), w->mapToGlobal(QPointF(300, 300)), QPoint(), QPoint(0, 120 * notches), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(w, &e);
+    return e.isAccepted();
+}
 
 } // namespace
 
@@ -211,10 +228,44 @@ private slots:
         QVERIFY(p.state->canUndo());
     }
 
+    // The first tap zooms in, so the second one of a double click lands on another part of the map
+    void aDoubleClickIsOneTap() {
+        Panel p = panel();
+        const QPoint spot(200, 380);
+        const Point where = p.map->toMap(spot);
+        QTest::mouseClick(p.map.get(), Qt::LeftButton, Qt::NoModifier, spot);
+        QTest::mouseDClick(p.map.get(), Qt::LeftButton, Qt::NoModifier, spot);       // the second press only,
+        QTest::mouseRelease(p.map.get(), Qt::LeftButton, Qt::NoModifier, spot);      // over a map that is zoomed in by now
+        QVERIFY(std::abs(p.state->ring(2)->x - where.x) < 1e-6 && std::abs(p.state->ring(2)->y - where.y) < 1e-6);
+        p.state->undo();
+        QVERIFY(!p.state->hasPlacedRings());                             // one step
+    }
+
     void aRightClickPlacesNothing() {
         Panel p = panel();
         QTest::mouseClick(p.map.get(), Qt::RightButton, Qt::NoModifier, QPoint(200, 380));
         QVERIFY(!p.state->hasPlacedRings());
+        p.map->setZoomedIn(true);                                        // nor does it drag the ring
+        QTest::mousePress(p.map.get(), Qt::RightButton, Qt::NoModifier, QPoint(300, 300));
+        QMouseEvent over(QEvent::MouseMove, QPointF(360, 300), p.map->mapToGlobal(QPointF(360, 300)), Qt::NoButton, Qt::RightButton, Qt::NoModifier);
+        QApplication::sendEvent(p.map.get(), &over);
+        QTest::mouseRelease(p.map.get(), Qt::RightButton, Qt::NoModifier, QPoint(360, 300));
+        QVERIFY(!p.state->hasPlacedRings());
+    }
+
+    void thePointerShowsWhatThePanelDoes() {
+        Panel p = panel();
+        QCOMPARE(p.map->cursor().shape(), Qt::CrossCursor);              // a tap puts the ring there
+        p.map->setZoomedIn(true);
+        QCOMPARE(p.map->cursor().shape(), Qt::OpenHandCursor);           // the map can be pulled
+        QTest::mousePress(p.map.get(), Qt::LeftButton, Qt::NoModifier, QPoint(300, 300));
+        QCOMPARE(p.map->cursor().shape(), Qt::OpenHandCursor);           // it may still be a tap
+        QTest::mouseMove(p.map.get(), QPoint(330, 300));
+        QCOMPARE(p.map->cursor().shape(), Qt::ClosedHandCursor);
+        QTest::mouseRelease(p.map.get(), Qt::LeftButton, Qt::NoModifier, QPoint(330, 300));
+        QCOMPARE(p.map->cursor().shape(), Qt::OpenHandCursor);
+        p.map->setZoomedIn(false);
+        QCOMPARE(p.map->cursor().shape(), Qt::CrossCursor);
     }
 
     void zoomedOutATapElsewhereMovesTheRing() {
@@ -276,6 +327,30 @@ private slots:
         QVERIFY(p.map->isZoomedIn());
     }
 
+    // The odds are worked out again for every position, so the panel keeps to one position per frame. The one the
+    // pointer let go at counts all the same.
+    void theRingEndsWhereThePointerLetGo() {
+        const std::string maps = R"([{"name": "M", "pullCenter": {"x": 1000, "y": 1000}, "exampleRing": {"x": 900, "y": 900}, "pois": []}])";
+        GameState state(std::make_shared<const DataSet>(parseDataSet(maps, "[]", "")));     // no games: moving the ring takes no time
+        MapPictures pictures;
+        MapRenderer map(&state, &pictures);
+        map.setAnimated(false);
+        map.resize(600, 600);
+        map.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&map));
+        state.placeRing(2, 1000, 1000);
+        map.setZoomedIn(true);
+        const double perPixel = map.view().span / 600;
+        QTest::mousePress(&map, Qt::LeftButton, Qt::NoModifier, QPoint(300, 300));
+        for (int x = 310; x <= 400; x++) {                               // faster than any screen
+            QMouseEvent e(QEvent::MouseMove, QPointF(x, 300), map.mapToGlobal(QPointF(x, 300)), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(&map, &e);
+        }
+        QMouseEvent e(QEvent::MouseButtonRelease, QPointF(400, 300), map.mapToGlobal(QPointF(400, 300)), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(&map, &e);
+        QVERIFY2(std::abs(state.ring(2)->x - (1000 - 100 * perPixel)) < 1e-6, qPrintable(QString::number((1000 - state.ring(2)->x) / perPixel)));
+    }
+
     void theExampleRingCanBeDraggedIntoPlace() {
         Panel p = panel();
         const MapInfo& m = *p.state->map();
@@ -305,7 +380,21 @@ private slots:
         p.state->placeRing(4, 1000, 1000);
         QTest::keyClick(p.map.get(), Qt::Key_Right);
         QCOMPARE(p.state->ring(4)->x, 1002.0);
-        // a run of arrow keys is one step back
+        p.state->undo();
+        QCOMPARE(p.state->ring(4)->x, 1000.0);
+    }
+
+    void aRunOfArrowKeysIsOneStepBack() {
+        Panel p = panel();
+        p.state->setStage(4);
+        p.state->placeRing(4, 1000, 1000);
+        for (int i = 0; i < 4; i++) QTest::keyClick(p.map.get(), Qt::Key_Right);
+        QCOMPARE(p.state->ring(4)->x, 1008.0);
+        QTest::qWait(1000);                                              // after a pause a new run begins
+        for (int i = 0; i < 2; i++) QTest::keyClick(p.map.get(), Qt::Key_Right);
+        QCOMPARE(p.state->ring(4)->x, 1012.0);
+        p.state->undo();
+        QCOMPARE(p.state->ring(4)->x, 1008.0);
         p.state->undo();
         QCOMPARE(p.state->ring(4)->x, 1000.0);
     }
@@ -318,6 +407,10 @@ private slots:
         QVERIFY(p.map->isZoomedIn());
         QTest::keyClick(p.map.get(), Qt::Key_Space);
         QVERIFY(!p.map->isZoomedIn());
+        QTest::keyPress(p.map.get(), Qt::Key_Return);                    // held, it is one press, and not in and out and in
+        hold(p.map.get(), Qt::Key_Return, 3);
+        QTest::keyRelease(p.map.get(), Qt::Key_Return);
+        QVERIFY(p.map->isZoomedIn());
     }
 
     void enterPlacesARingWhenThereIsNone() {
@@ -345,13 +438,14 @@ private slots:
         Panel p = panel();
         p.state->placeRing(2, 1000, 1000);
         p.map->setZoomedIn(false);
-        auto wheel = [&](int notches) {
-            QWheelEvent e(QPointF(300, 300), p.map->mapToGlobal(QPointF(300, 300)), QPoint(), QPoint(0, 120 * notches), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
-            QApplication::sendEvent(p.map.get(), &e);
-        };
-        wheel(1);
+        QVERIFY(!wheel(p.map.get(), -1));                                // there is nothing further out: the page may scroll
+        QVERIFY(wheel(p.map.get(), 1));
         QVERIFY(p.map->isZoomedIn());
-        wheel(-1);
+        QVERIFY(!wheel(p.map.get(), 1));
+        QVERIFY(wheel(p.map.get(), -1));
+        QVERIFY(!p.map->isZoomedIn());
+        p.map->setWheelZooms(false);                                     // on a page that scrolls, the wheel is the page's
+        QVERIFY(!wheel(p.map.get(), 1));
         QVERIFY(!p.map->isZoomedIn());
     }
 
@@ -374,6 +468,62 @@ private slots:
         QCOMPARE(p.map->view().span, data_->maps[3].viewSpan);
         p.state->newGame();
         QVERIFY(!p.map->isZoomedIn());
+        p.map->setZoomedIn(true);                                        // on the example ring, before any of your own
+        p.state->setMap(1);
+        QVERIFY(!p.map->isZoomedIn());
+        QCOMPARE(p.map->view().span, data_->maps[1].viewSpan);
+    }
+
+    void theViewGlidesToTheRingAndBack() {
+        Panel p = panel();
+        p.state->placeRing(2, 1700, 1500);
+        p.map->setZoomedIn(false);
+        p.map->setAnimated(true);
+        const double whole = p.map->view().span;
+        p.map->setZoomedIn(true);
+        QCOMPARE(p.map->view().span, whole);                             // it starts from where it is
+        double last = whole;
+        QElapsedTimer clock;
+        for (clock.start(); clock.elapsed() < 3000 && p.map->view().x != 1700; QTest::qWait(10)) {
+            QVERIFY(p.map->view().span <= last);
+            last = p.map->view().span;
+            const QPointF ring = p.map->toWidget(1700, 1500);            // and the ring never leaves the panel on the way
+            QVERIFY(ring.x() > 0 && ring.x() < 600 && ring.y() > 0 && ring.y() < 600);
+        }
+        QCOMPARE(p.map->view().x, 1700.0);
+        QVERIFY(last < whole && last > p.map->view().span);              // it was seen on the way
+
+        p.map->setZoomedIn(false);                                       // a press on the way back meets the whole map
+        QTest::qWait(60);
+        QVERIFY(p.map->view().span < whole);
+        QTest::mousePress(p.map.get(), Qt::LeftButton, Qt::NoModifier, QPoint(200, 380));
+        QCOMPARE(p.map->view().span, whole);
+        const Point where = p.map->toMap(QPointF(200, 380));
+        QTest::mouseRelease(p.map.get(), Qt::LeftButton, Qt::NoModifier, QPoint(200, 380));
+        QVERIFY(std::abs(p.state->ring(2)->x - where.x) < 1e-6);
+    }
+
+    void aFrameFlashesToShowWhereToTap() {
+        Panel p = panel();
+        const auto edge = [&] { return p.map->grab(QRect(0, 0, 4, 600)).toImage().pixelColor(1, 300); };
+        QVERIFY(!reddish(edge()));
+        p.map->pulse();                                                  // not where animations are switched off
+        QVERIFY(!reddish(edge()));
+        p.map->setAnimated(true);
+        p.map->pulse();
+        QVERIFY(reddish(edge()));
+        QTRY_VERIFY(!reddish(edge()));
+    }
+
+    void thePanelShowsWhereTheKeyboardIs() {
+        Panel p = panel();
+        p.map->activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(p.map.get()));
+        const auto edge = [&] { return p.map->grab(QRect(0, 0, 4, 600)).toImage().pixelColor(0, 300); };
+        QVERIFY(!whitish(edge()));
+        QTest::keyClick(p.map.get(), Qt::Key_Tab);                       // back to the same one, there is no other
+        QVERIFY(p.map->hasFocus());
+        QVERIFY(whitish(edge()));
     }
 
     void aNewGameShowsTheWholeMap() {
@@ -460,6 +610,94 @@ private slots:
             QVERIFY2(space >= wordSpace + 4, qPrintable(QStringLiteral("%1 m apart: %2 pixels between the names, %3 between the words").arg(meters).arg(space).arg(wordSpace)));
         }
         QVERIFY(side >= 5);                                              // it was really tried
+    }
+
+    // The app lays buttons on the panel. A name goes elsewhere, or is left out, rather than under one.
+    void noNameIsWrittenUnderAButton() {
+        Panel p = panel();
+        p.map->setPicturesShown(false);
+        const Poi& poi = p.state->map()->pois[size_t(p.state->map()->poiIndex("Resort"))];
+        const QPoint middle = at(*p.map, poi.x, poi.y);
+        const QRect under(middle - QPoint(45, 14), QSize(90, 28));
+        const int before = countIn(p.map->grab().toImage(), under, whitish);
+        QVERIFY2(before > 40, qPrintable(QString::number(before)));
+        p.map->setCoveredAreas({under});
+        QCOMPARE(countIn(p.map->grab().toImage(), under, whitish), 0);
+    }
+
+    // The map comes in several sizes. Drawn from one that is far too large it shimmers, from one too small it is a blur.
+    void thePictureIsTakenInTheSizeThatFits() {
+        QTemporaryDir dir;
+        QImage squares(2048, 2048, QImage::Format_RGB32);                // each pixel black or white, like a chess board
+        for (int y = 0; y < 2048; y++) for (int x = 0; x < 2048; x++) squares.setPixel(x, y, (x + y) % 2 ? 0xffffffff : 0xff000000);
+        QVERIFY(squares.save(dir.filePath("squares.png")));
+        const std::string maps = R"([{"name": "M", "image": "squares.png", "sizeMeters": 2048, "pullCenter": {"x": 300, "y": 300}, "exampleRing": {"x": 1000, "y": 1000}, "pois": []}])";
+        const auto range = [&](bool close) {                             // from the darkest to the lightest inside the ring
+            GameState state(std::make_shared<const DataSet>(parseDataSet(maps, "[]", "")));
+            MapPictures pictures(dir.path());
+            MapRenderer map(&state, &pictures);
+            map.setAnimated(false);
+            map.resize(600, 600);
+            map.setZoomedIn(close);
+            const QImage shot = map.grab().toImage();
+            const QPoint middle = map.toWidget(1000, 1000).toPoint();
+            int least = 255, most = 0;
+            for (int y = 12; y < 32; y++) for (int x = 12; x < 32; x++) {
+                const int light = shot.pixelColor(middle + QPoint(x, y)).lightness();
+                least = std::min(least, light);
+                most = std::max(most, light);
+            }
+            return most - least;
+        };
+        const int whole = range(false), closeUp = range(true);
+        QVERIFY2(whole < 60, qPrintable(QString::number(whole)));        // an even gray, no flicker of single pixels
+        QVERIFY2(closeUp > 200, qPrintable(QString::number(closeUp)));   // every pixel of the picture shows
+    }
+
+    void whatLiesOutsideTheRingStepsBack() {
+        Panel p = panel();
+        p.map->setPicturesShown(false);
+        p.state->placeRing(2, 1000, 300);                                // no game ended there, so there is no red to tell apart
+        p.map->setZoomedIn(true);
+        const QImage shot = p.map->grab().toImage();
+        const double r = p.state->map()->ringRadii[1];
+        QList<int> inside, outside;
+        for (double a = 0; a < 6.28; a += .05) {
+            const QPoint in = at(*p.map, 1000 + (r - 22) * std::cos(a), 300 + (r - 22) * std::sin(a)), out = at(*p.map, 1000 + (r + 18) * std::cos(a), 300 + (r + 18) * std::sin(a));
+            inside << shot.pixelColor(in).lightness();
+            outside << shot.pixelColor(out).lightness();
+        }
+        std::sort(inside.begin(), inside.end());
+        std::sort(outside.begin(), outside.end());
+        const int within = inside[inside.size() / 2], beyond = outside[outside.size() / 2];
+        QVERIFY2(beyond < within * .8, qPrintable(QString("%1 inside, %2 outside").arg(within).arg(beyond)));
+    }
+
+    // The outline of the odds is drawn round, and a round line goes a little past the cells it is made of
+    void theOddsStopWhereTheRingCanNoLongerClose() {
+        Panel p = panel(1200);
+        p.map->setPicturesShown(false);
+        p.state->setMap(3);
+        p.state->placeRing(2, 657, 814);
+        p.map->setZoomedIn(true);
+        const Prediction& odds = p.state->prediction();
+        QVERIFY(odds.hasOdds());
+        const QImage shot = p.map->grab().toImage();
+        const double reach = odds.limit + stageTuning(2).tap * .8;
+        int past = 0, reached = 0;
+        for (double a = 0; a < 6.283; a += .002) for (double off : {-3.0, 2.0, 3.0, 4.0}) {
+            const Point m{657 + (reach + off) * std::cos(a), 814 + (reach + off) * std::sin(a)};
+            const bool onSpot = std::any_of(odds.spots.begin(), odds.spots.end(), [&](const Spot& s) {     // a spot is red too, and drawn whole
+                const double d = std::hypot(m.x - s.x, m.y - s.y);
+                return std::abs(d - stageTuning(2).spot) < 4 || d < 14;
+            });
+            if (onSpot) continue;
+            const QColor c = shot.pixelColor(at(*p.map, m.x, m.y));
+            const bool red = c.red() > c.green() + 60 && c.red() > c.blue() + 60;
+            (off < 0 ? reached : past) += red;
+        }
+        QVERIFY2(reached > 50, qPrintable(QString::number(reached)));    // they do go that far
+        QVERIFY2(past == 0, qPrintable(QString::number(past)));
     }
 
     void theRingIsWhiteAndTheSpotBadgesAreRed() {
@@ -612,9 +850,9 @@ private slots:
 
     void theMapSaysWhatItIsToAScreenReader() {
         Panel p = panel();
-        QVERIFY(p.map->accessibleName().contains("E-DISTRICT"));
+        QVERIFY2(p.map->accessibleName().startsWith("E-DISTRICT map. Example ring "), qPrintable(p.map->accessibleName()));
         p.state->placeRing(2, 1000, 1000);
-        QVERIFY(p.map->accessibleName().contains("RING 2", Qt::CaseInsensitive));
+        QVERIFY2(p.map->accessibleName().startsWith("E-DISTRICT map. Ring 2 "), qPrintable(p.map->accessibleName()));
         QVERIFY(!p.map->accessibleDescription().isEmpty());
         QCOMPARE(p.map->focusPolicy(), Qt::StrongFocus);
     }

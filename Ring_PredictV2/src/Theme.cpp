@@ -222,14 +222,9 @@ void Theme::install(QApplication& app, const Theme& theme) {
     p.setColor(QPalette::Base, c.background);
     p.setColor(QPalette::AlternateBase, c.surface);
     p.setColor(QPalette::Button, c.raised);
-    p.setColor(QPalette::ToolTipBase, c.raised);
-    for (QPalette::ColorRole role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText, QPalette::ToolTipText, QPalette::BrightText}) p.setColor(role, c.text);
-    p.setColor(QPalette::PlaceholderText, c.textSecondary);
+    for (QPalette::ColorRole role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText}) p.setColor(role, c.text);
     p.setColor(QPalette::Highlight, c.accentFill);
     p.setColor(QPalette::HighlightedText, c.onAccent);
-    p.setColor(QPalette::Link, c.text);
-    p.setColor(QPalette::LinkVisited, c.text);
-    for (QPalette::ColorRole role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText}) p.setColor(QPalette::Disabled, role, c.textSecondary);
     app.setPalette(p);
     app.setFont(font(15));
     app.setStyleSheet(theme.styleSheet());

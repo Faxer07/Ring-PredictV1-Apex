@@ -208,7 +208,8 @@ was there before.
 **When no map is found**, the page and the overlay say `No map detected — open the map and try again.` and
 your rings stay as they were. The Home page then shows what the screen looked like to the app, so you can see
 whether the map was in the picture; `SAVE PICTURE` keeps it for a problem report. If the picture came out
-black, the card names the display mode to set in the game.
+black, the card names the display mode to set in the game. If the app's own windows covered a tenth of the screen
+or more, it also says to move them off the map.
 
 **When the app's own window is in front of the game's map**, that part of the picture is left out and the rest
 is read. The page and the overlay say that part of the map was hidden, and the ring's confidence is then
@@ -316,7 +317,8 @@ geometry and is marked `placeholder geometry`.
 
 A saved edit is picked up within a second. A file that is broken by an edit is refused with the file, the
 entry and the reason, and the last good data stays in use. `Import Data...` copies chosen files in,
-`Export Data...` copies the current ones out, `Reset Data to Defaults` restores the built-in ones.
+`Export Data...` copies the current ones out, `Reset Data to Defaults` restores the built-in ones. If one of the
+files cannot be written, the others stay as they were.
 
 ## Defaults
 
@@ -336,7 +338,7 @@ entry and the reason, and the last good data stays in use. `Import Data...` copi
 ## Acceptance criteria
 
 How each criterion of the build specification is covered. "Tests" are the automated tests in `tests/`: 22
-programs with 743 test cases that run without a display, on Linux and on Windows, and two that need the desktop
+programs with 786 test cases that run without a display, on Linux and on Windows, and two that need the desktop
 of a Windows machine. Of those, `tst_desktop` captures it and `tst_desktopapp` runs the whole app beside a
 stand-in for the game, at 100% and at 150% scaling. "Windows" marks what only the game and a PC for playing can show
 (see [Limits](#limits)); the manual checklist covers it.
