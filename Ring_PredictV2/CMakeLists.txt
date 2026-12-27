@@ -137,14 +137,15 @@ if(WIN32)
   endif()
   set(rp_dll_list "${CMAKE_BINARY_DIR}/runtime-dlls-$<CONFIG>.txt")
   file(GENERATE OUTPUT "${rp_dll_list}" CONTENT "$<JOIN:$<TARGET_RUNTIME_DLLS:Ring_PredictV2>,\n>\n")
-  set(rp_deploy "${CMAKE_COMMAND}" "-DRP_WINDEPLOYQT=${RP_WINDEPLOYQT}" "-DRP_DLL_LIST=${rp_dll_list}")
+  # Visual Studio's runtime libraries are on the PC that builds, and are installed above
+  set(rp_deploy "${CMAKE_COMMAND}" "-DRP_WINDEPLOYQT=${RP_WINDEPLOYQT}" "-DRP_DLL_LIST=${rp_dll_list}" "-DRP_HAS_RUNTIME=$<BOOL:${MSVC}>")
   if(RP_DEPLOY)
     add_custom_command(TARGET Ring_PredictV2 POST_BUILD
       COMMAND ${rp_deploy} "-DRP_EXE=$<TARGET_FILE:Ring_PredictV2>" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/DeployWindows.cmake"
       COMMENT "Copying the Qt and OpenCV libraries beside the program"
       VERBATIM)
   endif()
-  install(CODE "execute_process(COMMAND \"${CMAKE_COMMAND}\" \"-DRP_WINDEPLOYQT=${RP_WINDEPLOYQT}\" \"-DRP_DLL_LIST=${rp_dll_list}\"
+  install(CODE "execute_process(COMMAND \"${CMAKE_COMMAND}\" \"-DRP_WINDEPLOYQT=${RP_WINDEPLOYQT}\" \"-DRP_DLL_LIST=${rp_dll_list}\" \"-DRP_HAS_RUNTIME=$<BOOL:${MSVC}>\"
     \"-DRP_EXE=\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/$<TARGET_FILE_NAME:Ring_PredictV2>\"
     -P \"${CMAKE_CURRENT_SOURCE_DIR}/cmake/DeployWindows.cmake\")")
 endif()

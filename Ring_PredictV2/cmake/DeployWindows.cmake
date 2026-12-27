@@ -2,7 +2,9 @@
 # plugins. The Windows build runs this after linking, and `cmake --install` runs it again for the installed copy:
 #
 #   cmake -DRP_EXE=<Ring_PredictV2.exe> -DRP_DLL_LIST=<file with one .dll path a line> -DRP_WINDEPLOYQT=<windeployqt.exe>
-#         -P cmake/DeployWindows.cmake
+#         [-DRP_HAS_RUNTIME=ON] -P cmake/DeployWindows.cmake
+#
+# With RP_HAS_RUNTIME the compiler's runtime libraries are there already or come by another way.
 #
 # Nothing in here stops a build. A step that cannot be done says so, and says what to do by hand instead.
 if(NOT RP_EXE OR NOT EXISTS "${RP_EXE}")
@@ -25,9 +27,21 @@ foreach(rp_dll IN LISTS rp_dlls)
   endif()
 endforeach()
 
-# Qt's libraries and plugins
+# Qt's libraries and plugins, without what this program has no use for: translations, and the large libraries for
+# drawing with OpenGL and Direct3D. What can be left out differs from one Qt to the next, so its tool is asked.
 if(RP_WINDEPLOYQT AND EXISTS "${RP_WINDEPLOYQT}")
-  execute_process(COMMAND "${RP_WINDEPLOYQT}" --no-translations "${RP_EXE}"
+  set(rp_leave_out --no-translations --no-opengl-sw --no-system-d3d-compiler --no-system-dxc-compiler)
+  if(RP_HAS_RUNTIME)
+    list(APPEND rp_leave_out --no-compiler-runtime)
+  endif()
+  execute_process(COMMAND "${RP_WINDEPLOYQT}" --help OUTPUT_VARIABLE rp_help ERROR_VARIABLE rp_help)
+  set(rp_options "")
+  foreach(rp_option IN LISTS rp_leave_out)
+    if("${rp_help} " MATCHES "${rp_option}[^a-z0-9-]")
+      list(APPEND rp_options "${rp_option}")
+    endif()
+  endforeach()
+  execute_process(COMMAND "${RP_WINDEPLOYQT}" ${rp_options} "${RP_EXE}"
     RESULT_VARIABLE rp_failed OUTPUT_VARIABLE rp_said ERROR_VARIABLE rp_said)
   if(rp_failed)
     message(WARNING "Ring_PredictV2: windeployqt did not finish (${rp_failed}).\n${rp_said}\n"
