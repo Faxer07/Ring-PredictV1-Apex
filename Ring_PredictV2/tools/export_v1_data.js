@@ -28,6 +28,8 @@ const TESTED = {
 };
 // Ring sizes also seen in screenshots (game units), and notes shown under the accuracy figures
 const ALSO = { 'Broken Moon': [[28500, 13000, 8000, 4000, 2000]] };
+// More pictures to compare screenshots with, for maps the game has redrawn since V1's picture was made
+const REDRAWN = { "World's Edge": ['match-worlds-edge-2.webp'] };
 const NOTES = { 'Broken Moon': 'Those games used the older, bigger rings.' };
 
 const round = (v, digits) => +v.toFixed(digits);
@@ -74,6 +76,7 @@ for (const m of MAPS) {
     name,
     image: `map-${fileId(m.name)}.webp`,
     matchImage: `match-${fileId(m.name)}.webp`,
+    ...(REDRAWN[m.name] ? { otherMatchImages: REDRAWN[m.name] } : {}),
     background: m.look.sea,
     sizeMeters: round(size, 3),
     ringRadiiMeters: r,

@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <mutex>
+#include <tuple>
 
 #include <QFile>
 #include <QFileInfo>
@@ -26,6 +27,12 @@ cv::Mat toMat(const QImage& image, bool holes) {
     if (image.isNull()) return {};
     const QImage same = image.convertToFormat(holes ? QImage::Format_ARGB32 : QImage::Format_BGR888);       // in memory: blue, green, red (, alpha)
     return cv::Mat(same.height(), same.width(), holes ? CV_8UC4 : CV_8UC3, const_cast<uchar*>(same.constBits()), size_t(same.bytesPerLine())).clone();
+}
+
+// Of two pictures the one more likely to show the match: with a map rather than without, with rings rather than a bare
+// map (a page about the map on a second screen), and then the stronger match
+bool better(const Detection& a, const Detection& b) {
+    return std::make_tuple(a.found(), !a.rings.empty(), a.strength) > std::make_tuple(b.found(), !b.rings.empty(), b.strength);
 }
 
 // Every screen as it looks now, in the screen's own pixels. Nothing but the picture on the screen is read.
@@ -107,8 +114,7 @@ struct ScreenshotManager::Job {
                 d = oneMap->detect(shot);
                 if (d.found()) d.mapIndex = onlyMap;
             }
-            // a picture with the map beats one without; between two of a kind, the stronger match
-            if (out.screen < 0 || (d.found() && !found.found()) || (d.found() == found.found() && d.strength > found.strength)) {
+            if (out.screen < 0 || better(d, found)) {
                 best = picture;
                 found = d;
                 out.screen = i;
@@ -122,12 +128,14 @@ struct ScreenshotManager::Job {
         out.rings = found.rings;
         out.hidden = found.hidden;
         const cv::Rect p = found.panel;
+        const cv::Rect2d m = found.map;
         if (p.width > 0 && p.height > 0) {
-            const double k = std::min(1.0, double(kPanelSide) / std::max(p.width, p.height));
-            QImage cut = best.copy(p.x, p.y, p.width, p.height).convertToFormat(QImage::Format_RGB32);
-            if (k < 1) cut = cut.scaled(std::max(1, int(std::lround(p.width * k))), std::max(1, int(std::lround(p.height * k))), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-            out.panel = cut;
-            for (const DetectedRing& ring : found.rings) out.circles.push_back({(ring.x - p.x) * k, (ring.y - p.y) * k, ring.r * k});
+            // Laid back square when the game was stretched: `side` pixels for the whole map, across and down
+            const double side = std::min(std::max(m.width, m.height), kPanelSide / std::max(p.width / m.width, p.height / m.height));
+            const QSize size(std::max(1, int(std::lround(p.width / m.width * side))), std::max(1, int(std::lround(p.height / m.height * side))));
+            out.panel = best.copy(p.x, p.y, p.width, p.height).convertToFormat(QImage::Format_RGB32);
+            if (out.panel.size() != size) out.panel = out.panel.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            for (const DetectedRing& ring : found.rings) out.circles.push_back({(ring.u - (p.x - m.x) / m.width) * side, (ring.v - (p.y - m.y) / m.height) * side, ring.r * side});
         }
         return {out, best};
     }

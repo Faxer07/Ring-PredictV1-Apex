@@ -111,6 +111,12 @@ std::vector<MapInfo> readMaps(const json& root) {
 
         if (j.contains("image")) m.image = text(j, "image", kMapsFile, where);
         m.matchImage = j.contains("matchImage") ? text(j, "matchImage", kMapsFile, where) : m.image;
+        if (j.contains("otherMatchImages")) {
+            const json& list = j["otherMatchImages"];
+            const bool fine = list.is_array() && std::all_of(list.begin(), list.end(), [](const json& v) { return v.is_string() && !v.get<std::string>().empty(); });
+            if (!fine) throw DataError(kMapsFile, where + ": \"otherMatchImages\" must be a list of picture files");
+            m.otherMatchImages = list.get<std::vector<std::string>>();
+        }
         if (j.contains("background")) m.background = text(j, "background", kMapsFile, where);
         if (j.contains("note") && j["note"].is_string()) m.note = j["note"].get<std::string>();
 

@@ -86,6 +86,46 @@ private slots:
         QVERIFY(qGray(read.panel.pixel(read.panel.width() / 2, read.panel.height() / 2)) > 20);
     }
 
+    void aStretchedMapIsShownSquareAgainWithRoundRings() {
+        // a game that renders 4 to 3 and fills a 16 to 9 screen: its map is a third wider than tall
+        gamescreen::Scene s;
+        s.shape = 4 / 3.;
+        s.next = kit_->ring("STORM POINT", 1, .53, .36);
+        s.revealed = kit_->ring("STORM POINT", 2, .58, .21);
+        const gamescreen::Painted game = kit_->paint("STORM POINT", s);
+        QVERIFY(game.panel.width > 1.3 * game.panel.height);
+        Rig r(*kit_);
+        QVERIFY(r.shots.readImage(shotkit::toImage(game.picture)));
+        const ScreenRead read = r.wait();
+        QCOMPARE(read.mapIndex, kit_->map("STORM POINT"));
+        QVERIFY2(std::abs(read.panel.width() - read.panel.height()) <= 6, qPrintable(QString("%1 by %2").arg(read.panel.width()).arg(read.panel.height())));
+        QCOMPARE(int(read.circles.size()), 2);
+        const double side = read.panel.width();
+        const gamescreen::Ring painted[] = {s.next, s.revealed};
+        for (size_t i = 0; i < 2; i++) {
+            QCOMPARE(read.rings[i].n, int(i) + 1);
+            QVERIFY(std::abs(read.circles[i].x - painted[i].u * side) < 6 && std::abs(read.circles[i].y - painted[i].v * side) < 6);
+            QVERIFY(std::abs(read.circles[i].r - painted[i].r * side) < 4);
+        }
+    }
+
+    void aZoomedInMapIsShownAsFarAsItWasOnTheScreen() {
+        gamescreen::Scene s;
+        s.zoom = 2.25;
+        s.middle = {.60, .45};
+        s.next = kit_->ring("OLYMPUS", 2, .62, .47);
+        const gamescreen::Painted game = kit_->paint("OLYMPUS", s);
+        Rig r(*kit_);
+        QVERIFY(r.shots.readImage(shotkit::toImage(game.picture)));
+        const ScreenRead read = r.wait();
+        QCOMPARE(read.mapIndex, kit_->map("OLYMPUS"));
+        QCOMPARE(int(read.circles.size()), 1);
+        const double side = read.panel.width();                      // the panel shows 1 / 2.25 of the map
+        QVERIFY(std::abs(read.panel.width() - read.panel.height()) <= 8);
+        QVERIFY(std::abs(read.circles[0].x - (.5 + .02 * s.zoom) * side) < 12 && std::abs(read.circles[0].y - (.5 + .02 * s.zoom) * side) < 12);
+        QVERIFY(std::abs(read.circles[0].r - s.next.r * s.zoom * side) < 10);
+    }
+
     void aPictureWithoutAMapIsNotFound() {
         Rig r(*kit_);
         QVERIFY(r.shots.readImage(desktop_));
@@ -123,6 +163,21 @@ private slots:
         QVERIFY(read.found());
         QCOMPARE(read.screen, 1);
         QCOMPARE(read.mapIndex, kit_->map("E-DISTRICT"));
+    }
+
+    void aMapWithRingsWinsOverABareOne() {
+        // the game on one screen, a page about the map on the other: the one with the rings is the match
+        gamescreen::Scene s;
+        s.next = kit_->ring("E-DISTRICT", 1, .53, .49);
+        const QImage game = shotkit::toImage(kit_->paint("E-DISTRICT", s).picture), page = kit_->screen("BROKEN MOON", 0, 0, 0, 0, 0, 0);
+        for (const bool gameFirst : {true, false}) {
+            Rig r(*kit_);
+            r.shots.grabScreens = [&](const QList<QRect>&) { return gameFirst ? QList<QImage>{game, page} : QList<QImage>{page, game}; };
+            QVERIFY(r.shots.captureScreens());
+            const ScreenRead read = r.wait();
+            QCOMPARE(read.mapIndex, kit_->map("E-DISTRICT"));
+            QCOMPARE(read.screen, gameFirst ? 0 : 1);
+        }
     }
 
     void screensWithoutAMapAreNotFound() {
@@ -163,7 +218,9 @@ private slots:
 
     void aRingIsReadAroundTheAppsOwnWindow() {
         Rig r(*kit_);
-        const QRect screen(0, 0, 1920, 1080), window(204, 574, 1288, 754);    // the window hides 47% of the map, and part of both rings
+        const QRect screen(0, 0, 1920, 1080), window(204, 540, 1288, 754);    // over the lower part of the map, and of both rings
+        const QRectF map(452.4, 0, 1015.2, 1015.2);
+        const double hidden = (map.bottom() - window.y()) / map.height();
         const QImage game = kit_->screen("E-DISTRICT", 1, .455, .550, 2, .495, .563);
         r.shots.grabScreens = [&](const QList<QRect>& covered) { return QList<QImage>{blankOut(game, screen, 1.0, covered)}; };
         QVERIFY(r.shots.captureScreens({window}));
@@ -174,7 +231,7 @@ private slots:
             const DetectedRing* ring2 = ringNumber(read, 2);
             QVERIFY(ring2);
             QVERIFY2(std::abs(ring2->u - .495) < .02 && std::abs(ring2->v - .563) < .02, qPrintable(QString("%1, %2").arg(ring2->u).arg(ring2->v)));
-            QVERIFY2(std::abs(read.hidden - .465) < .03, qPrintable(QString::number(read.hidden)));
+            QVERIFY2(std::abs(read.hidden - hidden) < .02, qPrintable(QString("%1, not %2").arg(read.hidden).arg(hidden)));
             QCOMPARE(read.panel.pixelColor(read.panel.width() / 2, read.panel.height() - 20), QColor(Qt::black));      // shown as it is: hidden
             if (again) break;
             QVERIFY(r.shots.rereadAs(kit_->map("E-DISTRICT")));

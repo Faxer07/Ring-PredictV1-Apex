@@ -34,7 +34,7 @@ struct ScreenRead {
     double strength = 0;               // how well the map matches, 0 to 1
     double hidden = 0;                 // for a capture: share of the map that this app's own windows hid
     std::vector<DetectedRing> rings;   // smallest number first; the last one is the newest ring
-    QImage panel;                      // the part of the picture that shows the map, at most 640 pixels a side
+    QImage panel;                      // the part of the picture that shows the map, not stretched, at most 640 pixels a side
     struct Circle { double x = 0, y = 0, r = 0; };
     std::vector<Circle> circles;       // the rings again, in the order of `rings`, in pixels of `panel`
 

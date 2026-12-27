@@ -54,6 +54,7 @@ struct MapInfo {
     std::string name;                  // as shown, e.g. "E-DISTRICT"
     std::string image;                 // picture file: looked up in the data folder, then among the built-in pictures
     std::string matchImage;            // the map as the game draws it, for reading screenshots; `image` when not given
+    std::vector<std::string> otherMatchImages;           // the same map as other seasons draw it
     std::string background = "#141414";
     std::string note;                  // shown under the accuracy figures
     bool geometryPlaceholder = false;  // true when the file gave no sizes, so stand-in values are in use

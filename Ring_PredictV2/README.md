@@ -33,7 +33,7 @@ the screenshot reader without the game, upload one of the pictures in [docs/samp
 | Choice | Why |
 | --- | --- |
 | C++20 with Qt 6 Widgets (6.4 or newer) | Qt builds native Windows programs, lets every control be themed, and can make a frameless, see-through, always-on-top window that takes no focus, which is what the overlay is. |
-| OpenCV 4 (`core`, `imgproc`, `imgcodecs`) | Finds the in-game map inside a screenshot by matching it against the known map pictures, crops to it, and finds the ring circles drawn on it. |
+| OpenCV 4 (`core`, `imgproc`, `imgcodecs`, `features2d`) | Finds the in-game map inside a screenshot by matching points of it (SIFT) with the known map pictures, crops to it, and finds the ring circles drawn on it. |
 | nlohmann/json | Reads and writes the human-readable data and settings files, with comments allowed and exact error positions for a file that was edited wrongly. |
 | Windows API `RegisterHotKey`, through one small class | Registers ALT+Z and ALT+Y with the operating system, so they fire while the game has the keyboard. Nothing is installed in the game. |
 | Qt `QScreen::grabWindow` | Takes the picture of the desktop that the capture hotkey reads. |
@@ -68,7 +68,10 @@ The parts, each a class or a small group of them in `src/`:
 | `PredictionEngine` | The odds: where the last ring closes, given the map and the rings placed so far. A C++ port of V1's `rings.js`, checked against V1's own output. |
 | `GameState` | The session: map, rings, the overlap check, the result and every sentence about it. |
 | `PoiStats`, `PoiCopy` | The figures and sentences of a location's page. |
-| `MapDetector` | OpenCV: which map is in a picture, where it is, and where its rings are. A port of V1's `photo.js`. |
+| `MapDetector` | OpenCV: which map is in a picture, where it is, and where its rings are. Joins the three steps below. |
+| `MapFinder` | Step 1: names the map and measures its place, with width and height apart, so a stretched game is read like any other. |
+| `MapSheet` | Step 2: cuts the map out, lays it flat and takes the map's own picture away, which leaves what the game painted on top. |
+| `RingReader` | Step 3: tells the storm, the white next ring and the green revealed ring apart, and measures each. |
 | `ScreenshotManager` | Takes the picture of the screen or opens the uploaded file, and runs the detector off the main thread. |
 | `CaptureFlow` | From a capture or an upload to rings on the page: the card that shows what was read, with its confidence, and lets the user correct it before confirming. |
 | `OwnWindows` | Which parts of the app's own windows are visible, so that they can be left out of a capture. |
@@ -92,7 +95,7 @@ Ring_PredictV2/
     fonts/                      Cousine (SIL Open Font License)
     stylesheets/theme.qss       the colors and the style rules
     app.ico, app.rc             the program's icon
-  tests/                        19 test programs
+  tests/                        21 test programs, with real screenshots of the game in fixtures/screens
   tools/                        scripts that rebuild the data, the test references and the icon
   docs/
     MANUAL_TEST_CHECKLIST.md    the step-by-step manual test
@@ -318,13 +321,13 @@ entry and the reason, and the last good data stays in use. `Import Data...` copi
 ## Acceptance criteria
 
 How each criterion of the build specification is covered. "Tests" are the automated tests in `tests/`
-(19 programs, 548 test cases), which run on Linux without a display; "Windows" marks what depends on Windows
+(21 programs, 676 test cases), which run on Linux without a display; "Windows" marks what depends on Windows
 itself. That part was tried under Wine (see [Limits](#limits)), and the manual checklist covers it.
 
 | Criterion | Covered by |
 | --- | --- |
 | Launches on Windows; main window and overlay appear with the specified layout | Tests for the layout and for launch (`tst_app`, `tst_appwindow`, `tst_home`, `tst_overlay`). Windows: checklist step 1. |
-| All V1 features function | Tests: the odds are compared with V1's own output on recorded games (`tst_engine`), the screenshot reader with V1's reader (`tst_detector`); upload, tap, ring and map selection, zoom, warning and results in `tst_home`, `tst_maprenderer`, `tst_gamestate`, `tst_captureflow`, `tst_app`. |
+| All V1 features function | Tests: the odds are compared with V1's own output on recorded games (`tst_engine`), the screenshot reader on seven real screenshots of the game (`tst_realscreens`) and on generated ones (`tst_detector`, `tst_rings`); upload, tap, ring and map selection, zoom, warning and results in `tst_home`, `tst_maprenderer`, `tst_gamestate`, `tst_captureflow`, `tst_app`. |
 | Overlay toggles with ALT+Y, stays on top, is draggable and resizable in adjust mode, does not interfere with game input | Tests for toggling, the window flags, dragging, resizing and persistence (`tst_overlay`, `tst_app`). Windows: that clicks reach the game and focus stays with it, checklist step 8. |
 | ALT+Z captures the map or shows the "No map detected" message | Tests with pictures of a desktop, with and without a map (`tst_capture`, `tst_captureflow`, `tst_app`). Windows: the real hotkey and the real game, checklist step 7. |
 | Hotkeys can be rebound; invalid bindings are rejected; defaults can be restored | `tst_hotkeys`, `tst_settingspage`, `tst_app`. |
@@ -341,7 +344,7 @@ happen is what the program does.
 
 - **Not run on a Windows PC by its author.** The program was built and tested on Linux. The Windows version
   was compiled with the MinGW cross-compiler and run under Wine 9.0, which runs Windows programs on Linux.
-  All 19 test programs pass there, and the program itself was used beside a stand-in for the game: both
+  All 19 test programs of the first version passed there, and the program itself was used beside a stand-in for the game: both
   hotkeys while the stand-in had the keyboard, clicks through the overlay, moving and resizing it, reading
   the map off the screen, upload, paste, rebinding, and the data files. Still open is what only a Windows PC
   can show: the build with Visual Studio and `windeployqt`, the overlay staying out of captures, display
@@ -353,13 +356,17 @@ happen is what the program does.
 - **The overlay is left out of screen captures** on Windows 10 version 2004 and newer, so that the app
   never reads its own overlay. Streaming and recording software does not show it either. On older Windows
   the overlay is hidden for a moment while the picture is taken.
-- **The screenshot reader is verified on generated screenshots**, built from the real map pictures the way
-  the game draws them, and by agreement with V1's reader. It has not been run against a live game by its
-  author.
-- **A window in front of the map costs accuracy.** On 1,800 generated screens with 20% to 70% of the map
-  behind the app's window, the reader found the newest ring on 964, asked to move the window on most of the
-  others, and was wrong on 17. Check the ring before confirming when the app says that part of the map was
-  hidden.
+- **The screenshot reader is verified on seven real screenshots and on generated ones.** The real ones are from
+  Season 31, on Storm Point and World's Edge, from a game stretched to a wider screen. On 300 generated screens in
+  eight sizes, stretched and not, half of them zoomed in, it named the map every time, missed 16 of 504 rings and
+  made none up. It has not been run against a live game by its author.
+- **A window in front of the map costs accuracy.** On 300 generated screens with this app's window in front of the
+  map, everything was read on 204. The map was not found on 24, a ring was missed on the other 72, and one ring was
+  read in the wrong place. Check the ring before confirming when the app says that part of the map was hidden.
+- **A redrawn map needs a new picture.** The game changes its maps from season to season. The reader matches many
+  points of the map, so it copes with a changed corner, but a map redrawn as a whole needs one more picture under
+  `otherMatchImages` (see [data/README.md](data/README.md)). The pictures the app shows for World's Edge and Olympus
+  are V1's and older than the maps in the game now.
 - **Confidence is a rating, not a probability.** `MATCH nn%` is how well the picture matched the map
   (25% and up is MEDIUM, 40% and up is HIGH); the ring confidence comes from how clearly the circle stood
   out.

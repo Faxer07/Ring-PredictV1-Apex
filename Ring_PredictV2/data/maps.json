@@ -591,6 +591,7 @@
     "name": "WORLD'S EDGE",
     "image": "map-worlds-edge.webp",
     "matchImage": "match-worlds-edge.webp",
+    "otherMatchImages": ["match-worlds-edge-2.webp"],
     "background": "#2e3843",
     "sizeMeters": 2286,
     "ringRadiiMeters": [673.1, 330.2, 203.2, 101.6, 50.8],

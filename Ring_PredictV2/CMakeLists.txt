@@ -14,7 +14,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Concurrent)
-find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs)
+find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs features2d)
 
 # nlohmann/json: the system package when there is one, else fetched at configure time
 find_package(nlohmann_json 3.10 QUIET)
@@ -55,7 +55,12 @@ qt_add_resources(ringcore "defaults" PREFIX "/defaults" BASE data
   FILES data/maps.json data/zoneStats.json data/recordedGames.json data/README.md)
 
 # ---- ringvision: reading screenshots. Kept apart so the data and the math build without OpenCV.
-add_library(ringvision STATIC src/MapDetector.cpp src/MapDetector.h)
+add_library(ringvision STATIC
+  src/MapDetector.cpp src/MapDetector.h
+  src/MapFinder.cpp src/MapFinder.h
+  src/MapSheet.cpp src/MapSheet.h
+  src/RingReader.cpp src/RingReader.h
+)
 target_link_libraries(ringvision PUBLIC ringcore ${OpenCV_LIBS})
 target_include_directories(ringvision PUBLIC ${OpenCV_INCLUDE_DIRS})
 

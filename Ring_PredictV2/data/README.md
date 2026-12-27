@@ -22,6 +22,7 @@ A list of maps. Only `name` and `pois` are required.
 | `pois[].outline` | Optional list of `[x, y]` corners: the ground that counts as this location. Without it the location is a 110 m disc around its point. |
 | `image` | Picture file. Looked up in this folder first, then among the built-in pictures. Without one the map is drawn as a plain panel. |
 | `matchImage` | The map as the game draws it, which screenshots are compared with. Same lookup as `image`, which is used when this is left out. Without either, screenshots of this map are not recognized. |
+| `otherMatchImages` | More pictures of the same map, as other seasons draw it. A screenshot is compared with all of them. Same lookup as `image`. |
 | `sizeMeters` | Width of the map picture, from 100 to 5,000. |
 | `ringRadiiMeters` | Radius of Rings 1 to 5, each smaller than the one before. Ring 1 cannot be wider than the map. |
 | `otherRingRadiiMeters` | Other ring sizes that can show up in screenshots (older seasons). |

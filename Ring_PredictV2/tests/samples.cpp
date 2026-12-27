@@ -3,7 +3,7 @@
 //   rp_samples <folder>
 //
 // They are made-up screenshots: the real map picture, placed and marked the way the game's map screen shows it
-// (tests/SyntheticShot.h). tst_capture reads the shipped files and checks that the app sees in them what
+// (tests/GameScreen.h). tst_capture reads the shipped files and checks that the app sees in them what
 // docs/MANUAL_TEST_CHECKLIST.md says it will.
 #include <QDir>
 #include <QGuiApplication>

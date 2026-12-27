@@ -100,7 +100,18 @@ private slots:
             QVERIFY2(QFile::exists(QStringLiteral(RP_IMAGES_DIR "/") + QString::fromStdString(m.image)), m.image.c_str());
             QVERIFY2(m.matchImage != m.image, m.name.c_str());   // the picture screenshots are compared with is its own file
             QVERIFY2(QFile::exists(QStringLiteral(RP_IMAGES_DIR "/") + QString::fromStdString(m.matchImage)), m.matchImage.c_str());
+            for (const std::string& other : m.otherMatchImages)
+                QVERIFY2(QFile::exists(QStringLiteral(RP_IMAGES_DIR "/") + QString::fromStdString(other)), other.c_str());
         }
+    }
+    // The game redraws its maps between seasons. World's Edge has changed since V1's picture of it was made.
+    void aMapCanNameMorePicturesToCompareScreenshotsWith() {
+        const DataSet d = parseDataSet(R"([{"name": "A", "matchImage": "a.png", "otherMatchImages": ["a2.png", "a3.webp"], "pois": []}, {"name": "B", "pois": []}])", "[]", "");
+        QCOMPARE(d.maps[0].otherMatchImages, (std::vector<std::string>{"a2.png", "a3.webp"}));
+        QVERIFY(d.maps[1].otherMatchImages.empty());
+        const DataSet mine = shippedData();
+        QCOMPARE(mine.maps[4].name, std::string("WORLD'S EDGE"));
+        QCOMPARE(mine.maps[4].otherMatchImages, (std::vector<std::string>{"match-worlds-edge-2.webp"}));
     }
     void withoutAMatchPictureScreenshotsAreComparedWithTheMapPicture() {
         const DataSet d = parseDataSet(R"([{"name": "A", "image": "a.png", "pois": []}, {"name": "B", "pois": []}])", "[]", "");
@@ -166,6 +177,8 @@ private slots:
         QTest::newRow("an outline on another planet") << "[{\"name\": \"M\", \"pois\": [{\"name\": \"A\", \"x\": 1, \"y\": 1, \"outline\": [[0, 0], [1, 0], [0, 1e300]]}]}]" << "[]" << "" << "maps.json" << "outline";
         QTest::newRow("a game on another planet") << m << s << "[{\"map\": \"TEST MAP\", \"games\": [[1e300, 2, 3, 4, 5, 6]]}]" << "recordedGames.json" << "game 1";
         QTest::newRow("more games than were ever played") << m << "[{\"map\": \"TEST MAP\", \"ring\": 2, \"poi\": \"Alpha\", \"probability\": 0.1, \"sampleSize\": 4022000000000}]" << "" << "zoneStats.json" << "sampleSize";
+        QTest::newRow("other pictures are not a list") << mapWith("\"otherMatchImages\": \"a2.png\"") << "[]" << "" << "maps.json" << "otherMatchImages";
+        QTest::newRow("one of the other pictures has no name") << mapWith("\"otherMatchImages\": [\"a2.png\", \"\"]") << "[]" << "" << "maps.json" << "otherMatchImages";
         QTest::newRow("placeholder mark is not true or false") << mapWith("\"placeholderGeometry\": \"yes\"") << "[]" << "" << "maps.json" << "placeholderGeometry";
 
         // sizes that cannot be a map's or a ring's in meters: with these the odds took minutes, or all the memory there was
@@ -195,6 +208,7 @@ private slots:
         map["note"] = "a note";
         map["background"] = "#101010";
         map["otherRingRadiiMeters"] = json::array({map["ringRadiiMeters"]});
+        map["otherMatchImages"] = json::array({"another.png", "a third.png"});
         map["pois"] = json::array({map["pois"][0], map["pois"][1]});
         const json row = {{"map", map["name"]}, {"ring", 2}, {"poi", map["pois"][0]["name"]}, {"probability", .5}, {"sampleSize", 10}};
         json stats = json::array({row});
