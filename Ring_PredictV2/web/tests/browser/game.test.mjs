@@ -1,6 +1,6 @@
 // The map in the player's hand (site/js/map-view.js, home.js), and what a phone adds to it (phone.js)
 import assert from 'node:assert/strict';
-import { chromiumOnly, near, onMap, pause, rings, still, until, visit, withBrowser } from './page.mjs';
+import { chromiumOnly, near, onMap, pause, rest, rings, still, until, visit, withBrowser } from './page.mjs';
 
 withBrowser();
 
@@ -31,8 +31,7 @@ visit('the first tap wakes the map, the second one places the ring', {}, async p
     assert.equal(await mode(page), 'start');
     await page.tap('#map');
     await until(page, () => document.documentElement.dataset.mode === 'play');
-    await still(page);
-    await pause(500);
+    await rest(page);
     assert.equal(await page.innerText('#hint'), 'TAP TO MOVE RING 2, OR ZOOM IN TO ADJUST.');
     await tapMap(page, 1000, 900);
     near(await ring(page), [1000, 900], 6, 'Ring 2');
@@ -43,7 +42,7 @@ visit('the first tap wakes the map, the second one places the ring', {}, async p
 
 visit('the rings are back when the page is opened again, and go with NEW GAME', { rings: placed }, async page => {
     assert.equal(await mode(page), 'play');
-    await pause(600);                                            // the figure counts up
+    await rest(page);
     const call = await page.innerText('#answer .call');
     await page.reload();
     await page.waitForSelector('.answers[aria-busy="false"]');
@@ -71,7 +70,7 @@ visit('a ring placed right before the phone shows another app is kept', { rings:
 visit('each ring gets its number, and a ring that sticks out is a problem', { rings: placed }, async page => {
     await page.tap('#stages button:nth-child(2)');
     await until(page, () => document.querySelector('#stages button:nth-child(2)').getAttribute('aria-pressed') === 'true');
-    await pause(700);
+    await rest(page);
     // far from Ring 2, as seen on the map around it
     const box = await page.locator('#map').boundingBox();
     await page.touchscreen.tap(box.x + 12, box.y + box.height / 2 + 40);
@@ -86,7 +85,7 @@ visit('each ring gets its number, and a ring that sticks out is a problem', { ri
 visit('every map keeps its own rings', { rings: placed }, async page => {
     await page.selectOption('#which', { label: 'OLYMPUS' });
     await until(page, () => document.querySelector('#new-game').disabled);
-    await pause(400);
+    await rest(page);
     await tapMap(page, 900, 1100, 'OLYMPUS');
     near(await ring(page, 2, 'OLYMPUS'), [900, 1100], 6, 'Ring 2 on Olympus');
     await page.selectOption('#which', { label: 'E-DISTRICT' });
@@ -114,7 +113,7 @@ visit('close up the map slides under the ring', { rings: placed, skip: chromiumO
     const move = await fingers(page);
     await page.tap('#zoom');
     await says(page, 'ZOOM OUT');
-    await pause(500);
+    await rest(page);
     const box = await page.locator('#map').boundingBox(), middle = [box.x + box.width / 2, box.y + box.height / 2];
     await move([middle], [[middle[0] + 60, middle[1]]]);
     const [x, y] = await ring(page);
@@ -180,7 +179,8 @@ visit('the screen stays on while a ring is placed, and the switch is obeyed', { 
 
 visit('it vibrates when a ring is placed, unless that is switched off', { init: [[phone]] }, async page => {
     await page.tap('#tap');
-    await pause(700);
+    await until(page, () => document.documentElement.dataset.mode === 'play');
+    await rest(page);
     await tapMap(page, 1000, 900);
     await until(page, () => did.buzzed.length === 1);
     await page.tap('.places a[href="#options"]');
@@ -194,7 +194,8 @@ visit('it vibrates when a ring is placed, unless that is switched off', { init: 
 
 visit('it says the call out loud once the ring rests, and the same call only once', { switches: { aloud: true }, init: [[phone]] }, async page => {
     await page.tap('#tap');
-    await pause(700);
+    await until(page, () => document.documentElement.dataset.mode === 'play');
+    await rest(page);
     await tapMap(page, 1000, 900);
     await until(page, () => did.said.length === 1);
     assert.match(await page.evaluate(() => did.said[0]), /^Ring 2, E-District\. .+, \d+ percent, \d+ meters .+ of center\. Then .+, \d+ percent, and .+, \d+ percent\.$/);

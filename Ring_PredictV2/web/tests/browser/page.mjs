@@ -133,6 +133,15 @@ export async function onMap(page, map, x, y) {
     return { x: box.x + box.width / 2 + (x - view.x) * k, y: box.y + box.height / 2 + (y - view.y) * k };
 }
 
+// The map has come to rest and the figure has counted to its end, on a machine of any speed: three pictures in a row are the
+// same, and the call says what the engine says
+export const rest = page => until(page, async () => {
+    const { session } = await import(new URL('js/session.js', document.baseURI)), map = document.querySelector('#map'), seen = map.toDataURL();
+    for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+    const { odds } = session.view;
+    return map.toDataURL() === seen && (!odds.has || document.querySelector('#gauge').textContent === odds.spots[0].percent);
+});
+
 export const still = page => page.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity));
 
 // ---- A camera and a screen that show what the test puts in front of them
