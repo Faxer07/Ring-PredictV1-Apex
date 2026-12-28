@@ -1,7 +1,7 @@
 // The live camera. It looks at the picture about once a second, and when it sees one of the maps it takes the photo by
 // itself. The button takes one at any time. Without a camera for the page, the phone's own camera app is one tap further.
 import { loaded } from './data-files.js';
-import { $, live, pause, write } from './dom.js';
+import { $, live, pause, shows, write } from './dom.js';
 import { signed } from './parts.js';
 import { buzz, can } from './phone.js';
 import * as reader from './reader.js';
@@ -58,20 +58,22 @@ function refuse(error, waited) {
 
 async function turnOn() {
     const asked = performance.now();
+    let mine;
     // claude.ai asks for the camera itself, and loads the page again after a yes: goOn() is what comes then
     if (inFrame) remember('camera', Date.now());
     try {
         const wanted = { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } };
-        const next = await navigator.mediaDevices.getUserMedia({ video: wanted, audio: false });
-        if (!isOpen()) { next.getTracks().forEach(track => track.stop()); return; }
-        stream = next;
+        mine = await navigator.mediaDevices.getUserMedia({ video: wanted, audio: false });
+        if (!isOpen()) { mine.getTracks().forEach(track => track.stop()); return; }
+        stream = mine;
     } catch (error) {
         if (isOpen()) refuse(error, performance.now() - asked);
         return;
     }
     remember('camera', 0);
     await live(video, stream);
-    if (!stream) return;                                         // closed again in the meantime
+    while (stream === mine && !shows(video)) await pause(50);    // before the first picture there is nothing to take
+    if (stream !== mine) return;                                 // closed again in the meantime
     const [track] = stream.getVideoTracks(), { zoom } = track.getCapabilities?.() ?? {};
     lens.hidden = !(zoom?.max >= 2);
     write(lens, '2×');
@@ -121,7 +123,7 @@ async function watch() {
     let ringless = 0;
     while (going()) {
         if (performance.now() - mine > WATCH_FOR) { status({ text: PRESS, kind: 'info' }); return; }
-        if (video.readyState < 2) { await pause(100); continue; }
+        if (!shows(video)) { await pause(100); continue; }
         let seen, result;
         try {
             seen = await reader.read(await createImageBitmap(video), 'glance');
@@ -163,7 +165,7 @@ async function done(result) {
 }
 
 async function shoot() {
-    if (!stream || taking || video.readyState < 2) return;
+    if (!stream || taking) return;
     taking = true;
     shutter.disabled = true;
     buzz();

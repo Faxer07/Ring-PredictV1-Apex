@@ -164,13 +164,15 @@ function devices() {
         return streams.at(-1);
     };
     const devices = {
-        refused: '', streams,
+        refused: '', slow: false, streams,                       // slow: on, but no picture has come yet
         show: async address => {
             const next = await createImageBitmap(await (await fetch(address)).blob());
             [canvas.width, canvas.height, picture] = [next.width, next.height, next];
         },
         live: () => streams.filter(s => s.getTracks().some(t => t.readyState === 'live')).length,
     };
+    const { get } = Object.getOwnPropertyDescriptor(HTMLVideoElement.prototype, 'videoWidth');
+    Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', { configurable: true, get() { return devices.slow ? 0 : get.call(this); } });
     const media = { getUserMedia: stream, getDisplayMedia: stream };
     Object.defineProperty(navigator, 'mediaDevices', { value: media, configurable: true });
     globalThis.devices = devices;

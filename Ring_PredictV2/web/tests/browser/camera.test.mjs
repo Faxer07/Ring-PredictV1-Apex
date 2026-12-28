@@ -41,6 +41,16 @@ visit('the button takes a photo of what is there, and says when that is no map',
     assert.equal(await page.inputValue('#check-ring'), '2');
 });
 
+visit('the button waits for the first picture', { init: [withDevices, [() => { devices.slow = true; }]], switches: { byItself: false } }, async page => {
+    await page.tap('#take');
+    await until(page, () => devices.live() === 1);
+    await pause(500);
+    assert.ok(await page.isDisabled('#shutter'), 'there is nothing to take yet');
+    await page.evaluate(() => { devices.slow = false; });
+    await page.tap('#shutter');                                  // as soon as it lets itself be pressed
+    await until(page, () => document.querySelector('#camera-says').textContent === 'No map detected — open the map and try again.');
+});
+
 visit('off by itself is off: the map in view is not taken until the button is pressed', { init: [withDevices], switches: { byItself: false } }, async page => {
     await page.tap('#take');
     await show(page, photo('by-hand'));

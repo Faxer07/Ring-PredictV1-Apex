@@ -1,6 +1,6 @@
 // Where pictures come from, apart from the live camera (camera.js): the phone's own camera, its library, a paste, a file
 // dropped on the page, and the screen of a computer. Each goes to the reader, and what it finds to the engine.
-import { $, live, pause } from './dom.js';
+import { $, live, pause, shows } from './dom.js';
 import * as camera from './camera.js';
 import * as check from './check.js';
 import { loaded } from './data-files.js';
@@ -84,7 +84,7 @@ async function captureScreen() {
         screen.hidden = false;
         await live(screen, stream);
         while (going() && performance.now() < until) {
-            if (screen.readyState < 2) { await pause(100); continue; }
+            if (!shows(screen)) { await pause(100); continue; }
             const result = await reader.read(await createImageBitmap(screen), 'screen');
             if (result.map >= 0) { found = result; break; }
             if (!told) say('Open the map in the game. It is read as soon as it shows.', 'busy');

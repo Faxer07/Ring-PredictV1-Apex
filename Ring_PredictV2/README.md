@@ -296,8 +296,8 @@ node Ring_PredictV2/web/tools/serve.mjs
 ```
 
 This prints an address for the computer and one for a phone in the same network. Browsers give a page the live camera
-only over https, and the second address is plain http. `TAKE PHOTO` opens the phone's own camera app there, and the page
-reads the photo when you come back.
+only over https, and the second address is plain http. `TAKE PHOTO` opens the phone's own camera app there, as it does
+wherever the page gets no camera, and the page reads the photo when you come back.
 
 GitHub Pages gives the page an https address that opens anywhere:
 
@@ -466,8 +466,9 @@ checklist covers it.
 `tst_app` also walks steps 2 to 6 of the manual checklist with the mouse, so what the checklist says will
 happen is what the program does.
 
-The page for the phone has 155 more tests in `web/tests`: 15 for the two WebAssembly modules and the names on the map, 140
-that use the page in the browser engines of Chrome, Safari and Firefox.
+The page for the phone has tests of its own in `web/tests`. They compare the two WebAssembly modules with V1's numbers, and
+use the page in the browser engines of Chrome, Safari and Firefox: a photo, the live camera, fingers on the map, no
+connection, every control.
 
 ## Limits
 
