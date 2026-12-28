@@ -1,0 +1,52 @@
+// Starts the page: the odds first, so that there is something to use, then the reader for pictures in the background
+import * as files from './data-files.js';
+import * as home from './home.js';
+import * as places from './location.js';
+import * as maps from './maps.js';
+import * as pictures from './pictures.js';
+import * as route from './route.js';
+import { session } from './session.js';
+import * as settings from './settings.js';
+import { say } from './status.js';
+import { recall, remember } from './store.js';
+
+const root = document.documentElement;
+
+function tooOld() {
+    root.dataset.mode = 'old';
+}
+
+// The rings are kept after every change: a phone closes pages it has not shown for a while
+let saving = 0;
+function keep() {
+    clearTimeout(saving);
+    saving = setTimeout(async () => remember('rings', await session.save()), 250);
+}
+
+async function start() {
+    home.start();
+    maps.start();
+    places.start();
+    settings.start();
+    pictures.start();
+    let trouble;
+    try {
+        trouble = await files.load();
+    } catch (e) {
+        say(navigator.onLine === false ? 'You are offline, and the page has not been loaded completely yet.' : `The page did not load completely. ${e.message}. Load it again.`, 'bad');
+        return;
+    }
+    const kept = recall('rings');
+    if (kept) await session.restore(kept);
+    home.render();
+    session.addEventListener('view', keep);
+    route.start();
+    if (trouble) say(trouble, 'bad');
+    pictures.warmUp();
+
+    // Without a network the page still opens. Not inside another page: claude.ai serves it in a frame, its own way.
+    if ('serviceWorker' in navigator && top === self && !globalThis.claude) navigator.serviceWorker.register(new URL('../sw.js', import.meta.url)).catch(() => {});
+}
+
+if (root.dataset.mode === 'old') tooOld();
+else start();
