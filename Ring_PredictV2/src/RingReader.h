@@ -12,21 +12,9 @@
 #include <vector>
 
 #include "MapSheet.h"
+#include "Reading.h"
 
 namespace rp {
-
-enum class RingKind {
-    Closed,                            // the storm stands at this circle
-    Next,                              // the pale disc: where the storm goes next
-    Revealed                           // the green disc: known ahead of time from a scan
-};
-
-struct DetectedRing {
-    RingKind kind = RingKind::Next;
-    int n = 0;                         // ring number, 1 to 4
-    double u = 0, v = 0, r = 0;        // its middle and radius on the map, where the whole map is 1 wide and 1 high
-    double score = 0;                  // how evenly the paint steps across the circle: 1 is the least that is accepted
-};
 
 // The rings on the sheet, smallest number first: the last one is the newest. `sizes`: the radii of Rings 1 to 5 on this
 // map as shares of its width, today's first and then older ones.

@@ -13,6 +13,7 @@
 #include <QString>
 
 #include "GameState.h"
+#include "Reading.h"
 #include "ScreenshotManager.h"
 
 namespace rp {
@@ -21,10 +22,6 @@ class ConfirmCard;
 class HomePage;
 class MissCard;
 class OverlayWindow;
-
-// "Match 86% (high)": how well the picture agrees with the map, and what to make of that
-QString matchText(double strength);
-QString confidenceWord(Confidence confidence);                 // high, medium, low
 
 class CaptureFlow : public QObject {
     Q_OBJECT
@@ -67,8 +64,6 @@ private:
     void saveMiss();
     void chooseMap(int mapIndex);
     void chooseRing(int ring);
-    int newestRing() const;
-    QString mapName(int index) const;
     QList<QRect> ownWindows() const;
 
     GameState* state_;
@@ -83,7 +78,7 @@ private:
     int wanted_ = -1;                  // the map the user named last, while the picture is read again
     GameState::Snapshot before_;       // the session before the reading, for DISCARD
     ScreenRead read_;
-    int shift_ = 0;                    // added to every ring number, after the user corrected the ring
+    Reading reading_;                  // the same without its pictures, with the user's corrections, and in words
 };
 
 } // namespace rp

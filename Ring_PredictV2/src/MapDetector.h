@@ -44,14 +44,6 @@ struct Detection {
     bool found() const { return mapIndex >= 0; }
 };
 
-enum class Confidence { Low, Medium, High };
-// How far to trust a map match of this strength. Low is anything accepted at all (MapDetector::kAccept), Medium from
-// 0.25, High from 0.40. Screenshots of the game score 0.4 to 0.85.
-Confidence mapConfidence(double strength);
-// How far to trust a ring with this score. High from 2.2, Medium from 1.4. Rings on screenshots of the game score 1.4
-// to 4.6; what is no ring stays under 0.6.
-Confidence ringConfidence(double score);
-
 class MapDetector {
 public:
     static constexpr double kAccept = 0.17;          // a weaker match is "no map"

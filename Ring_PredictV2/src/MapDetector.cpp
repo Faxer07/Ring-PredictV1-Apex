@@ -94,9 +94,6 @@ std::vector<MapReference> mapReferences(const DataSet& data, const std::function
     return out;
 }
 
-Confidence mapConfidence(double strength) { return strength >= .40 ? Confidence::High : strength >= .25 ? Confidence::Medium : Confidence::Low; }
-Confidence ringConfidence(double score) { return score >= 2.2 ? Confidence::High : score >= 1.4 ? Confidence::Medium : Confidence::Low; }
-
 MapDetector::MapDetector(std::vector<MapReference> maps) : d_(std::make_unique<Impl>(std::move(maps))) {}
 MapDetector::~MapDetector() = default;
 

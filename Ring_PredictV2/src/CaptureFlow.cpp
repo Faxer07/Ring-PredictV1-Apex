@@ -1,6 +1,6 @@
 #include "CaptureFlow.h"
 
-#include <cmath>
+#include <algorithm>
 
 #include <QApplication>
 #include <QDir>
@@ -21,9 +21,7 @@ namespace rp {
 
 namespace {
 
-const double kPartHidden = 0.1;            // the app's own window hid this much of the map: worth a word
-const QString kNoMapDetected = QString::fromUtf8("No map detected — open the map and try again.");
-const int kNameShown = 40, kNameEnd = 14;  // of a file's name, in letters
+QString text(const std::string& s) { return QString::fromStdString(s); }
 
 // The cut-out map with the circles that were found: the newest in red, the others white
 QImage sketch(const QImage& panel, const std::vector<ScreenRead::Circle>& circles) {
@@ -43,30 +41,29 @@ QImage sketch(const QImage& panel, const std::vector<ScreenRead::Circle>& circle
     return out;
 }
 
-// "Ring 2", "Rings 2 and 3", "Rings 2, 3 and 4"
-QString ringsText(const QList<int>& numbers) {
-    if (numbers.size() == 1) return QStringLiteral("Ring %1").arg(numbers[0]);
-    QStringList parts;
-    for (int n : numbers) parts << QString::number(n);
-    return QStringLiteral("Rings %1 and %2").arg(parts.mid(0, parts.size() - 1).join(QStringLiteral(", ")), parts.last());
+Reading::Source sourceOf(ScreenRead::Source source) { return source == ScreenRead::Source::Screen ? Reading::Source::Screen : Reading::Source::File; }
+
+Reading readingOf(const ScreenRead& read) {
+    Reading r;
+    r.source = sourceOf(read.source);
+    r.name = read.name.toStdString();
+    r.mapIndex = read.mapIndex;
+    r.askedMap = read.askedMap;
+    r.strength = read.strength;
+    r.hidden = read.hidden;
+    r.rings = read.rings;
+    return r;
 }
 
-// What to call a picture in a sentence. A long file name loses its middle: it could not be broken over two lines.
-QString called(const QString& name) {
-    if (name.isEmpty()) return QStringLiteral("the picture");
-    if (name.size() <= kNameShown) return name;
-    return name.left(kNameShown - kNameEnd - 1) + QChar(0x2026) + name.right(kNameEnd);
+// "Reading storm.png..."
+QString startedText(ScreenRead::Source source, const QString& name = {}) {
+    Reading r;
+    r.source = sourceOf(source);
+    r.name = name.toStdString();
+    return text(r.started());
 }
 
 } // namespace
-
-QString confidenceWord(Confidence confidence) {
-    return confidence == Confidence::High ? QStringLiteral("high") : confidence == Confidence::Medium ? QStringLiteral("medium") : QStringLiteral("low");
-}
-
-QString matchText(double strength) {
-    return QStringLiteral("Match %1% (%2)").arg(int(std::lround(std::clamp(strength, 0.0, 1.0) * 100))).arg(confidenceWord(mapConfidence(strength)));
-}
 
 // ---- CaptureFlow
 
@@ -87,16 +84,14 @@ CaptureFlow::CaptureFlow(GameState* state, ScreenshotManager* shots, HomePage* h
     connect(card_, &ConfirmCard::ringChosen, this, &CaptureFlow::chooseRing);
     connect(card_, &ConfirmCard::confirmed, this, [this] {
         if (!pending_) return;
-        const int n = newestRing();
-        const QString map = mapName(read_.found() ? read_.mapIndex : read_.askedMap);
         drop();
-        home_->setStatus(n ? QStringLiteral("Confirmed: Ring %1 on %2.").arg(n).arg(map) : QStringLiteral("Confirmed: %1.").arg(map));
+        home_->setStatus(text(reading_.confirmed(*state_->data())));
     });
     connect(card_, &ConfirmCard::discarded, this, [this] {
         if (!pending_) return;
         drop();
         state_->restore(before_);
-        home_->setStatus(QStringLiteral("Discarded. Your rings are as they were."));
+        home_->setStatus(QString::fromLatin1(kDiscarded));
     });
     // NEW GAME while a reading waits: the reading belongs to the game that is over
     connect(state_, &GameState::cleared, this, [this] {
@@ -119,20 +114,6 @@ MissCard* CaptureFlow::missCard() const { return miss_; }
 CaptureFlow::~CaptureFlow() {
     if (card_) delete card_.data();
     if (miss_) delete miss_.data();
-}
-
-QString CaptureFlow::mapName(int index) const {
-    const auto data = state_->data();
-    return data && index >= 0 && index < int(data->maps.size()) ? GameState::mapInWords(QString::fromStdString(data->maps[size_t(index)].name)) : QString();
-}
-
-int CaptureFlow::newestRing() const {
-    int newest = 0;
-    for (const DetectedRing& ring : read_.rings) {
-        const int n = ring.n + shift_;
-        if (n >= 2 && n <= 4) newest = std::max(newest, n);
-    }
-    return newest;
 }
 
 // What can be seen of this app's windows. Not the overlay: it steps aside while the screens are looked at.
@@ -208,7 +189,7 @@ void CaptureFlow::grab() {
     refreshBusy();
     if (!started) { bringOverlayBack(); return; }                   // the picture from before is being read again
     closeMiss();
-    home_->setStatus(QStringLiteral("Reading the map off your screen..."));
+    home_->setStatus(startedText(ScreenRead::Source::Screen));
 }
 
 // Once for each capture: an overlay that the user hides after that stays hidden
@@ -222,13 +203,13 @@ void CaptureFlow::bringOverlayBack() {
 void CaptureFlow::readFile(const QString& path) {
     if (waiting_ || !shots_->readFile(path)) return;
     closeMiss();
-    home_->setStatus(QStringLiteral("Reading %1...").arg(called(QFileInfo(path).fileName())));
+    home_->setStatus(startedText(ScreenRead::Source::File, QFileInfo(path).fileName()));
 }
 
 void CaptureFlow::readImage(const QImage& image, const QString& name) {
     if (waiting_ || !shots_->readImage(image, name)) return;
     closeMiss();
-    home_->setStatus(QStringLiteral("Reading %1...").arg(called(name)));
+    home_->setStatus(startedText(ScreenRead::Source::File, name));
 }
 
 // ---- What came back
@@ -239,21 +220,20 @@ void CaptureFlow::finished(const ScreenRead& read) {
     if (read.again) {                                               // the same picture, read again as the map the user named
         if (!pending_) return;
         if (wanted_ >= 0 && wanted_ != read.askedMap && shots_->rereadAs(wanted_)) {
-            home_->setStatus(QStringLiteral("Reading it again as %1...").arg(mapName(wanted_)));   // the user has picked another since
+            home_->setStatus(text(readingAgainAs(*state_->data(), wanted_)));      // the user has picked another since
             return;
         }
         wanted_ = -1;
         card_->setBusy(false);
         if (read.askedMap < 0) { showCard(); return; }              // the map left the data meanwhile: the reading stands
         read_ = read;
-        shift_ = 0;
+        reading_ = readingOf(read);
         {
             const QScopedValueRollback<bool> mine(applying_, true);
             state_->restore(before_);
         }
         apply();
-        if (read.found()) home_->setStatus(QStringLiteral("Read again as %1. Check it, then confirm.").arg(mapName(read.mapIndex)));
-        else home_->setStatus(QStringLiteral("The picture does not match %1. Pick another map, or tap the map to place your ring.").arg(mapName(read.askedMap)), true);
+        home_->setStatus(text(reading_.readAgain(*state_->data())), !read.found());
         return;
     }
     wanted_ = -1;
@@ -264,18 +244,16 @@ void CaptureFlow::finished(const ScreenRead& read) {
         overlay_->say(QString());                                   // "Reading the map..." has had its time
     }
     if (!read.opened) {
-        const QString text = screen ? QStringLiteral("The screen could not be captured. Try again.")
-                                    : QStringLiteral("%1 did not open as a picture. Try a PNG or JPG screenshot.").arg(called(read.name));
-        home_->setStatus(text, true);
-        if (screen && overlay_) overlay_->say(text, true);
+        const QString problem = text(readingOf(read).notOpened());
+        home_->setStatus(problem, true);
+        if (screen && overlay_) overlay_->say(problem, true);
         emit answered(false);
         return;
     }
     if (!read.found()) {
-        const QString text = screen ? kNoMapDetected
-                                    : QString::fromUtf8("No map detected in %1 — use a screenshot of the in-game map and try again.").arg(called(read.name));
-        home_->setStatus(text, true);
-        if (screen && overlay_) overlay_->say(text, true);
+        const QString problem = text(readingOf(read).noMap());
+        home_->setStatus(problem, true);
+        if (screen && overlay_) overlay_->say(problem, true);
         if (screen && !pending_) {                                  // a reading that waits keeps its card
             miss_->setPictures(read.seen, read.blank);
             home_->setConfirmCard(miss_);
@@ -288,32 +266,18 @@ void CaptureFlow::finished(const ScreenRead& read) {
     before_ = state_->snapshot();
     pending_ = true;
     read_ = read;
-    shift_ = 0;
+    reading_ = readingOf(read);
     apply();
 
-    const QString map = mapName(read.mapIndex);
-    const QString from = screen ? QStringLiteral("off your screen") : QStringLiteral("from %1").arg(called(read.name));
-    QList<int> usable;
-    bool ring1 = false;
-    for (const DetectedRing& ring : read.rings) { if (ring.n >= 2 && ring.n <= 4) usable << ring.n; else if (ring.n == 1) ring1 = true; }
-    const bool partHidden = read.hidden >= kPartHidden;
-    if (!usable.isEmpty()) {
-        const QString check = partHidden          ? QStringLiteral("Ring Predictor's window hid part of the map: check the ring, then confirm.")
-                              : usable.size() > 1 ? QStringLiteral("Check them, then confirm.")
-                                                  : QStringLiteral("Check it, then confirm.");
-        home_->setStatus(QStringLiteral("%1, %2 read %3. %4").arg(map, ringsText(usable), from, check));
-        if (overlay_) overlay_->setNote(matchText(read.strength) + (partHidden ? QStringLiteral(". Part of the map was hidden. Not confirmed yet.") : QStringLiteral(". Not confirmed yet.")));
-        emit answered(true);
-        return;
-    }
-    // Ring 1 by itself is only ever read when all of it shows, and Ring 2 would lie inside it: nothing is in the way then
-    const QString text = (ring1        ? QStringLiteral("%1, Ring 1 only. The odds start at Ring 2: read the map again once Ring 2 shows.")
-                          : partHidden ? QStringLiteral("%1, but no ring found. Move Ring Predictor's window off the map and read it again.")
-                                       : QStringLiteral("%1, but no ring found. Tap the map to place your newest ring.")).arg(map);
-    home_->setStatus(text);
+    const QString summary = text(reading_.summary(*state_->data()));
+    home_->setStatus(summary);
     if (overlay_) {
-        overlay_->setNote(QString());
-        if (screen) overlay_->say(text, true);
+        if (reading_.newestRing()) {
+            overlay_->setNote(text(matchText(read.strength)) + (reading_.partHidden() ? QStringLiteral(". Part of the map was hidden. Not confirmed yet.") : QStringLiteral(". Not confirmed yet.")));
+        } else {
+            overlay_->setNote(QString());
+            if (screen) overlay_->say(summary, true);
+        }
     }
     emit answered(true);
 }
@@ -321,41 +285,21 @@ void CaptureFlow::finished(const ScreenRead& read) {
 // Puts the reading into the session: the map, and every ring from Ring 2 on, numbered as the user corrected them
 void CaptureFlow::apply() {
     const QScopedValueRollback<bool> mine(applying_, true);
-    const auto data = state_->data();
-    if (read_.found() && data && read_.mapIndex < int(data->maps.size())) {
-        const double size = data->maps[size_t(read_.mapIndex)].sizeMeters;
-        std::vector<GameState::Ring> rings;
-        for (const DetectedRing& ring : read_.rings) {
-            const int n = ring.n + shift_;
-            if (n >= 2 && n <= 4) rings.push_back({n, ring.u * size, ring.v * size, false});
-        }
-        state_->applyDetectedRings(read_.mapIndex, rings);
-    } else if (read_.askedMap >= 0) {
-        state_->setMap(read_.askedMap);                             // the user said which map it is
-    }
+    if (reading_.found()) state_->applyDetectedRings(reading_.mapIndex, reading_.placed(*state_->data()));
+    else if (reading_.askedMap >= 0) state_->setMap(reading_.askedMap);        // the user said which map it is
     showCard();
 }
 
 void CaptureFlow::showCard() {
+    const DataSet& data = *state_->data();
     ConfirmCard::Reading shown;
-    const bool screen = read_.source == ScreenRead::Source::Screen;
-    shown.title = screen ? QStringLiteral("Read off your screen") : QStringLiteral("Read from %1").arg(called(read_.name));
+    shown.title = text(reading_.title());
     shown.picture = sketch(read_.panel, read_.circles);
-    if (const auto data = state_->data()) for (const MapInfo& map : data->maps) shown.maps << QString::fromStdString(map.name);
-    shown.map = read_.found() ? read_.mapIndex : read_.askedMap;
-    shown.ring = newestRing();
-    shown.mapNote = read_.found() ? matchText(read_.strength) : QStringLiteral("No match with %1").arg(mapName(read_.askedMap));
-    if (shown.ring) {
-        double score = 0;
-        for (const DetectedRing& ring : read_.rings) if (ring.n + shift_ == shown.ring) score = ring.score;
-        Confidence sure = ringConfidence(score);
-        if (read_.hidden >= kPartHidden && sure == Confidence::High) sure = Confidence::Medium;      // a part of a circle fits more than one ring
-        shown.ringNote = QStringLiteral("Confidence: %1").arg(confidenceWord(sure));
-    } else {
-        bool ring1 = false;
-        for (const DetectedRing& ring : read_.rings) ring1 = ring1 || ring.n + shift_ == 1;
-        shown.ringNote = ring1 ? QStringLiteral("Ring 1 only") : QStringLiteral("No ring found");
-    }
+    for (const MapInfo& map : data.maps) shown.maps << text(map.name);
+    shown.map = reading_.map();
+    shown.ring = reading_.newestRing();
+    shown.mapNote = text(reading_.mapNote(data));
+    shown.ringNote = text(reading_.ringNote());
     card_->setReading(shown);
     home_->setConfirmCard(card_);
 }
@@ -379,31 +323,29 @@ void CaptureFlow::chooseMap(int mapIndex) {
         state_->setMap(mapIndex);                                   // the page shows the map that was named, at once
     }
     if (shots_->isBusy()) { wanted_ = mapIndex; return; }           // asked for when the reading that runs is back
-    const int shown = read_.found() ? read_.mapIndex : read_.askedMap;
-    if (mapIndex == shown) return;
+    if (mapIndex == reading_.map()) return;
     if (!shots_->rereadAs(mapIndex)) { showCard(); return; }        // nothing to read again: the card stays as it is
     wanted_ = mapIndex;
     card_->setBusy(true);
-    home_->setStatus(QStringLiteral("Reading it again as %1...").arg(mapName(mapIndex)));
+    home_->setStatus(text(readingAgainAs(*state_->data(), mapIndex)));
 }
 
 void CaptureFlow::followTheMap() {
     if (!pending_ || applying_) return;
-    const int shown = read_.found() ? read_.mapIndex : read_.askedMap;
     const int now = state_->mapIndex();
-    if (now != (wanted_ >= 0 ? wanted_ : shown)) chooseMap(now);
+    if (now != (wanted_ >= 0 ? wanted_ : reading_.map())) chooseMap(now);
 }
 
 void CaptureFlow::chooseRing(int ring) {
-    const int newest = newestRing();
+    const int newest = reading_.newestRing();
     if (!pending_ || !newest || ring == newest) return;
-    shift_ += ring - newest;
+    reading_.renumber(ring);
     {
         const QScopedValueRollback<bool> mine(applying_, true);
         state_->restore(before_);
     }
     apply();
-    home_->setStatus(QStringLiteral("Taken as Ring %1. Check it, then confirm.").arg(ring));
+    home_->setStatus(text(reading_.renumbered()));
 }
 
 } // namespace rp

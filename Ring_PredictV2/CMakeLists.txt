@@ -42,11 +42,15 @@ add_library(ringcore STATIC
   src/DataModels.cpp src/DataModels.h
   src/DataStore.cpp src/DataStore.h
   src/PredictionEngine.cpp src/PredictionEngine.h
+  src/Words.cpp src/Words.h
+  src/Session.cpp src/Session.h
+  src/Reading.cpp src/Reading.h
+  src/PoiStats.cpp src/PoiStats.h
+  src/PoiPage.cpp src/PoiPage.h
   src/GameState.cpp src/GameState.h
   src/SettingsManager.cpp src/SettingsManager.h
   src/Hotkey.cpp src/Hotkey.h
   src/HotkeyManager.cpp src/HotkeyManager.h
-  src/PoiStats.cpp src/PoiStats.h
   src/PoiCopy.cpp src/PoiCopy.h
 )
 target_include_directories(ringcore PUBLIC src)
