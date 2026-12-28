@@ -40,6 +40,7 @@ endif()
 # ---- ringcore: everything that is not a window. The tests link against this.
 add_library(ringcore STATIC
   src/DataModels.cpp src/DataModels.h
+  src/DataStore.cpp src/DataStore.h
   src/PredictionEngine.cpp src/PredictionEngine.h
   src/GameState.cpp src/GameState.h
   src/SettingsManager.cpp src/SettingsManager.h

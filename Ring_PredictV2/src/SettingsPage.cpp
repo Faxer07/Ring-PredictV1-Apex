@@ -11,7 +11,7 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
-#include "DataModels.h"
+#include "DataStore.h"
 #include "SettingsManager.h"
 #include "Theme.h"
 #include "Widgets.h"

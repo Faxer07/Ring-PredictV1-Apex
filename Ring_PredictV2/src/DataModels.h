@@ -1,5 +1,6 @@
 // What the app knows about the maps: the records read from data/maps.json, data/zoneStats.json and
-// data/recordedGames.json, and the DataStore that keeps them in step with the files on disk.
+// data/recordedGames.json, and the rules those files have to follow. Standard C++ only: the Windows program keeps the
+// files on disk (DataStore.h), the web version in the browser.
 //
 // Every length is in meters. Every position is measured from the top-left corner of the map picture,
 // x to the right and y down. data/README.md describes each field for people editing the files by hand.
@@ -11,12 +12,6 @@
 #include <string>
 #include <utility>
 #include <vector>
-
-#include <QFileSystemWatcher>
-#include <QObject>
-#include <QString>
-#include <QStringList>
-#include <QTimer>
 
 namespace rp {
 
@@ -125,53 +120,23 @@ private:
 // Throws DataError when a file is not valid JSON or breaks a rule of the schema.
 DataSet parseDataSet(const std::string& mapsJson, const std::string& zoneStatsJson, const std::string& recordedGamesJson);
 
+// The three data files, in this order wherever there is a list of them
+inline constexpr std::array<const char*, 3> kDataFiles{"maps.json", "zoneStats.json", "recordedGames.json"};
+struct DataFile {
+    std::string name, text;
+};
+struct ImportedData {
+    std::array<std::string, 3> texts;            // of the three files, with the new ones in their places
+    std::array<bool, 3> isNew{};
+};
+// Files the user picked, taken in beside the ones in use. Each is recognised by what is in it, not by its name, and the
+// three are checked together. Throws DataError, with the name of the picked file, when they cannot be used.
+ImportedData importData(const std::vector<DataFile>& picked, const std::array<std::string, 3>& inUse);
+
 // The location a point belongs to: the smallest outline that holds it, else the nearest one. -1 on a map without locations.
 int assignPoi(const MapInfo& map, double x, double y);
 // A point in words: "Energy Bank", "Beside Energy Bank" or "Between Energy Bank and City Hall"
 std::string placeName(const MapInfo& map, double x, double y);
 bool insidePolygon(const std::vector<Point>& outline, double x, double y);
-
-// The data folder. Loads the three files, falls back to the built-in defaults, and reloads when a file is edited.
-class DataStore : public QObject {
-    Q_OBJECT
-public:
-    explicit DataStore(const QString& dataDir, QObject* parent = nullptr);
-
-    // <folder of the program>/data when that can be written to, else the user's application-data folder
-    static QString defaultDataDir();
-    // The first of these folders that can be made and written to; the last one when none can
-    static QString firstWritable(const QStringList& folders);
-    static QStringList fileNames();    // maps.json, zoneStats.json, recordedGames.json
-
-    QString dataDir() const { return dir_; }
-    std::shared_ptr<const DataSet> data() const { return data_; }
-    QString lastError() const { return error_; }
-
-    // Reads the files, writing the defaults for any that are missing. On a bad file the last good data stays
-    // (the defaults, if nothing was loaded before), lastError() says why, and loadFailed is emitted.
-    bool load();
-    // Each file is recognised by what is in it, checked together with the files already in use, then copied in.
-    bool importFiles(const QStringList& files);
-    bool exportTo(const QString& folder);
-    bool resetToDefaults();
-    void setWatching(bool on);
-
-signals:
-    void dataChanged();
-    void loaded();                     // the files were read without trouble, whether or not the data changed
-    void loadFailed(const QString& message);
-
-private:
-    QString path(const QString& name) const;
-    bool fail(const QString& message);
-    bool put(const std::vector<std::pair<QString, std::string>>& files, const QString& folder);      // all of them, or none
-    void rewatch();
-
-    QString dir_, error_;
-    std::shared_ptr<const DataSet> data_;
-    QFileSystemWatcher watcher_;
-    QTimer settle_;
-    bool watching_ = false;
-};
 
 } // namespace rp

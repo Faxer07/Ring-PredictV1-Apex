@@ -8,7 +8,7 @@
 #include <QTemporaryDir>
 
 #include "Crowded.h"
-#include "DataModels.h"
+#include "DataStore.h"
 #include "HotkeyManager.h"
 #include "SettingsManager.h"
 #include "SettingsPage.h"
