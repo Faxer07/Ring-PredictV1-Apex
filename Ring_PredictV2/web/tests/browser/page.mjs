@@ -62,9 +62,6 @@ export const asked = (part, count) => new Promise(done => server.on('request', f
 // One more file on the server
 export const place = (name, text) => writeFileSync(join(folder, name), text);
 
-// Safari's engine reports this for the pictures a page was just opening when it was left. It is about the page that has gone.
-const OF_THE_LAST_PAGE = /^Cannot load blob:\S+ due to access control checks\./;
-
 // The map is a canvas, so what is written on it, and where, has to be listened to: each text is painted once on a canvas of its
 // own, which the map then uses as a picture
 const listen = () => {
@@ -94,11 +91,17 @@ export function visit(name, { at = '', width = 390, height = 664, touch = true, 
     test(name, { skip, timeout: 120000 }, async t => {
         const context = await (await browserFor(touch)).newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch && browserName !== 'firefox', serviceWorkers: 'block', ...more });
         const page = await context.newPage(), errors = [];
-        let pages = 0;
+        let leaving = false;
+        const report = text => { if (!leaving) errors.push(text); };
         page.setDefaultTimeout(30000);
-        page.on('domcontentloaded', () => { pages++; });
-        page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-        page.on('pageerror', e => errors.push(e.stack ?? e.message));
+        page.on('console', m => { if (m.type() === 'error') report(m.text()); });
+        page.on('pageerror', e => report(e.stack ?? e.message));
+        // Whatever a page was still loading when it is left, Safari's engine reports as an error until the next page is there. The
+        // reader, for one, loads a moment after all the rest. The other engines keep quiet, so with them every error counts.
+        if (browserName === 'webkit') {
+            page.on('request', r => { if (r.isNavigationRequest() && r.frame() === page.mainFrame()) leaving = true; });
+            page.on('framenavigated', frame => { if (frame === page.mainFrame()) leaving = false; });
+        }
         await page.addInitScript(({ rings, switches }) => {
             if (origin === 'null' || sessionStorage.getItem('begun')) return;     // only the first time: a reload finds what the page has kept
             sessionStorage.setItem('begun', 'yes');
@@ -111,7 +114,7 @@ export function visit(name, { at = '', width = 390, height = 664, touch = true, 
             await page.goto(address + at, { waitUntil: opened });
             if (ready) await loaded(page);
             await work(page, t);
-            assert.deepEqual(errors.filter(e => !(pages > 1 && OF_THE_LAST_PAGE.test(e)) && !expect.some(known => known.test(e))), [], 'the page reported errors');
+            assert.deepEqual(errors.filter(e => !expect.some(known => known.test(e))), [], 'the page reported errors');
         } catch (e) {
             // What the page looked like, in words: on a machine far away there may be nothing else to go by
             const state = await page.evaluate(() => ({ ...document.documentElement.dataset, status: document.querySelector('#status')?.innerText, sheet: document.querySelector('#check')?.hidden ? '' : document.querySelector('#check-text')?.innerText })).catch(() => 'the page does not answer');

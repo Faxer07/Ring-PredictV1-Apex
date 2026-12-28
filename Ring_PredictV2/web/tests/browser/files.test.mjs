@@ -59,7 +59,9 @@ visit('the three files can be saved, exactly as they are', { at: '#options', acc
 visit('after the first visit the page works without a network, photos included', { serviceWorkers: 'allow' }, async page => {
     const server = await another();
     await page.goto(server.address);
-    await until(page, async () => (await navigator.serviceWorker.getRegistration())?.active?.state === 'activated');     // not before it has every file
+    // The visit is over once the service worker has every file, and the page its reader, which it loads last
+    await until(page, async () => (await navigator.serviceWorker.getRegistration())?.active?.state === 'activated');
+    assert.ok(await page.evaluate(async () => (await import(new URL('js/reader.js', document.baseURI))).warmUp()), 'the page has its reader');
     await server.stop();
     await page.reload();
     await loaded(page);
