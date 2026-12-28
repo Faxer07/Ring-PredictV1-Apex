@@ -1,4 +1,5 @@
-// Finds the in-game map on a screenshot and reads the rings off it. Screen pixels are all it looks at.
+// Finds the in-game map on a screenshot, or on a photo of the screen, and reads the rings off it. Pixels are all it
+// looks at.
 //
 //   1. MapFinder: which map is it, and where does it lie? Width and height apart, so a stretched game is no trouble.
 //   2. MapSheet: the map is cut out, laid flat and compared with the map's own picture in every detail.
@@ -14,6 +15,7 @@
 #include <opencv2/core.hpp>
 
 #include "DataModels.h"
+#include "MapFinder.h"
 #include "RingReader.h"
 
 namespace rp {
@@ -33,8 +35,12 @@ struct Detection {
     double strength = 0;               // how much of the detail agrees with the map's own picture, 0 to 1
     cv::Rect2d map;                    // where the whole map lies, in pixels of the picture that was read: wider than tall when the game is stretched, and larger than the panel when the map is zoomed in
     cv::Rect panel;                    // the part of the picture that shows the map
-    double hidden = 0;                 // share of the panel that is transparent in the picture, so nothing is known of it
+    double hidden = 0;                 // share of the panel of which nothing is known: transparent in a screenshot, burnt out by light in a photo
     std::vector<DetectedRing> rings;   // smallest number first; the last one is the newest ring
+    cv::Mat flat;                      // the part of the map that shows, laid flat (8-bit BGR)
+    cv::Rect2d shown;                  // which part of the map that is, 0 to 1 across the map
+    std::array<cv::Point2d, 4> corners{};   // of the whole map in the picture: top left, top right, bottom right, bottom left
+    bool photo = false;                // read as a photo of a screen
     bool found() const { return mapIndex >= 0; }
 };
 
@@ -58,6 +64,10 @@ public:
     // A screenshot of any size and shape: 8-bit BGR, BGRA or gray. Safe to call from several threads at once.
     // Fully transparent pixels (alpha 0) are holes: nothing is known there, so they are neither map nor ring.
     Detection detect(const cv::Mat& image) const;
+    // A photo of a screen, taken with a phone from any angle. Same kinds of picture; there are no holes.
+    Detection detectInPhoto(const cv::Mat& photo, PhotoLook how = PhotoLook::Whole) const;
+    // A picture that may be either, as they lie side by side in a phone's library
+    Detection detectInEither(const cv::Mat& picture) const;
 
 private:
     struct Impl;

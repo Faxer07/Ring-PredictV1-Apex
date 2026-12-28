@@ -5,7 +5,6 @@
 
 #include <opencv2/imgproc.hpp>
 
-#include "MapFinder.h"
 #include "MapSheet.h"
 
 namespace rp {
@@ -38,6 +37,20 @@ std::vector<std::vector<cv::Mat>> picturesOf(const std::vector<MapReference>& ma
     std::vector<std::vector<cv::Mat>> out;
     for (const MapReference& m : maps) out.push_back(m.pictures);
     return out;
+}
+
+// Is this an upright rectangle? On screenshots the corners are at most a thousandth of the map's width off, on photos
+// taken from as straight ahead as one can by hand nearly a hundredth.
+bool liesStraight(const std::array<cv::Point2d, 4>& c) {
+    const double left = (c[0].x + c[3].x) / 2, right = (c[1].x + c[2].x) / 2, top = (c[0].y + c[1].y) / 2, bottom = (c[2].y + c[3].y) / 2;
+    const double off = std::max({std::abs(c[0].x - left), std::abs(c[1].x - right), std::abs(c[0].y - top), std::abs(c[2].y - bottom)});
+    return off < .004 * std::min(right - left, bottom - top);
+}
+
+void keepFlat(const MapSheet& sheet, Detection& out) {
+    out.shown = sheet.shown;
+    const cv::Rect part(cvRound(sheet.shown.x * kSheetSide), cvRound(sheet.shown.y * kSheetSide), cvRound(sheet.shown.width * kSheetSide), cvRound(sheet.shown.height * kSheetSide));
+    out.flat = sheet.flat(part & cv::Rect(0, 0, kSheetSide, kSheetSide)).clone();
 }
 
 } // namespace
@@ -106,7 +119,38 @@ Detection MapDetector::detect(const cv::Mat& image) const {
     out.panel = panel;
     out.hidden = sheet.hidden;
     out.rings = readRings(sheet, d_->references[size_t(place.map)].ringRadii);
+    out.corners = {sheet.square.tl(), {sheet.square.br().x, sheet.square.y}, sheet.square.br(), {sheet.square.x, sheet.square.br().y}};
+    keepFlat(sheet, out);
     return out;
+}
+
+Detection MapDetector::detectInPhoto(const cv::Mat& photo, PhotoLook how) const {
+    Detection out;
+    out.photo = true;
+    const cv::Mat bgr = asBgr(photo);
+    if (bgr.empty()) return out;
+    const MapView view = d_->finder.findInPhoto(bgr, how);
+    if (!view.found()) return out;
+    const MapSheet sheet = layFlat(bgr, view.onto, d_->drawings[size_t(view.map)][size_t(view.drawing)]);
+    out.strength = sheet.strength;
+    if (sheet.strength < kAccept) return out;
+    out.mapIndex = view.map;
+    out.map = sheet.square;
+    out.panel = cv::Rect(sheet.square) & cv::Rect(0, 0, bgr.cols, bgr.rows);
+    out.corners = {view.at(0, 0), view.at(1, 0), view.at(1, 1), view.at(0, 1)};
+    out.hidden = sheet.hidden;
+    out.rings = readRings(sheet, d_->references[size_t(view.map)].ringRadii);
+    keepFlat(sheet, out);
+    return out;
+}
+
+Detection MapDetector::detectInEither(const cv::Mat& picture) const {
+    const Detection photo = detectInPhoto(picture);
+    if (photo.found() && !liesStraight(photo.corners)) return photo;
+    // As straight as in a screenshot, or nowhere to be seen at an angle. A screenshot is read as well one way as the
+    // other; a photo is not, not even one taken from right in front.
+    const Detection shot = detect(picture);
+    return shot.found() && shot.strength > photo.strength - .1 ? shot : photo;
 }
 
 } // namespace rp

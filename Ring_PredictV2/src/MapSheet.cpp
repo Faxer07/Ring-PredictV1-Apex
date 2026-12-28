@@ -202,6 +202,136 @@ bool wholeMapFits(const cv::Mat& mine, const cv::Mat& reference, const Cut& cut,
     return a.dot(b) - kLeast * std::sqrt(a.dot(a) * b.dot(b)) >= -.02 * cv::sum(beside)[0];
 }
 
+// The rest is the same for every sheet: which part of the map shows, how well it agrees, and the colors to compare
+void finish(MapSheet& out, const Cut& cut, const cv::Mat& texture, const MapDrawing& drawing) {
+    cv::Rect shown = partShown(texture, drawing.texture, cut);
+    if (shown.width > .95 * N || wholeMapFits(texture, drawing.texture, cut, shown)) shown = {0, 0, N, N};
+    out.shown = cv::Rect2d(double(shown.x) / N, double(shown.y) / N, double(shown.width) / N, double(shown.height) / N);
+
+    // what lies right at the edge of the panel is mixed with what is beside it
+    const int left = shown.x ? 2 : 0, top = shown.y ? 2 : 0, right = shown.br().x < N ? 2 : 0, bottom = shown.br().y < N ? 2 : 0;
+    cv::Mat part = cv::Mat::zeros(N, N, CV_32F);
+    part(cv::Rect(shown.x + left, shown.y + top, shown.width - left - right, shown.height - top - bottom)).setTo(1);
+    const cv::Mat known = cut.known.mul(part);
+    const cv::Mat inside = cut.inside.mul(part);
+    out.covered = inside > known;
+    out.hidden = double(cv::countNonZero(out.covered)) / std::max(1, cv::countNonZero(inside));
+    out.strength = agreement(texture, drawing.texture, known);
+    out.known = known;
+    out.flat = cut.colors;
+    const auto smoothed = [](const cv::Mat& bgr, const cv::Mat& from, double sigma) {
+        std::vector<cv::Mat> c;
+        cv::split(bgr, c);
+        for (cv::Mat& plane : c) {
+            plane.convertTo(plane, CV_32F);
+            plane = smooth(plane, from, sigma);
+        }
+        cv::Mat all;
+        cv::merge(c, all);
+        return all;
+    };
+    out.colors = smoothed(cut.colors, cut.known, .8);
+    out.map = smoothed(drawing.colors, {}, 1);
+}
+
+// ---- Photos
+
+// How the sheet still lies beside the map's picture, as a bend that changes slowly over the sheet: for each axis
+// a + bx + cy + dxx + exy + fyy, with x and y from -1 to 1
+struct Bend {
+    cv::Matx<double, 6, 2> by = cv::Matx<double, 6, 2>::zeros();
+    static cv::Vec<double, 6> terms(double x, double y) { return {1, x, y, x * x, x * y, y * y}; }
+    cv::Point2d at(double px, double py) const {
+        const cv::Vec<double, 6> t = terms(2 * px / N - 1, 2 * py / N - 1);
+        cv::Point2d p;
+        for (int k = 0; k < 6; ++k) { p.x += t[k] * by(k, 0); p.y += t[k] * by(k, 1); }
+        return p;
+    }
+};
+
+// Measures the bend on blocks all over the sheet and adds it to `bend`. False when too little shows to measure it.
+bool measureBend(const cv::Mat& mine, const cv::Mat& reference, const cv::Mat& known, int reach, Bend& bend) {
+    const int block = 56, step = 28;
+    struct Seen { cv::Vec<double, 6> t; cv::Point2d off; double weight; };
+    std::vector<Seen> seen;
+    for (int y = reach; y + block + reach <= N; y += step)
+        for (int x = reach; x + block + reach <= N; x += step) {
+            const cv::Rect around(x - reach, y - reach, block + 2 * reach, block + 2 * reach);
+            if (cv::countNonZero(known(around)) < around.area()) continue;
+            cv::Mat fit;
+            cv::matchTemplate(mine(around), reference(cv::Rect(x, y, block, block)), fit, cv::TM_CCORR_NORMED);
+            double best = 0;
+            cv::Point at;
+            cv::minMaxLoc(fit, nullptr, &best, nullptr, &at);
+            if (best < .25 || at.x == 0 || at.y == 0 || at.x == 2 * reach || at.y == 2 * reach) continue;
+            const cv::Point2d off(at.x - reach + topBetween(fit.at<float>(at.y, at.x - 1), best, fit.at<float>(at.y, at.x + 1)),
+                                  at.y - reach + topBetween(fit.at<float>(at.y - 1, at.x), best, fit.at<float>(at.y + 1, at.x)));
+            seen.push_back({Bend::terms(2 * (x + block / 2.0) / N - 1, 2 * (y + block / 2.0) / N - 1), off, best * best});
+        }
+    if (seen.size() < 12) return false;
+    cv::Matx<double, 6, 2> found = cv::Matx<double, 6, 2>::zeros();
+    for (int round = 0; round < 8; ++round) {                    // blocks that disagree with the others lose their say
+        cv::Matx<double, 6, 6> a = cv::Matx<double, 6, 6>::zeros();
+        cv::Matx<double, 6, 2> b = cv::Matx<double, 6, 2>::zeros();
+        for (const Seen& s : seen) {
+            cv::Point2d left = s.off;
+            for (int k = 0; k < 6; ++k) { left.x -= s.t[k] * found(k, 0); left.y -= s.t[k] * found(k, 1); }
+            const double t = cv::norm(left) / (round < 3 ? reach : 2.0);
+            const double w = round == 0 ? s.weight : t < 1 ? s.weight * (1 - t * t) * (1 - t * t) : 0;
+            for (int p = 0; p < 6; ++p) {
+                b(p, 0) += w * s.t[p] * s.off.x;
+                b(p, 1) += w * s.t[p] * s.off.y;
+                for (int q = 0; q < 6; ++q) a(p, q) += w * s.t[p] * s.t[q];
+            }
+        }
+        // the parts that bend are held back a little: where only a corner of the map shows they could run away
+        for (int p = 0; p < 6; ++p) a(p, p) += p < 3 ? 1e-6 : .3;
+        if (!cv::solve(a, b, found, cv::DECOMP_CHOLESKY)) return false;
+    }
+    bend.by += found;
+    return true;
+}
+
+// Where light on the screen, or a photo that is too bright, has left nothing but white: larger places in which two of
+// the three colors are at their limit. Names and marks on the map are white as well, but thin.
+cv::Mat burntOut(const cv::Mat& bgr) {
+    std::vector<cv::Mat> c;
+    cv::split(bgr, c);
+    cv::Mat low, high, second;
+    cv::min(c[0], c[1], low);
+    cv::max(c[0], c[1], high);
+    cv::min(high, c[2], high);
+    cv::max(low, high, second);
+    cv::Mat out = second >= 250;
+    cv::morphologyEx(out, out, cv::MORPH_OPEN, cv::getStructuringElement(cv::MORPH_ELLIPSE, {9, 9}));
+    cv::dilate(out, out, cv::getStructuringElement(cv::MORPH_ELLIPSE, {13, 13}));
+    return out;
+}
+
+// The map out of a photo, laid flat along the view and the bend
+Cut cutOut(const cv::Mat& photo, const cv::Matx33d& onto, const Bend& bend) {
+    Cut out;
+    cv::Mat ax(N, N, CV_32F), ay(N, N, CV_32F);
+    for (int y = 0; y < N; ++y)
+        for (int x = 0; x < N; ++x) {
+            const cv::Point2d off = bend.at(x + .5, y + .5);
+            const cv::Vec3d q = onto * cv::Vec3d((x + .5 + off.x) / N, (y + .5 + off.y) / N, 1);
+            const bool ahead = q[2] > 1e-6;
+            ax.at<float>(y, x) = ahead ? float(q[0] / q[2] - .5) : -1e4f;
+            ay.at<float>(y, x) = ahead ? float(q[1] / q[2] - .5) : -1e4f;
+        }
+    cv::remap(photo, out.colors, ax, ay, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+    out.known = cv::Mat(N, N, CV_32F);
+    for (int y = 0; y < N; ++y)
+        for (int x = 0; x < N; ++x) {
+            const float u = ax.at<float>(y, x), v = ay.at<float>(y, x);
+            out.known.at<float>(y, x) = u >= 1 && v >= 1 && u <= float(photo.cols - 2) && v <= float(photo.rows - 2) ? 1.f : 0.f;
+        }
+    out.inside = out.known.clone();
+    out.known.setTo(0, burntOut(out.colors));
+    return out;
+}
+
 } // namespace
 
 MapDrawing::MapDrawing(const cv::Mat& bgr) : colors(bgr), texture(textureOf(grayOf(bgr), {})) {}
@@ -217,33 +347,42 @@ MapSheet layFlat(const cv::Mat& bgr, const cv::Mat& holes, const cv::Rect2d& squ
         texture = textureOf(grayOf(cut.colors), cut.known);
         if (turn == 2 || !settle(texture, drawing.texture, cut.known, out.square)) break;
     }
-    cv::Rect shown = partShown(texture, drawing.texture, cut);
-    if (shown.width > .95 * N || wholeMapFits(texture, drawing.texture, cut, shown)) shown = {0, 0, N, N};
-    out.shown = cv::Rect2d(double(shown.x) / N, double(shown.y) / N, double(shown.width) / N, double(shown.height) / N);
+    finish(out, cut, texture, drawing);
+    return out;
+}
 
-    // what lies right at the edge of the panel is mixed with what is beside it
-    const int left = shown.x ? 2 : 0, top = shown.y ? 2 : 0, right = shown.br().x < N ? 2 : 0, bottom = shown.br().y < N ? 2 : 0;
-    cv::Mat part = cv::Mat::zeros(N, N, CV_32F);
-    part(cv::Rect(shown.x + left, shown.y + top, shown.width - left - right, shown.height - top - bottom)).setTo(1);
-    const cv::Mat known = cut.known.mul(part);
-    const cv::Mat inside = cut.inside.mul(part);
-    out.covered = inside > known;
-    out.hidden = double(cv::countNonZero(out.covered)) / std::max(1, cv::countNonZero(inside));
-    out.strength = agreement(texture, drawing.texture, known);
-    out.known = known;
-    const auto smoothed = [](const cv::Mat& bgr, const cv::Mat& from, double sigma) {
-        std::vector<cv::Mat> c;
-        cv::split(bgr, c);
-        for (cv::Mat& plane : c) {
-            plane.convertTo(plane, CV_32F);
-            plane = smooth(plane, from, sigma);
-        }
-        cv::Mat all;
-        cv::merge(c, all);
-        return all;
-    };
-    out.colors = smoothed(cut.colors, cut.known, .8);
-    out.map = smoothed(drawing.colors, {}, 1);
+MapSheet layFlat(const cv::Mat& photo, const cv::Matx33d& onto, const MapDrawing& drawing) {
+    MapSheet out;
+    out.photo = true;
+    const auto at = [&onto](double x, double y) { const cv::Vec3d q = onto * cv::Vec3d(x, y, 1); return cv::Point2d(q[0] / q[2], q[1] / q[2]); };
+    const cv::Point2d corners[4] = {at(0, 0), at(1, 0), at(1, 1), at(0, 1)};
+    cv::Point2d least = corners[0], most = corners[0];
+    double area = 0;
+    for (int i = 0; i < 4; ++i) {
+        least = {std::min(least.x, corners[i].x), std::min(least.y, corners[i].y)};
+        most = {std::max(most.x, corners[i].x), std::max(most.y, corners[i].y)};
+        area += corners[i].cross(corners[(i + 1) % 4]) / 2;
+    }
+    out.square = cv::Rect2d(least, most);
+
+    // A map larger than the sheet is averaged down first, so that the screen's own pixels do not turn into noise
+    cv::Mat small = photo;
+    cv::Matx33d view = onto;
+    const double k = N / std::sqrt(std::max(std::abs(area), 1.0));
+    if (k < 1) {
+        cv::resize(photo, small, cv::Size(std::max(1, cvRound(photo.cols * k)), std::max(1, cvRound(photo.rows * k))), 0, 0, cv::INTER_AREA);
+        view = cv::Matx33d(double(small.cols) / photo.cols, 0, 0, 0, double(small.rows) / photo.rows, 0, 0, 0, 1) * onto;
+    }
+    Bend bend;
+    Cut cut;
+    cv::Mat texture;
+    for (const int reach : {9, 5, 4, 0}) {
+        cut = cutOut(small, view, bend);
+        if (cv::countNonZero(cut.known) < N * N / 25) return out;
+        texture = textureOf(grayOf(cut.colors), cut.known);
+        if (!reach || !measureBend(texture, drawing.texture, cut.known, reach, bend)) break;
+    }
+    finish(out, cut, texture, drawing);
     return out;
 }
 

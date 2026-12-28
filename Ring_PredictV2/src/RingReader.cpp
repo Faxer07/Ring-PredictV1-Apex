@@ -151,6 +151,23 @@ Circle onEdge(const cv::Mat& plane, Circle c, bool anySize) {
     return Probe(c.r).judge(plane, c.x, c.y);
 }
 
+// How much of a circle's step falls within a few pixels: about 1 for a painted edge, far less where a plane only
+// slopes, as light on a screen does
+const double kEdge = .55;
+double edgeOf(const cv::Mat& plane, const Circle& c) {
+    if (c.step <= 0) return 0;
+    std::vector<float> steps;
+    const int rays = std::clamp(cvRound(CV_PI * c.r), 48, 240);
+    for (int i = 0; i < rays; ++i) {
+        const double cos = std::cos(2 * CV_PI * i / rays), sin = std::sin(2 * CV_PI * i / rays);
+        const float step = between(plane, c.x + (c.r - 3.5) * cos, c.y + (c.r - 3.5) * sin) - between(plane, c.x + (c.r + 3.5) * cos, c.y + (c.r + 3.5) * sin);
+        if (!std::isnan(step)) steps.push_back(step);
+    }
+    if (steps.size() < 14) return 0;
+    std::nth_element(steps.begin(), steps.begin() + long(steps.size() / 2), steps.end());
+    return steps[steps.size() / 2] / c.step;
+}
+
 struct Area { double x = 0, y = 0, within = 1e9; };                                 // where the middle of a circle may be
 
 // The best circles of radius `r` with their middle on the map and in `area`
@@ -274,6 +291,28 @@ cv::Mat withoutStorm(const MapSheet& sheet, const Circle& storm) {
     return out;
 }
 
+// The paint without what changes slowly over the sheet: light that lies on the screen in a photo
+cv::Mat withoutLight(const cv::Mat& paint) {
+    const int part = 4;                                                            // measured on a smaller copy: it is smooth anyway
+    const double sigma = 25.0 / part;
+    cv::Mat clean = paint.clone(), known(N, N, CV_32F), slow, share;
+    for (int y = 0; y < N; ++y) {
+        cv::Vec3f* row = clean.ptr<cv::Vec3f>(y);
+        float* there = known.ptr<float>(y);
+        for (int x = 0; x < N; ++x) {
+            there[x] = std::isnan(row[x][0]) ? 0.f : 1.f;
+            if (!there[x]) row[x] = {0, 0, 0};
+        }
+    }
+    cv::resize(clean, slow, {N / part, N / part}, 0, 0, cv::INTER_AREA);
+    cv::resize(known, share, {N / part, N / part}, 0, 0, cv::INTER_AREA);
+    cv::GaussianBlur(slow, slow, {}, sigma, sigma, cv::BORDER_REPLICATE);
+    cv::GaussianBlur(share, share, {}, sigma, sigma, cv::BORDER_REPLICATE);
+    for (int y = 0; y < slow.rows; ++y) for (int x = 0; x < slow.cols; ++x) slow.ptr<cv::Vec3f>(y)[x] /= std::max(share.ptr<float>(y)[x], 1e-3f);
+    cv::resize(slow, slow, {N, N}, 0, 0, cv::INTER_LINEAR);
+    return paint - slow;                                                           // what is not known stays not known
+}
+
 } // namespace
 
 std::vector<DetectedRing> readRings(const MapSheet& sheet, const std::vector<std::array<double, 5>>& sizes) {
@@ -282,6 +321,7 @@ std::vector<DetectedRing> readRings(const MapSheet& sheet, const std::vector<std
     cv::Mat paint = paintOver(sheet);
     const Circle storm = stormCircle(planesOf(paint).clear);
     if (storm.r > 0) paint = withoutStorm(sheet, storm);
+    if (sheet.photo) paint = withoutLight(paint);
     const Planes planes = planesOf(paint);
     const bool wholeMap = sheet.shown.width > .93;
 
@@ -311,6 +351,7 @@ std::vector<DetectedRing> readRings(const MapSheet& sheet, const std::vector<std
                     most = std::max(most, step);
                 }
                 if (least < .35 * most) continue;
+                if (sheet.photo && edgeOf(planes.pale, c) < kEdge) continue;
                 if (c.worth() > next.circle.worth()) next = {c, n, &size};
             }
         }
@@ -341,7 +382,7 @@ std::vector<DetectedRing> readRings(const MapSheet& sheet, const std::vector<std
         for (const auto& size : sizes) {
             if (newest.n && &size != newest.size) continue;
             for (const Circle& c : circlesOf(planes.green, radius(size, revealed.n), area, 3))
-                if (c.score >= 1 && c.step >= 4 && c.score > revealed.circle.score) { revealed.circle = c; revealed.size = &size; }
+if (c.score >= 1 && c.step >= 4 && c.score > revealed.circle.score && (!sheet.photo || edgeOf(planes.green, c) >= kEdge)) { revealed.circle = c; revealed.size = &size; }
         }
         if (revealed.size) add(RingKind::Revealed, revealed);
     }
