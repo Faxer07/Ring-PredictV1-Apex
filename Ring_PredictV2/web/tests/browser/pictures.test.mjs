@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { inMeters, near, photo, photos, rings, screenshot, until, visit, withBrowser } from './page.mjs';
+import { asked, inMeters, loaded, near, photo, photos, rings, screenshot, until, visit, withBrowser } from './page.mjs';
 
 withBrowser();
 
@@ -35,6 +35,29 @@ async function readsAll(page, input, pictures) {
 
 visit('photos of a screen: the map and its rings', {}, page => readsAll(page, '#from-camera',
     photos.map(p => ({ file: photo(p.name), map: p.map, found: p.rings, what: p.name }))));
+
+// A phone held upright saves its photo lying on its side, with a note how to turn it: 6 in the field "orientation" of its
+// EXIF data. Some apps lose that note when they send the photo on (1), and the map is found then too.
+// `quarters`: how far the picture itself is turned to the right.
+async function lying(page, file, note, quarters) {
+    const picture = await page.evaluate(async ({ address, quarters }) => {
+        const seen = await createImageBitmap(await (await fetch(address)).blob()), { width, height } = seen, pen = document.createElement('canvas').getContext('2d');
+        [pen.canvas.width, pen.canvas.height] = quarters % 2 ? [height, width] : [width, height];
+        pen.translate(pen.canvas.width / 2, pen.canvas.height / 2);
+        pen.rotate(quarters * Math.PI / 2);
+        pen.drawImage(seen, -width / 2, -height / 2);
+        return pen.canvas.toDataURL('image/jpeg', .92).split(',')[1];
+    }, { address: `data:image/jpeg;base64,${readFileSync(file, 'base64')}`, quarters });
+    const jpeg = Buffer.from(picture, 'base64'), exif = `ffe100224578696600004d4d002a0000000800010112000300000001000${note}000000000000`;
+    return Buffer.concat([jpeg.subarray(0, 2), Buffer.from(exif, 'hex'), jpeg.subarray(2)]);
+}
+visit('a photo that lies on its side is read, with the note how to turn it and without', {}, async page => {
+    const { map, rings: found } = photos.find(p => p.name === 'by-hand'), pictures = [];
+    for (const [note, quarters] of [[6, 3], [1, 1]]) {
+        pictures.push({ file: { name: 'IMG_0001.jpg', mimeType: 'image/jpeg', buffer: await lying(page, photo('by-hand'), note, quarters) }, map, found, what: `note ${note}` });
+    }
+    await readsAll(page, '#from-camera', pictures);
+});
 
 // The same positions as in tests/RealScreens.h
 visit('screenshots, too: the map and its rings', {}, page => readsAll(page, '#from-library', [
@@ -117,6 +140,16 @@ visit('no map in the picture, and no picture in the file', { rings: { map: 'OLYM
     await until(page, () => document.querySelector('#status .bad span')?.textContent === 'No map detected in Screenshot_202…chrome.jpg — use a screenshot of the in-game map and try again.');
     const [line, words] = await page.evaluate(() => ['#status .bad', '#status .bad span'].map(e => document.querySelector(e).getBoundingClientRect().right));
     assert.ok(words <= line, 'the words stay inside the line');
+});
+
+let learning;
+visit('the page is left just when the reader opens its pictures of the maps, and comes back', { before: () => { learning = asked('/match/', 6); } }, async page => {
+    await learning;
+    await page.reload();
+    await loaded(page);
+    await page.setInputFiles('#from-camera', photo('by-hand'));
+    await checking(page);
+    assert.equal(await page.innerText('#check-text'), 'Storm Point, Ring 2 read off your photo. Check it, then confirm.');
 });
 
 visit('the picture picked last is the one that counts', {}, async page => {

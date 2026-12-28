@@ -315,6 +315,9 @@ about once a second. When it recognizes one of the five maps it draws a line aro
 photo by itself. The round button takes one at any time, the button beside it opens your pictures, and `2×` zooms in if
 the camera can.
 
+The map may lean up to about 30 degrees to either side in the photo, and the photo may lie on its side or upside down.
+Around 45 degrees the map is mostly not found.
+
 What was read is put on the map at once, and a card shows it: the map and how well it matched, the ring and the
 confidence in it. `SHOW PHOTO` lays the photo over the map, so you can see whether the circles agree. Pick another map
 or ring if one is wrong, drag a circle that is off, then press `CONFIRM`. `DISCARD` puts back what was there before.
