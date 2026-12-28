@@ -2,5 +2,14 @@
   "name": "ring-predictor-web",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=20" }
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "start": "node tools/serve.mjs",
+    "test": "node --test --test-reporter=spec \"tests/*.test.mjs\"",
+    "test:browser": "node --test --test-reporter=spec \"tests/browser/*.test.mjs\""
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
 }

@@ -50,10 +50,10 @@ function render() {
     const body = $('#location-body'), title = $('#location-title');
     outlined = false;
     const [, name, where] = /^(.*) (\(on [^()]*\))$/.exec(page.title) ?? [];                 // "(on STORM POINT)" stays in one piece
-    title.replaceChildren(...(where ? [`${name} `, make('span', { class: 'whole' }, where)] : [page.title]));
+    title.replaceChildren(...(where ? [`${name} `, make('span', { class: 'whole' }, where)] : [page.exists ? page.title : 'LOCATION NOT FOUND']));
     if (!page.exists) {
         map = null;
-        body.replaceChildren(make('p', {}, `${page.title || 'This location'} is not in the data files any more. Go back to Maps for the locations that are.`));
+        body.replaceChildren(make('p', {}, 'This location is not in the data files. Go back to Maps for the ones that are.'));
         return;
     }
     const { view, zones, frequency, pull, steps } = page, parts = [];
@@ -78,9 +78,11 @@ function render() {
     }
 }
 
+const index = number => Number.isInteger(number) && number < 1e6 ? number : -1;       // an address can say anything
+
 export function start() {
-    onPrepare('location', async ([m, p]) => {
-        const mine = asked = `${m}-${p}`;
+    onPrepare('location', async numbers => {
+        const m = index(numbers[0]), p = index(numbers[1]), mine = asked = `${m}-${p}`;
         page = null;
         const answer = await session.location(m, p);
         if (asked !== mine) return;

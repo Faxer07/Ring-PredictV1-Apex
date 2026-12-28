@@ -1,0 +1,151 @@
+// The built page in a real browser, the way a phone holds it.
+//
+//   RP_BROWSER    chromium (the default), webkit or firefox
+//   RP_PICTURES   a folder: each test that fails leaves a picture of the page there
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { build } from '../../tools/build.mjs';
+import { serve } from '../../tools/serve.mjs';
+
+const playwright = createRequire(import.meta.url)('playwright');
+export const browserName = process.env.RP_BROWSER ?? 'chromium';
+export const chromiumOnly = browserName === 'chromium' ? false : 'only Chromium lets a test do this';
+
+const fixtures = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'tests', 'fixtures');
+export const photo = name => join(fixtures, 'photos', `${name}.jpg`);
+export const screenshot = name => join(fixtures, 'screens', `${name}.webp`);
+export const photos = JSON.parse(readFileSync(join(fixtures, 'photos', 'photos.json'), 'utf8')).map(p => ({ ...p, name: p.file.replace('.jpg', '') }));
+export const maps = JSON.parse(readFileSync(join(fixtures, '..', '..', 'data', 'maps.json'), 'utf8'));
+
+let folder, server, browser;
+export let address = '';
+export const withBrowser = (forChromium = {}) => {
+    before(async () => {
+        folder = mkdtempSync(join(tmpdir(), 'ring-predictor-'));
+        ({ server, address } = await serve(build(folder)));
+        // Firefox takes a phone's pointer from its settings; the others from `hasTouch`
+        const firefoxUserPrefs = { 'ui.primaryPointerCapabilities': 1, 'ui.allPointerCapabilities': 1 };
+        browser = await playwright[browserName].launch({ chromium: forChromium, firefox: { firefoxUserPrefs } }[browserName]);
+    });
+    after(async () => {
+        await browser?.close();
+        server?.close();
+        rmSync(folder, { recursive: true, force: true });
+    });
+};
+
+// One more file on the server
+export const place = (name, text) => writeFileSync(join(folder, name), text);
+
+// A test on a page of its own. Fails as well when the page has reported an error, unless the test expects it.
+//   at          what comes after the address: '#maps'
+//   rings       a game that is going on: { map, stage, rings }
+//   switches    of the Settings page
+//   init        [function, argument] pairs that run in the page before anything of its own does
+//   expect      errors that belong to the test, as regular expressions
+export function visit(name, { at = '', width = 390, height = 664, touch = true, rings, switches, init = [], expect = [], skip = false, ready = true, ...more }, work) {
+    test(name, { skip, timeout: 120000 }, async t => {
+        const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch && browserName !== 'firefox', serviceWorkers: 'block', ...more });
+        const page = await context.newPage(), errors = [];
+        page.setDefaultTimeout(30000);
+        page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+        page.on('pageerror', e => errors.push(e.stack ?? e.message));
+        await page.addInitScript(({ rings, switches }) => {
+            if (sessionStorage.getItem('begun')) return;         // only the first time: a reload finds what the page has kept
+            sessionStorage.setItem('begun', 'yes');
+            if (rings) localStorage.setItem('ring-predictor.rings', JSON.stringify(rings));
+            if (switches) localStorage.setItem('ring-predictor.switches', JSON.stringify(switches));
+        }, { rings, switches });
+        for (const [script, about] of init) await page.addInitScript(script, about);
+        try {
+            await page.goto(address + at);
+            if (ready) await loaded(page);
+            await work(page, t);
+            assert.deepEqual(errors.filter(e => !expect.some(known => known.test(e))), [], 'the page reported errors');
+        } catch (e) {
+            if (process.env.RP_PICTURES) {
+                mkdirSync(process.env.RP_PICTURES, { recursive: true });
+                await page.screenshot({ path: join(process.env.RP_PICTURES, `${browserName} ${name.replace(/[^\w ]+/g, ' ').trim()}.png`) }).catch(() => {});
+            }
+            throw e;
+        } finally {
+            await context.close();
+        }
+    });
+}
+
+export const loaded = page => page.waitForSelector('.chips[aria-busy="false"]', { state: 'attached' });
+export const pause = ms => new Promise(done => setTimeout(done, ms));
+
+// Waits until `look()` in the page answers with something true, and answers with it. `look` may be asynchronous, which the
+// browser driver's own waitForFunction() takes for true at once.
+export async function until(page, look, about) {
+    for (const end = Date.now() + 30000; ; await pause(40)) {
+        const seen = await page.evaluate(look, about);
+        if (seen) return seen;
+        assert.ok(Date.now() < end, `this never came true in the page: ${look}${about === undefined ? '' : `, with ${JSON.stringify(about)}`}`);
+    }
+}
+
+// The rings as the page keeps them. They are written a moment after the last change.
+export async function rings(page) {
+    await pause(400);
+    return page.evaluate(() => JSON.parse(localStorage.getItem('ring-predictor.rings')));
+}
+
+export function near(actual, wanted, meters, what) {
+    assert.ok(actual, `${what} is missing`);
+    const off = Math.hypot(actual[0] - wanted[0], actual[1] - wanted[1]);
+    assert.ok(off <= meters, `${what} is ${off.toFixed(1)} m from where it should be`);
+}
+
+// Where a ring of a test picture lies, in meters: { u, v } says it in parts of the map
+export const inMeters = (map, { u, v }) => { const { sizeMeters } = maps.find(m => m.name === map); return [u * sizeMeters, v * sizeMeters]; };
+
+// A place on the map in pixels of the window, while the whole map is on show
+export async function onMap(page, map, x, y) {
+    const box = await page.locator('#map').boundingBox(), { view } = maps.find(m => m.name === map);
+    const k = Math.min(box.width, box.height) / view.spanMeters;
+    return { x: box.x + box.width / 2 + (x - view.x) * k, y: box.y + box.height / 2 + (y - view.y) * k };
+}
+
+export const still = page => page.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity));
+
+// ---- A camera and a screen that show what the test puts in front of them
+
+function devices() {
+    const canvas = document.createElement('canvas'), pen = canvas.getContext('2d');
+    let picture = null;
+    canvas.width = 1280;
+    canvas.height = 720;
+    setInterval(() => {
+        if (picture) pen.drawImage(picture, 0, 0);
+        else { pen.fillStyle = '#202020'; pen.fillRect(0, 0, canvas.width, canvas.height); }
+        pen.fillStyle = `rgb(${performance.now() % 3 | 0},0,0)`;     // so that each frame is a new one
+        pen.fillRect(0, 0, 1, 1);
+    }, 60);
+    const streams = [];
+    const stream = async () => {
+        if (devices.refused) throw new DOMException('refused by the test', devices.refused);
+        streams.push(canvas.captureStream(15));
+        return streams.at(-1);
+    };
+    const devices = {
+        refused: '', streams,
+        show: async address => {
+            const next = await createImageBitmap(await (await fetch(address)).blob());
+            [canvas.width, canvas.height, picture] = [next.width, next.height, next];
+        },
+        live: () => streams.filter(s => s.getTracks().some(t => t.readyState === 'live')).length,
+    };
+    const media = { getUserMedia: stream, getDisplayMedia: stream };
+    Object.defineProperty(navigator, 'mediaDevices', { value: media, configurable: true });
+    globalThis.devices = devices;
+}
+export const withDevices = [devices];
+export const show = (page, file) => page.evaluate(address => devices.show(address), `data:image/${file.endsWith('webp') ? 'webp' : 'jpeg'};base64,${readFileSync(file).toString('base64')}`);

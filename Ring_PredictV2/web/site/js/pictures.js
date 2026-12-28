@@ -3,6 +3,7 @@
 import { $ } from './dom.js';
 import * as camera from './camera.js';
 import * as check from './check.js';
+import { loaded } from './data-files.js';
 import * as home from './home.js';
 import { buzz, can } from './phone.js';
 import * as reader from './reader.js';
@@ -48,6 +49,7 @@ async function bring(file, source, look) {
     scrollTo({ top: 0, behavior: 'smooth' });
     scanning(address);
     try {
+        await loaded;
         await session.reading(source, name);
         const result = await reader.read(file, look);
         if (mine === turn) await take(result, { source, name, look });
@@ -74,6 +76,7 @@ async function captureScreen() {
     let told = false, found = null;
     try {
         await toTheMap();
+        await loaded;
         await session.reading('screen', '');
         video.srcObject = stream;
         video.muted = true;
@@ -94,8 +97,9 @@ async function captureScreen() {
 }
 
 export function start() {
+    const native = () => $('#from-camera').click(), library = () => $('#from-library').click();
     check.start();
-    camera.start({ take, native: () => $('#from-camera').click(), library: () => $('#from-library').click() });
+    camera.start({ take, native, library });
     session.addEventListener('status', ({ detail }) => (camera.isOpen() ? camera.status(detail) : check.status(detail)));
 
     // The player says it is another map: the reader still holds the picture
@@ -115,8 +119,8 @@ export function start() {
     });
     picked($('#from-camera'), 'camera', 'photo');
     picked($('#from-library'), 'file', 'either');
-    for (const id of ['#upload', '#pick']) $(id).addEventListener('click', () => $('#from-library').click());
-    for (const id of ['#shoot', '#take']) $(id).addEventListener('click', can.captureScreen ? captureScreen : camera.open);
+    for (const id of ['#upload', '#pick']) $(id).addEventListener('click', library);
+    for (const id of ['#shoot', '#take']) $(id).addEventListener('click', { camera: camera.open, screen: captureScreen, file: library }[can.from]);
 
     addEventListener('paste', event => {
         const file = [...event.clipboardData?.files ?? []].find(f => f.type.startsWith('image/'));

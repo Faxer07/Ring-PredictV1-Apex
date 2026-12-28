@@ -1,4 +1,5 @@
 // Starts the page: the odds first, so that there is something to use, then the reader for pictures in the background
+import * as camera from './camera.js';
 import * as files from './data-files.js';
 import * as home from './home.js';
 import * as places from './location.js';
@@ -27,12 +28,11 @@ async function start() {
     home.start();
     maps.start();
     places.start();
+    settings.start();
     pictures.start();
-    const loaded = files.load();
-    settings.start(loaded);
     let trouble;
     try {
-        trouble = await loaded;
+        trouble = await files.load();
     } catch (e) {
         say(navigator.onLine === false ? 'You are offline, and the page has not been loaded completely yet.' : `The page did not load completely. ${e.message}. Load it again.`, 'bad');
         return;
@@ -44,6 +44,7 @@ async function start() {
     route.onLeave(() => say(''));                                // a line belongs to the page it was said on
     route.start();
     if (trouble) say(trouble, 'bad');
+    camera.goOn();
     pictures.warmUp();
 
     // Without a network the page still opens. Not inside another page: claude.ai serves it in a frame, its own way.

@@ -19,9 +19,9 @@ const TYPES = {
 export function serve(where, port = 0, host = '127.0.0.1') {
     const folder = resolve(where);
     const server = createServer(async (request, response) => {
-        const path = normalize(decodeURIComponent(new URL(request.url, 'http://x').pathname));
-        const file = join(folder, path.endsWith(sep) ? join(path, 'index.html') : path);
         try {
+            const path = normalize(decodeURIComponent(new URL(request.url, 'http://x').pathname));
+            const file = join(folder, path.endsWith(sep) ? join(path, 'index.html') : path);
             if (!file.startsWith(folder + sep)) throw new Error('outside');
             const body = await readFile(file);
             response.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Content-Length': body.length, 'Cache-Control': 'no-cache' });

@@ -6,6 +6,11 @@ import { session } from './session.js';
 export const NAMES = ['maps.json', 'zoneStats.json', 'recordedGames.json'];
 export let texts = ['', '', ''];
 
+let settle;
+// Settles when the data is in use, or did not arrive. A picture can be on its way before that.
+export const loaded = new Promise((resolve, reject) => { settle = { resolve, reject }; });
+loaded.catch(() => {});
+
 const builtIn = name => fetch(new URL(`../data/${name}`, import.meta.url)).then(response => {
     if (!response.ok) throw new Error(`${name} did not arrive`);
     return response.text();
@@ -18,6 +23,17 @@ async function use(next) {
 
 // Answers with a sentence when the player's own files could not be used
 export async function load() {
+    try {
+        const trouble = await start();
+        settle.resolve();
+        return trouble;
+    } catch (e) {
+        settle.reject(e);
+        throw e;
+    }
+}
+
+async function start() {
     const own = await Promise.all(NAMES.map(keptFile));
     if (own.some(Boolean)) {
         try {

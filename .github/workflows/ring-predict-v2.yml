@@ -1,5 +1,6 @@
 # Builds Ring_PredictV2 and runs its tests on Linux and on Windows. The Windows job also packages the program
-# with the libraries it needs, as a downloadable artifact.
+# with the libraries it needs, as a downloadable artifact. The web version is tested in the engines of Chrome, Safari and
+# Firefox, and its two WebAssembly modules are built from the C++ sources and tested as well.
 name: Ring_PredictV2
 
 on:
@@ -109,3 +110,90 @@ jobs:
         with:
           name: Ring_PredictV2-windows
           path: package/bin
+
+  web:
+    name: Web version (${{ matrix.browser }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit, firefox]
+    defaults:
+      run:
+        working-directory: Ring_PredictV2/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Ring_PredictV2/web/package-lock.json
+      - name: Install Playwright and the browser
+        run: |
+          npm ci
+          npx playwright install --with-deps ${{ matrix.browser }}
+      - name: Test the parts
+        run: npm test
+      - name: Test the page
+        run: npm run test:browser
+        env:
+          RP_BROWSER: ${{ matrix.browser }}
+          RP_PICTURES: ${{ runner.temp }}/pictures
+      - name: Upload the pictures of failed tests
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ring_PredictV2-web-failed-${{ matrix.browser }}
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: ignore
+      - name: Put the page together
+        if: ${{ matrix.browser == 'chromium' }}
+        run: npm run build
+      - name: Upload the page                             # plain files for any web server
+        if: ${{ matrix.browser == 'chromium' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ring_PredictV2-web
+          path: Ring_PredictV2/web/dist
+
+  engine:
+    name: Web version (modules from the C++ sources)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Ring_PredictV2/web/package-lock.json
+      - name: Install Emscripten 4.0.9
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build nlohmann-json3-dev
+          git clone --depth 1 --branch 4.0.9 https://github.com/emscripten-core/emsdk "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install 4.0.9
+          "$RUNNER_TEMP/emsdk/emsdk" activate 4.0.9
+      - name: Keep OpenCV from one run to the next       # building it takes most of the time
+        uses: actions/cache@v4
+        with:
+          path: |
+            work/cv/lib
+            work/cv/include
+          key: opencv-for-the-browser-${{ hashFiles('Ring_PredictV2/web/engine/opencv.sh') }}
+      - name: Build the modules
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          Ring_PredictV2/web/tools/build-engine.sh work
+          ls -l Ring_PredictV2/web/site/engine
+      - name: Test them
+        working-directory: Ring_PredictV2/web
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm test
+          node --test tests/browser/pictures.test.mjs
+      - name: Upload the modules                          # for web/site/engine, after a change in the C++ sources
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ring_PredictV2-web-engine
+          path: Ring_PredictV2/web/site/engine

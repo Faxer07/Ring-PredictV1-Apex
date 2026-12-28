@@ -1,7 +1,7 @@
 // The page's side of the map reader. The worker is started before it is needed, and again when it could not load or when the
 // data files bring other maps.
 import { Asking } from './asking.js';
-import { texts } from './data-files.js';
+import { loaded, texts } from './data-files.js';
 
 const HEAVY = 256e6;                                             // bytes: a hard picture can take 400 MB
 
@@ -13,7 +13,8 @@ function sleep() {
     heavy = false;
 }
 
-function awake() {
+async function awake() {
+    await loaded;
     if (worker && learned !== texts[0]) sleep();
     if (!worker) {
         const mine = worker = new Asking(new URL('./reader-worker.js', import.meta.url));

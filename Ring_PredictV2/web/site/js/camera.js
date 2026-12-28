@@ -1,20 +1,27 @@
 // The live camera. It looks at the picture about once a second, and when it sees one of the maps it takes the photo by
 // itself. The button takes one at any time. Without a camera for the page, the phone's own camera app is one tap further.
+import { loaded } from './data-files.js';
 import { $, write } from './dom.js';
 import { signed } from './parts.js';
 import { buzz, can } from './phone.js';
 import * as reader from './reader.js';
 import { session } from './session.js';
+import { recall, remember } from './store.js';
 import { switches } from './switches.js';
 
 const AIM = 'Point the camera at the map on your screen.', PRESS = 'Point the camera at the map, then press the button.';
 const WATCH_FOR = 90000;                                         // then it stops looking by itself: it warms the phone
 const RINGLESS = 3;                                              // a map without a ring: look so many times more before believing it
 const SHOW_FOUND = 450;
+const AT_ONCE = 800;                                             // a refusal this quick is nobody's answer: there is no camera for this page
+const AFTER_RELOAD = 60000;
+const NO_READER = 'The part that reads pictures did not load. Check your connection, then try again.';
 
 const dialog = $('#camera'), video = $('#live'), frozen = $('#frozen'), found = $('#found'), lens = $('#lens'), shutter = $('#shutter');
 let to = null;                                                   // where a reading goes: { take, native, library }
 let stream = null, watching = 0, taking = false;
+const inFrame = top !== self;
+let off = false;                                                 // refused once: from then on the button leads to the camera app
 
 export const isOpen = () => dialog.open;
 const words = map => session.info.maps[map].words;
@@ -36,23 +43,31 @@ const REFUSED = {
     NotReadableError: 'Another app is using the camera. Close it and try again, or take the photo with the camera app.',
 };
 
-function refuse(error) {
+function refuse(error, waited) {
     dialog.classList.add('off');
+    off = error.name === 'NotAllowedError';
     write($('#refused-why'), REFUSED[error.name] ?? 'The camera did not start. Take the photo with the camera app of your phone, or upload a screenshot.');
     $('#native').hidden = error.name === 'NotFoundError';
     $('#refused').hidden = false;
+    // The Claude app on a phone is such a place. The tap still counts, so the camera app can open right away; the panel
+    // behind it is for browsers that do not let it.
+    if (off && waited < AT_ONCE) to.native();
 }
 
 async function turnOn() {
+    const asked = performance.now();
+    // claude.ai asks for the camera itself, and loads the page again after a yes: goOn() is what comes then
+    if (inFrame) remember('camera', Date.now());
     try {
         const wanted = { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } };
         const next = await navigator.mediaDevices.getUserMedia({ video: wanted, audio: false });
         if (!isOpen()) { next.getTracks().forEach(track => track.stop()); return; }
         stream = next;
     } catch (error) {
-        if (isOpen()) refuse(error);
+        if (isOpen()) refuse(error, performance.now() - asked);
         return;
     }
+    remember('camera', 0);
     video.srcObject = stream;
     await video.play().catch(() => {});
     const [track] = stream.getVideoTracks(), { zoom } = track.getCapabilities?.() ?? {};
@@ -71,7 +86,7 @@ function turnOff() {
 }
 
 export function open() {
-    if (!can.camera) { to.native(); return; }
+    if (!can.camera || off) { to.native(); return; }
     dialog.classList.remove('off');
     $('#refused').hidden = true;
     found.classList.remove('on');
@@ -85,6 +100,7 @@ export function open() {
 
 export function close() {
     turnOff();
+    remember('camera', 0);
     if (isOpen()) dialog.close();
 }
 
@@ -114,7 +130,7 @@ async function watch() {
             result = await reader.closer();
             if (!going()) return;
         } catch {
-            if (going()) status({ text: 'The part that reads pictures did not load. Check your connection, then try again.', kind: 'bad' });
+            if (going()) status({ text: NO_READER, kind: 'bad' });
             return;
         }
         if (result.map < 0) continue;
@@ -152,8 +168,9 @@ async function shoot() {
     freeze();
     found.classList.remove('on');
     dialog.classList.add('reading');
-    await session.reading('camera', '');                         // "Reading your photo..."
     try {
+        await loaded;
+        await session.reading('camera', '');                     // "Reading your photo..."
         const result = await reader.read(await createImageBitmap(frozen), 'photo');
         dialog.classList.remove('reading');
         if (!isOpen()) return;
@@ -161,7 +178,7 @@ async function shoot() {
         buzz(60);
         await session.read({ source: 'camera', name: '', opened: true, map: -1 });     // "No map detected — ..."
     } catch {
-        status({ text: 'The part that reads pictures did not load. Check your connection, then try again.', kind: 'bad' });
+        status({ text: NO_READER, kind: 'bad' });
     }
     dialog.classList.remove('reading');
     await pause(1600);
@@ -181,10 +198,17 @@ async function zoom() {
     } catch { lens.hidden = true; }
 }
 
+// The page was loaded again because the player let it use the camera: they are waiting for it
+export function goOn() {
+    const waiting = Date.now() - recall('camera', 0) < AFTER_RELOAD;
+    remember('camera', 0);
+    if (inFrame && waiting) open();
+}
+
 export function start(where) {
     to = where;
     $('#camera-close').addEventListener('click', close);
-    dialog.addEventListener('close', turnOff);
+    dialog.addEventListener('close', close);
     shutter.addEventListener('click', shoot);
     lens.addEventListener('click', zoom);
     $('#library').addEventListener('click', () => to.library());

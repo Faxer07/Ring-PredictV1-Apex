@@ -1,6 +1,6 @@
 // The Settings page: what the phone may do, the camera, and the data files
 import { $, icon, make } from './dom.js';
-import { NAMES, canSave, reset, save, take, texts } from './data-files.js';
+import { NAMES, canSave, loaded, reset, save, take, texts } from './data-files.js';
 import { notice } from './parts.js';
 import { buzz, can, talk } from './phone.js';
 import { switches } from './switches.js';
@@ -26,11 +26,11 @@ function phone() {
 }
 
 function camera() {
-    if (!can.camera || can.captureScreen) return null;           // without the live camera there is nothing to choose
+    if (!can.camera || can.from !== 'camera') return null;       // without the live camera there is nothing to choose
     return card('CAMERA', toggle('byItself', 'Take the photo by itself', 'As soon as the map is in view. When this is off, press the button.'));
 }
 
-function data(loaded) {
+function data() {
     const said = make('p', { role: 'status', hidden: true });
     const tell = (kind, text) => { notice(said, kind, text); said.style.margin = '14px 0 0'; };
     const files = make('div', { class: 'files' }), saving = fold(make('p', {}, 'Save the files you want. The Windows program reads the same ones.'), files);
@@ -77,7 +77,6 @@ function data(loaded) {
         make('div', { class: 'stack' }, make('div', {}, bring), make('div', {}, hand, saving), make('div', {}, undo, sure)));
 }
 
-// `loaded` resolves when the data files are in use. The rest of the page does not wait for them.
-export function start(loaded) {
-    $('#settings').append(...[camera(), phone(), data(loaded)].filter(Boolean), make('p', { class: 'lead', style: 'margin:4px 4px 0;font-size:15px' }, 'Your pictures are read on this device. They are not sent anywhere.'));
+export function start() {
+    $('#settings').append(...[camera(), phone(), data()].filter(Boolean), make('p', { class: 'lead', style: 'margin:4px 4px 0;font-size:15px' }, 'Your pictures are read on this device. They are not sent anywhere.'));
 }
