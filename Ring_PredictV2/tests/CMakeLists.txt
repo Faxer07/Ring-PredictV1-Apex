@@ -49,13 +49,15 @@ rp_test(tst_captureflow ringui)
 rp_test(tst_appwindow ringui)
 rp_test(tst_app ringui)
 if(WIN32)
-  # Windows sets text its own way, with letters a little wider or narrower. Is it the right typeface there as well, and
-  # does all of it still find its room?
+  # Windows draws text with an engine of its own. Are the typefaces the right ones there as well, does every letter stand in
+  # its place, and does all text find its room?
   function(rp_on_the_desktop_too name)
     add_test(NAME tst_desktop_${name} COMMAND tst_${name} ${ARGN})
     set_tests_properties(tst_desktop_${name} PROPERTIES RUN_SERIAL ON ENVIRONMENT "${on_the_desktop}")
   endfunction()
   rp_on_the_desktop_too(theme)
+  add_test(NAME tst_desktop_theme_scaled COMMAND tst_theme theTypefaceIsBarlow everyLetterStandsWhereItWasDrawn)
+  set_tests_properties(tst_desktop_theme_scaled PROPERTIES RUN_SERIAL ON ENVIRONMENT "${on_the_desktop};QT_SCALE_FACTOR=1.5")
   rp_on_the_desktop_too(overlay nothingIsCutAtAnySize)
   rp_on_the_desktop_too(home nothingIsCutOrCoveredAtAnySize theAlternativesStandBesideEachOtherWhereThereIsRoom
     otherHotkeysFindTheirRoomAtOnce theWholePageFitsTheWindowItOpensWith)

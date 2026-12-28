@@ -243,19 +243,68 @@ private slots:
             const QRawFont meant(QStringLiteral(":/fonts/%1.ttf").arg(cut.file), 15);
             QVERIFY2(meant.isValid(), cut.file);
             QVERIFY2(!meant.fontTable("head").isEmpty() && QRawFont::fromFont(cut.font).fontTable("head") == meant.fontTable("head"), cut.what);
-            // and as wide as it was drawn: a face that the system makes bolder has every letter a pixel wider
-            const QString text = QStringLiteral("BETWEEN HAZMAT TUNNEL AND STASIS ARRAY, Between Stadium and The Lotus 0123456789%");
-            const QRawFont large(QStringLiteral(":/fonts/%1.ttf").arg(cut.file), 1000);
-            double drawn = 0;
-            for (const QPointF& step : large.advancesForGlyphIndexes(large.glyphIndexesForString(text))) drawn += step.x() * cut.font.pixelSize() / 1000;
-            QFont plain = cut.font;
-            plain.setLetterSpacing(QFont::PercentageSpacing, 100);
-            plain.setKerning(false);
-            const double set = QFontMetricsF(plain).horizontalAdvance(text);
-            QVERIFY2(qAbs(set / drawn - 1) < .04, qPrintable(QStringLiteral("%1 is %2 wide instead of %3").arg(cut.what).arg(set).arg(drawn)));
         }
         QCOMPARE(Theme::font(15).pixelSize(), 15);
         QCOMPARE(Theme::display(40).pixelSize(), 40);
+    }
+
+    // Letters that are set on whole pixels stand unevenly in small print, "REC ORDED GAM ES", and a face that the system makes
+    // bolder has every letter a pixel wider. So the place of each is compared with what the typeface's file says.
+    void everyLetterStandsWhereItWasDrawn() {
+        QVERIFY(Theme::loadFonts());
+        const QString text = QStringLiteral("BASED ON THE 543 RECORDED GAMES THAT ENDED WHERE THIS RING, Between Stadium and The Lotus");
+        for (const int size : {12, 13, 14, 15, 16, 17, 19, 22, 24, 34, 44}) {
+            const struct { QFont font; const char* file; } cuts[] = {
+                {Theme::font(size), "Barlow-Regular"}, {Theme::font(size, true), "Barlow-SemiBold"},
+                {Theme::display(size), size < 24 ? "BarlowSemiCondensed-SemiBold" : "BarlowSemiCondensed-Bold"},
+            };
+            for (const auto& cut : cuts) {
+                QFont font = cut.font;
+                font.setLetterSpacing(QFont::PercentageSpacing, 100);
+                font.setKerning(false);
+                const QRawFont large(QStringLiteral(":/fonts/%1.ttf").arg(cut.file), 1000);
+                const QList<QPointF> steps = large.advancesForGlyphIndexes(large.glyphIndexesForString(text));
+                QCOMPARE(steps.size(), text.size());
+                const QFontMetricsF metrics(font);
+                double place = 0, off = 0;
+                for (int i = 0; i < text.size(); i++) {
+                    place += steps[i].x() * size / 1000;
+                    off = std::max(off, qAbs(metrics.horizontalAdvance(text.left(i + 1)) - place));
+                }
+                QVERIFY2(off < 1, qPrintable(QStringLiteral("%1 at %2 px: a letter stands %3 px off in a line of %4 px").arg(cut.file).arg(size).arg(off).arg(place)));
+            }
+        }
+    }
+
+    // And it is painted there, also between two pixels. A row of the letter I shows it: the middle of each can be measured.
+    void lettersArePaintedWhereTheyStand() {
+        QVERIFY(Theme::loadFonts());
+        for (const QFont& font : {Theme::font(13), Theme::font(14), Theme::font(15), Theme::font(14, true), Theme::display(13), Theme::display(15), Theme::display(19)}) {
+            const int letters = 24, from = 10;
+            const double step = QFontMetricsF(font).horizontalAdvance(QString(letters, 'I')) / letters;
+            QImage image(int(step * letters) + 2 * from, 40, QImage::Format_RGB32);
+            image.fill(Qt::black);
+            QPainter painter(&image);
+            painter.setPen(Qt::white);
+            painter.setFont(font);
+            painter.drawText(QPointF(from, 30), QString(letters, 'I'));
+            painter.end();
+            QList<double> off;
+            for (int i = 0; i < letters; i++) {
+                const double middle = from + (i + .5) * step;
+                double ink = 0, sum = 0;
+                for (int x = int(middle - step / 2); x <= int(middle + step / 2); x++) for (int y = 0; y < image.height(); y++) {
+                    const double here = qGreen(image.pixel(x, y));
+                    ink += here;
+                    sum += here * (x + .5);
+                }
+                QVERIFY(ink > 0);
+                off << sum / ink - middle;
+            }
+            const double apart = *std::max_element(off.begin(), off.end()) - *std::min_element(off.begin(), off.end());
+            qInfo() << font.families().first() << font.pixelSize() << "px, a letter every" << step << "px:" << apart << "px between the one furthest left and the one furthest right of its place";
+            QVERIFY2(apart < .5, qPrintable(QStringLiteral("%1 px").arg(apart)));
+        }
     }
 
     // Small capitals need a little air between them; big ones and sentences are set as the typeface has them
@@ -357,12 +406,14 @@ private slots:
             menu.ensurePolished();
             QCOMPARE(QFontInfo(menu.font()).family(), QString("Barlow"));
             QCOMPARE(QFontInfo(menu.font()).pixelSize(), 15);
+            QCOMPARE(QFontMetricsF(menu.font()).horizontalAdvance("Reset Position and Size"), QFontMetricsF(Theme::font(15)).horizontalAdvance("Reset Position and Size"));
             QToolTip::showText(QPoint(350, 250), "Energy Bank: 48% of the odds", &page);
             QWidget* tip = nullptr;
             for (QWidget* w : QApplication::topLevelWidgets()) if (w->inherits("QTipLabel") && w->isVisible()) tip = w;
             QVERIFY(tip);
             QCOMPARE(QFontInfo(tip->font()).family(), QString("Barlow"));
             QCOMPARE(QFontInfo(tip->font()).pixelSize(), 15);
+            QCOMPARE(QFontMetricsF(tip->font()).horizontalAdvance("Energy Bank: 48% of the odds"), QFontMetricsF(Theme::font(15)).horizontalAdvance("Energy Bank: 48% of the odds"));
             QMessageBox box(QMessageBox::NoIcon, "Ring Predictor V2", "Ring Predictor is already running.", QMessageBox::Ok, &page);
             box.ensurePolished();
             // smoothed in gray as well: with colored edges, black, white and red are no longer all there is to see

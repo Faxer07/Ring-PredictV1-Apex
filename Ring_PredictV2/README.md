@@ -347,10 +347,10 @@ files cannot be written, the others stay as they were.
 ## Acceptance criteria
 
 How each criterion of the build specification is covered. "Tests" are the automated tests in `tests/`: 23
-programs with 812 test cases that run without a display, on Linux and on Windows, and two that need the desktop
+programs with 814 test cases that run without a display, on Linux and on Windows, and two that need the desktop
 of a Windows machine. Of those, `tst_desktop` captures it and `tst_desktopapp` runs the whole app beside a
 stand-in for the game, at 100% and at 150% scaling. Whether every text finds its room is tried on that desktop once
-more, because Windows sets text its own way. "Windows" marks what only the game and a PC for playing can show
+more, because Windows draws text with an engine of its own. "Windows" marks what only the game and a PC for playing can show
 (see [Limits](#limits)); the manual checklist covers it.
 
 | Criterion | Covered by |

@@ -59,18 +59,26 @@ double luminance(const QColor& c) { return 0.2126 * linear(c.red()) + 0.7152 * l
 // White text on black gets colored edges when it is smoothed with the red, green and blue stripes of the screen
 const QFont::StyleStrategy kSmoothing = QFont::NoSubpixelAntialias;
 
+// How the letters of a font are drawn. Left to itself, Qt sets them on whole pixels on a Windows screen without scaling, and
+// small print gets gaps: "REC ORDED GAM ES". It has the newer text engine draw them, as it does on a scaled screen, once it is
+// told how far to fit them to the pixels: small ones in height, for level lines, and larger ones not at all.
+void setDrawing(QFont& font) {
+    font.setStyleStrategy(kSmoothing);
+    font.setHintingPreference(font.pixelSize() > 16 ? QFont::PreferNoHinting : QFont::PreferVerticalHinting);
+}
+
 // One style on every system. Windows' own paints the chosen row of a list in a blue of its own, whatever the palette says.
 class Style : public QProxyStyle {
 public:
     Style() : QProxyStyle(QStringLiteral("Fusion")) {}
     using QProxyStyle::polish;
     // Menus, tips and message boxes get their fonts from the system. The style sheet replaces typeface and size, and this
-    // the smoothing. It asks for the font of the widget's class: the widget itself is given it only after this.
+    // the way they are drawn. It asks for the font of the widget's class: the widget itself is given it only after this.
     void polish(QWidget* widget) override {
         QProxyStyle::polish(widget);
         if (QApplication::font(widget).styleStrategy() & kSmoothing) return;
         QFont font = widget->testAttribute(Qt::WA_SetFont) ? widget->font() : QFont();
-        font.setStyleStrategy(kSmoothing);
+        setDrawing(font);
         widget->setFont(font);
     }
 };
@@ -178,7 +186,7 @@ QFont fontOf(const QString& family, double pixels, QFont::Weight weight) {
     f.setPixelSize(std::max(1, int(std::lround(pixels))));
     f.setWeight(byItsName ? QFont::Normal : weight);
     if (weight == QFont::Bold) f.setStyleName(QStringLiteral("Bold"));
-    f.setStyleStrategy(kSmoothing);
+    setDrawing(f);
     return f;
 }
 }
