@@ -12,9 +12,8 @@ export const can = {
     talk: 'speechSynthesis' in window,
     share: 'share' in navigator && allowed('web-share'),
     camera: Boolean(navigator.mediaDevices?.getUserMedia),
-    // Phones have no such thing. Computers have, and there the game may run on this very screen.
-    captureScreen: Boolean(navigator.mediaDevices?.getDisplayMedia) && allowed('display-capture'),
-    touch,
+    // Computers can, and there the game may run on this very screen. Phones cannot.
+    captureScreen: document.documentElement.dataset.with === 'screen',
 };
 
 export function buzz(pattern = 12) {

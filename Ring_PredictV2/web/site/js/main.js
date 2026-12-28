@@ -27,11 +27,12 @@ async function start() {
     home.start();
     maps.start();
     places.start();
-    settings.start();
     pictures.start();
+    const loaded = files.load();
+    settings.start(loaded);
     let trouble;
     try {
-        trouble = await files.load();
+        trouble = await loaded;
     } catch (e) {
         say(navigator.onLine === false ? 'You are offline, and the page has not been loaded completely yet.' : `The page did not load completely. ${e.message}. Load it again.`, 'bad');
         return;
@@ -40,6 +41,7 @@ async function start() {
     if (kept) await session.restore(kept);
     home.render();
     session.addEventListener('view', keep);
+    route.onLeave(() => say(''));                                // a line belongs to the page it was said on
     route.start();
     if (trouble) say(trouble, 'bad');
     pictures.warmUp();

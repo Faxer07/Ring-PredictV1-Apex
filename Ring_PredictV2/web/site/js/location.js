@@ -34,15 +34,23 @@ function outline() {
     map = null;
     write($('#location-title'), '');
     $('#location-title').append(wait('Energy Bank (on E-DISTRICT)'));
-    $('#location-body').replaceChildren(make('div', {}, make('div', { class: 'board wait' })),
-        ...['COMMON ENDING ZONES', 'APPEARANCE FREQUENCY', 'PULL CENTER RELATION'].map(title =>
-            card(title, make('p', {}, wait('Where the last ring closes when Ring 2 is centered here, and how often'), ' ', wait('a recorded game ended there')))));
+    const line = text => make('p', {}, wait(text));
+    const spot = (n, name) => make('li', { class: 'spot' }, make('b', { class: 'badge' }, n), make('div', {}, make('h3', {}, wait(name)), line('200 M NORTH OF CENTER')));
+    const bar = name => make('li', { class: 'bar' }, wait(name), make('i'), make('b', { class: 'wait' }, '50%'));
+    $('#location-body').replaceChildren(make('div', {}, make('div', { class: 'board wait' }), legend(), make('p', { class: 'about' }, wait('The white circle is Ring 2, centered on Energy Bank. The numbers mark the likeliest spots.'))),
+        card('COMMON ENDING ZONES', line('Where the last ring closes when Ring 2 is centered on Energy Bank:'),
+            make('ol', { class: 'spots' }, spot('1', '62% — ENERGY BANK'), spot('2', '13% — HEIGHTS'), spot('3', '10% — GALLERIA')),
+            make('ul', { class: 'bars' }, ...['Energy Bank', 'Heights', 'Galleria', 'City Hall'].map(bar))),
+        card('APPEARANCE FREQUENCY', make('p', { class: 'figure' }, wait('16.7%')), line('of the 4,022 recorded games on E-District ended on Energy Bank.')),
+        card('PULL CENTER RELATION', make('p', { class: 'figure' }, wait('240 M')), line('from the pull center of E-District to the middle of Energy Bank.')),
+        card('RING TRANSITIONS', line('How far the rings move from one to the next around Energy Bank.')));
 }
 
 function render() {
     const body = $('#location-body'), title = $('#location-title');
     outlined = false;
-    title.replaceChildren(page.title);
+    const [, name, where] = /^(.*) (\(on [^()]*\))$/.exec(page.title) ?? [];                 // "(on STORM POINT)" stays in one piece
+    title.replaceChildren(...(where ? [`${name} `, make('span', { class: 'whole' }, where)] : [page.title]));
     if (!page.exists) {
         map = null;
         body.replaceChildren(make('p', {}, `${page.title || 'This location'} is not in the data files any more. Go back to Maps for the locations that are.`));
@@ -81,4 +89,5 @@ export function start() {
     });
     onEnter('location', () => { if (page) render(); else outline(); });
     $('#back').addEventListener('click', () => go('maps'));
+    if (onShow() === 'location') outline();                      // the address leads straight to it
 }

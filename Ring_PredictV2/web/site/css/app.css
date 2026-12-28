@@ -82,6 +82,7 @@ h1:focus-visible, h2:focus-visible { outline: none; }
 .icon { width: 24px; height: 24px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 symbol .full { fill: currentColor; }
 .whole { white-space: nowrap; }
+html[data-with="screen"] .by-camera, html:not([data-with="screen"]) .by-screen { display: none; }
 .print { font-size: 13px; line-height: 1.35; color: var(--text-2); }
 .lead { color: var(--text-2); }
 
@@ -113,8 +114,9 @@ select:disabled { opacity: 1; color: var(--text-2); }
 /* ---- Outlines of what is still on its way */
 
 .wait { position: relative; }
-span.wait, b.wait, strong.wait { color: transparent !important; border-radius: 6px; box-decoration-break: clone; -webkit-box-decoration-break: clone; user-select: none; -webkit-user-select: none; }
-span.wait, b.wait, strong.wait, .chip.wait, .board.wait::before, .thumb.wait::before {
+span.wait, b.wait, strong.wait, select.wait { color: transparent !important; }
+span.wait, b.wait, strong.wait { border-radius: 6px; box-decoration-break: clone; -webkit-box-decoration-break: clone; user-select: none; -webkit-user-select: none; }
+span.wait, b.wait, strong.wait, .chip.wait, .which select.wait, .board.wait::before, .thumb.wait::before {
   background: #1d1d1d linear-gradient(100deg, transparent 35%, rgb(255 255 255 / .1) 50%, transparent 65%) 0 0 / 300% 100%;
   animation: shimmer 1.5s linear infinite;
 }
@@ -126,7 +128,6 @@ span.wait, b.wait, strong.wait, .chip.wait, .board.wait::before, .thumb.wait::be
 .top { display: flex; align-items: center; gap: 8px; max-width: 1240px; margin: 0 auto; padding: max(8px, env(safe-area-inset-top)) max(var(--side), env(safe-area-inset-right)) 4px max(var(--side), env(safe-area-inset-left)); }
 .brand { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-right: auto; color: inherit; text-decoration: none; font-size: 18px; border-radius: 10px; }
 .logo { width: 30px; height: 30px; }
-.only-wide { display: none; }
 
 /* ---- The dock: three pages, and the camera from everywhere */
 
@@ -141,11 +142,12 @@ span.wait, b.wait, strong.wait, .chip.wait, .board.wait::before, .thumb.wait::be
   flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-radius: 18px;
   color: var(--text-2); text-decoration: none; font-size: 13px; line-height: 1; transition: color var(--quick), background-color var(--quick), box-shadow var(--quick);
 }
-.places a[aria-current] { color: #fff; background: #0a0a0a; box-shadow: var(--sunk); }
-.places a[aria-current] .icon { color: #ff3b3b; }
-.shoot { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: var(--red) linear-gradient(180deg, #f51010, var(--red-deep)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .35), 0 14px 26px -8px rgb(235 0 0 / .6), 0 3px 8px rgb(0 0 0 / .7); transition: transform var(--quick) var(--out), opacity var(--calm), box-shadow var(--quick); }
+.places a:is([data-page="home"] [href="#home"], [data-page="maps"] [href="#maps"], [data-page="location"] [href="#maps"], [data-page="options"] [href="#options"]) { --sign: #ff3b3b; color: #fff; background: var(--here, #0a0a0a); box-shadow: var(--here-lift, var(--sunk)); }
+.places .icon { color: var(--sign, inherit); }
+.shoot { width: 64px; height: 64px; padding: 0; border-radius: 50%; display: grid; place-items: center; color: #fff; background: var(--red) linear-gradient(180deg, #f51010, var(--red-deep)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .35), 0 14px 26px -8px rgb(235 0 0 / .6), 0 3px 8px rgb(0 0 0 / .7); transition: transform var(--quick) var(--out), opacity var(--calm), box-shadow var(--quick); }
+.shoot span { display: grid; }
 .shoot .icon { width: 28px; height: 28px; }
-.shoot span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.shoot b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); font: inherit; }
 .shoot:active { transform: scale(.94); box-shadow: inset 0 4px 10px rgb(0 0 0 / .5); }
 body::after { content: ""; position: fixed; z-index: 10; inset: auto 0 0; height: calc(var(--dock) + var(--under) + 20px); background: linear-gradient(transparent, var(--bg) 82%); pointer-events: none; }
 
@@ -153,10 +155,11 @@ body::after { content: ""; position: fixed; z-index: 10; inset: auto 0 0; height
 
 .page { display: none; }
 html[data-page="home"] #home, html[data-page="maps"] #maps, html[data-page="location"] #location, html[data-page="options"] #options { display: block; }
-.page { max-width: 1240px; margin: 0 auto; padding: 0 max(var(--side), env(safe-area-inset-right)) 0 max(var(--side), env(safe-area-inset-left)); }
+/* a browser scrolls to the part an address like #maps names, and would push the header out of sight */
+.page { scroll-margin-top: 100vh; max-width: 1240px; margin: 0 auto; padding: 0 max(var(--side), env(safe-area-inset-right)) 0 max(var(--side), env(safe-area-inset-left)); }
 .page > h1 { margin: 10px 4px 6px; }
 .page > .lead { margin: 0 4px 16px; }
-html[data-mode="old"] :is(.page:not(.old), .dock, .which, #upload, #capture) { display: none !important; }
+html[data-mode="old"] :is(.page:not(.old), .dock, .which, #upload) { display: none !important; }
 html[data-mode="old"] .old { display: block; padding-top: 20px; }
 html:not([data-mode="start"]) .welcome, html[data-mode="start"] .play { display: none; }
 /* on the welcome both have a button of their own, right below the map */
@@ -171,7 +174,7 @@ html[data-mode="start"][data-page="home"] #upload { display: none; }
 html[data-page="home"][data-mode="play"] .which { display: block; }
 html[data-page="home"][data-mode="play"] .brand { margin-right: 0; }
 html[data-page="home"][data-mode="play"] .brand span { display: none; }
-.chips { display: none; gap: 8px; margin: 0 calc(-1 * var(--side)) 0; padding: 4px var(--side) 10px; overflow-x: auto; scrollbar-width: none; scroll-padding: 0 60px; overscroll-behavior-x: contain; }
+.chips { position: relative; display: none; gap: 8px; overflow-x: auto; scrollbar-width: none; scroll-padding: 0 60px; overscroll-behavior-x: contain; }
 .chips::-webkit-scrollbar { display: none; }
 .chip { flex: none; display: inline-flex; align-items: center; height: 44px; padding: 0 16px; border-radius: 22px; font-size: 15px; color: var(--text-2); background: var(--raised-flat) var(--raised); box-shadow: var(--button); transition: color var(--quick), background-color var(--calm), box-shadow var(--calm), transform var(--quick) var(--out); }
 .chip[aria-pressed="true"] { color: #fff; background: #0a0a0a; box-shadow: var(--sunk); }
@@ -208,6 +211,9 @@ html[data-mode="start"] { --rest: 414px; }
 .welcome { padding: 16px 4px 0; }
 .welcome p { margin: 8px 0 16px; font: 600 14px/1.35 var(--display); letter-spacing: .02em; color: var(--text-2); }
 .welcome .primary, .welcome .soft { width: 100%; }
+.welcome .pair { grid-template-columns: 1.25fr 1fr; }
+.welcome .soft { padding: 0 8px; }
+.primary span { display: inline-flex; align-items: center; gap: 10px; }
 .welcome .primary { min-height: 56px; border-radius: 18px; font-size: 18px; margin-bottom: 10px; }
 
 /* ---- Home with a ring */
@@ -245,7 +251,7 @@ html[data-mode="start"] { --rest: 414px; }
 .first .badge { width: 26px; height: 26px; border-radius: 8px; font-size: 16px; }
 .spots { display: grid; gap: 12px; margin: 14px 0; padding-top: 14px; border-top: 1px solid rgb(255 255 255 / .07); }
 .answer > p + p { margin-top: 8px; }
-.foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
+.foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; margin-top: 14px; }
 .legend { display: grid; gap: 6px; font-size: 13px; line-height: 1.2; color: var(--text-2); }
 .legend li { display: flex; align-items: center; gap: 8px; }
 .legend i { flex: none; width: 16px; height: 16px; border-radius: 5px; border: 1px solid rgb(255 60 60 / .9); }
@@ -256,12 +262,12 @@ html[data-mode="start"] { --rest: 414px; }
 .bar > span { overflow-wrap: anywhere; justify-self: start; }
 .bar i, .meter i { position: relative; height: 10px; border-radius: 5px; background: var(--well); box-shadow: var(--sunk); overflow: hidden; }
 .bar i::before, .meter i::before { content: ""; position: absolute; inset: 0; border-radius: 5px; background: linear-gradient(180deg, #ff2a2a, #d80000); transform-origin: left; width: max(3px, calc(var(--share) * 100%)); transition: width 420ms var(--out); }
+.wait + i::before { width: 0; }                                   /* no value yet: an empty bar */
 .bar b, .meter b { font: 600 15px/1 var(--display); text-align: right; font-variant-numeric: tabular-nums; }
 .quiet i::before { background: #9a9a9a; }
 /* lengths that compare with each other, and not with a whole of 100% */
 .compared i { background: none; box-shadow: none; }
 .quiet { color: var(--text-2); }
-.wait-bars i::before { background: #2a2a2a; }
 .meters { display: grid; gap: 14px; }
 .meter { display: grid; grid-template-columns: 1fr auto; gap: 7px 12px; align-items: end; font-size: 15px; line-height: 1.2; }
 .meter i { grid-column: 1 / -1; }
@@ -366,9 +372,10 @@ html[data-mode="start"] { --rest: 414px; }
 .which select { height: 44px; border-radius: 14px; background-color: var(--raised-flat); box-shadow: var(--button); }
 .field small { display: flex; align-items: center; gap: 5px; min-height: 18px; font-size: 13px; line-height: 1.2; color: var(--text-2); }
 .field small .icon { width: 16px; height: 16px; color: var(--tone); }
-html[data-check] .dock, html[data-check] body::after { transform: translateY(140%); opacity: 0; pointer-events: none; }
-html[data-check] .dock { visibility: hidden; }
-html[data-check] body { padding-bottom: 300px; }
+html[data-check][data-page="home"] .dock, html[data-check][data-page="home"] body::after { transform: translateY(140%); opacity: 0; pointer-events: none; }
+html[data-check][data-page="home"] .dock { visibility: hidden; }
+html[data-check][data-page="home"] body { padding-bottom: 300px; }
+html:not([data-page="home"]) .sheet { display: none; }
 
 /* ---- The camera */
 
@@ -403,11 +410,11 @@ html[data-check] body { padding-bottom: 300px; }
 
 /* ---- The whole screen for the map and the answer: a phone that leans against the monitor */
 
-html[data-full] :is(.top .brand, #upload, #capture, .places, .chips, .stage, .foot, #why, #basis, #where-card, #accuracy-card) { display: none; }
+html[data-full] :is(.top .brand, .top .which, #upload, .places, .chips, .hint, .stage, .foot, #why, #basis, #where-card, #accuracy-card) { display: none; }
 html[data-full] .top { padding: 0; }
 html[data-full] body { padding-bottom: calc(var(--under) + 84px); }
 html[data-full] .home { padding-top: max(var(--side), env(safe-area-inset-top)); }
-html[data-full] .board { height: min(100vw - 2 * var(--side), 100svh - 270px); }
+html[data-full] .board { height: min(100vw - 2 * var(--side), 100svh - 270px); margin-bottom: 12px; }
 html[data-full] .dock { justify-content: flex-end; }
 html[data-full] .answer { padding: 14px; }
 html[data-full] .first h2 { font-size: 28px; }
@@ -423,12 +430,12 @@ html[data-full] .first h2 { font-size: 28px; }
   .dock { left: env(safe-area-inset-left); right: auto; top: 0; bottom: 0; width: 76px; flex-direction: column; justify-content: center; }
   .places { flex: none; width: 64px; height: auto; flex-direction: column; }
   .places a { height: 56px; flex: none; }
-  html[data-page="home"] .home { display: grid; }
+  html[data-page="home"] #home { display: grid; }
   .home { grid-template-columns: minmax(0, calc(100svh - 24px)) minmax(0, 1fr); gap: 0 14px; padding-top: 12px; align-items: start; }
   .home .board { grid-column: 1; grid-row: 1 / span 9; height: calc(100svh - 24px); position: sticky; top: 12px; }
   .home :is(.chips, .welcome, .play) { grid-column: 2; }
-  html[data-page="home"] .which { display: none; }
-  .home .chips { display: flex; margin: 0; padding: 0 0 8px; }
+  html[data-page="home"][data-mode] .which { display: none; }
+  .home .chips { display: flex; margin: 0 -10px; padding: 0 10px 10px; -webkit-mask: linear-gradient(90deg, transparent, #000 12px calc(100% - 12px), transparent); mask: linear-gradient(90deg, transparent, #000 12px calc(100% - 12px), transparent); }
   .welcome { padding: 4px 0 0; }
   h1 { font-size: 26px; }
   .status { left: var(--rail); bottom: 12px; }
@@ -437,7 +444,8 @@ html[data-full] .first h2 { font-size: 28px; }
   .location > :not(:first-child) { grid-column: 2; }
   .location .board { height: calc(100svh - 110px); }
   .sheet { left: auto; width: min(360px, 46vw); margin: 0; }
-  html[data-check] body { padding-bottom: 12px; }
+  html[data-check][data-page="home"] body { padding-bottom: 12px; }
+  html[data-check][data-page="home"] .dock { visibility: visible; opacity: 1; transform: none; pointer-events: auto; }
   html[data-check] .home { grid-template-columns: minmax(0, calc(100svh - 24px)) 1fr; }
   html[data-full] body { padding-left: env(safe-area-inset-left); }
   html[data-full] .dock { width: 76px; left: auto; right: env(safe-area-inset-right); justify-content: flex-end; }
@@ -457,33 +465,36 @@ html[data-full] .first h2 { font-size: 28px; }
   body { padding-bottom: 40px; }
   body::after { display: none; }
   .top { padding-top: 14px; padding-bottom: 14px; }
-  .brand { margin-right: 20px; }
-  .only-wide { display: inline-flex; }
+  .brand, html[data-page="home"][data-mode] .brand { margin-right: 20px; }
   .dock { position: static; margin-right: auto; }
-  .places { height: 48px; padding: 4px; border-radius: 17px; background: var(--well); box-shadow: var(--sunk); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .places { --here: var(--raised-flat) var(--raised); --here-lift: var(--button); height: 48px; padding: 4px; border-radius: 17px; background: var(--well); box-shadow: var(--sunk); backdrop-filter: none; -webkit-backdrop-filter: none; }
   .places a { flex-direction: row; gap: 8px; padding: 0 16px; border-radius: 13px; font-size: 15px; }
-  .places a[aria-current] { background: var(--raised-flat) var(--raised); box-shadow: var(--button); }
   .places .icon { width: 20px; height: 20px; }
   .shoot { width: auto; height: 48px; padding: 0 18px; border-radius: 16px; display: inline-flex; align-items: center; gap: 10px; font-size: 15px; }
   .shoot .icon { width: 22px; height: 22px; }
-  .shoot span { position: static; width: auto; height: auto; clip-path: none; }
-  html[data-page="home"] .home { display: grid; }
+  .shoot span { display: inline-flex; align-items: center; gap: 10px; }
+  .shoot b { position: static; width: auto; height: auto; clip-path: none; }
+  html[data-check][data-page="home"] .dock { visibility: visible; opacity: 1; transform: none; pointer-events: auto; }
+  html[data-page="home"] #home { display: grid; }
   .home { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 28px; align-items: start; grid-template-rows: auto auto 1fr; }
-  html[data-page="home"] .which { display: none; }
-  html[data-page="home"] .brand span { display: inline; }
-  .home .chips { display: flex; grid-column: 1; margin: 0; padding: 0 0 12px; flex-wrap: wrap; overflow: visible; }
+  html[data-page="home"][data-mode] .which { display: none; }
+  html[data-page="home"][data-mode] .brand span { display: inline; }
+  .home .chips { display: flex; grid-column: 1; padding: 0 0 12px; flex-wrap: wrap; overflow: visible; }
+  .chip { padding: 0 13px; }
   .home .board { grid-column: 1; height: auto; aspect-ratio: 1; max-height: calc(100svh - 160px); }
   .home :is(.welcome, .play) { grid-column: 2; grid-row: 1 / span 3; padding: 0; }
   .welcome { align-self: center; max-width: 520px; }
   .hint { justify-content: flex-start; text-align: left; padding-top: 0; }
   .status { bottom: 20px; }
-  .sheet { left: auto; right: 24px; bottom: 24px; width: 440px; margin: 0; }
+  .sheet { left: auto; right: max(24px, (100vw - 1240px) / 2 + 24px); bottom: 24px; width: 440px; margin: 0; }
   .atlas { grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); align-items: start; }
   .location { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 28px; align-items: start; }
   .location > :first-child { grid-row: 1 / span 9; position: sticky; top: 20px; }
   .location > :not(:first-child) { grid-column: 2; }
   .location .board { height: auto; aspect-ratio: 1; max-height: calc(100svh - 220px); }
   .settings { max-width: 640px; }
+  html[data-full] .top { position: fixed; z-index: 20; right: 24px; bottom: 24px; padding: 0; margin: 0; }
+  html[data-full] .dock { margin: 0; }
   html[data-full] .home { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); padding-top: 24px; }
   html[data-full] .home .board { max-height: calc(100svh - 48px); aspect-ratio: auto; height: calc(100svh - 48px); grid-row: 1 / span 3; }
 }

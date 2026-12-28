@@ -64,6 +64,7 @@ function render() {
 
 function open({ ring }) {
     root.dataset.check = '';
+    say('');                                                     // "Reading ..." is over: from here on the sheet does the talking
     home.check(true);
     sheet.getAnimations().forEach(motion => motion.cancel());
     sheet.hidden = false;

@@ -19,10 +19,17 @@ let last = null;                                                 // { look, sour
 
 export const warmUp = () => { if (!navigator.connection?.saveData) setTimeout(reader.warmUp, 600); };
 
+// The map, all of it, whatever the player was looking at before
+async function toTheMap() {
+    await go('home');
+    await home.play(() => home.map.zoom(false));
+}
+
 // What the reader found goes to the engine, which puts it on the map and says so
 export async function take(result, about) {
     last = about;
     const { source, name } = about, { opened, map = -1, strength, hidden, rings } = result;
+    if (map >= 0) await toTheMap();
     await session.read({ source, name, opened, map, strength, hidden, rings });
     if (map >= 0) check.show({ flat: result.laidFlat, shown: result.shown });
     buzz(map >= 0 ? [20, 60, 20] : 60);
@@ -37,8 +44,7 @@ function scanning(address) {
 
 async function bring(file, source, look) {
     const mine = ++turn, name = source === 'file' ? file.name || '' : '', address = URL.createObjectURL(file);
-    go('home');
-    await home.play(() => home.map.zoom(false));
+    await toTheMap();
     scrollTo({ top: 0, behavior: 'smooth' });
     scanning(address);
     try {
@@ -67,8 +73,7 @@ async function captureScreen() {
     const going = () => mine === turn && track.readyState === 'live';
     let told = false, found = null;
     try {
-        go('home');
-        await home.play(() => home.map.zoom(false));
+        await toTheMap();
         await session.reading('screen', '');
         video.srcObject = stream;
         video.muted = true;
@@ -111,11 +116,7 @@ export function start() {
     picked($('#from-camera'), 'camera', 'photo');
     picked($('#from-library'), 'file', 'either');
     for (const id of ['#upload', '#pick']) $(id).addEventListener('click', () => $('#from-library').click());
-    for (const id of ['#shoot', '#take']) $(id).addEventListener('click', camera.open);
-    for (const id of ['#capture', '#capture-2']) {
-        $(id).hidden = !can.captureScreen;
-        $(id).addEventListener('click', captureScreen);
-    }
+    for (const id of ['#shoot', '#take']) $(id).addEventListener('click', can.captureScreen ? captureScreen : camera.open);
 
     addEventListener('paste', event => {
         const file = [...event.clipboardData?.files ?? []].find(f => f.type.startsWith('image/'));

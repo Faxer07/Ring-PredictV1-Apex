@@ -46,16 +46,19 @@
     <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#eb0000"/><rect x="10" y="10" width="12" height="12" rx="2.5" fill="#000"/></svg>
     <span>RING PREDICTOR</span>
   </a>
-  <label class="which"><span>Map</span><select id="which"><option>E-DISTRICT</option></select></label>
+  <label class="which"><span>Map</span><select id="which" class="wait"><option>E-DISTRICT</option></select></label>
   <nav class="dock" aria-label="Pages">
     <div class="places">
       <a href="#home" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></a>
       <a href="#maps"><svg class="icon" aria-hidden="true"><use href="#i-maps"/></svg><span>Maps</span></a>
       <a href="#options"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a>
     </div>
-    <button class="shoot" id="shoot" type="button" aria-label="TAKE PHOTO"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><span>TAKE PHOTO</span></button>
+    <!-- The main way to a reading: the camera of a phone, the screen of a computer (js/first.js tells which it is) -->
+    <button class="shoot" id="shoot" type="button">
+      <span class="by-camera"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><b>TAKE PHOTO</b></span>
+      <span class="by-screen"><svg class="icon" aria-hidden="true"><use href="#i-screen"/></svg><b>CAPTURE SCREEN</b></span>
+    </button>
   </nav>
-  <button class="soft small only-wide" id="capture" type="button" hidden>CAPTURE SCREEN</button>
   <button class="soft small" id="upload" type="button">UPLOAD</button>
 </header>
 
@@ -77,13 +80,15 @@
 
     <div class="welcome">
       <h1>CALL THE LAST RING BEFORE IT CLOSES</h1>
-      <p>TAKE A PHOTO OF THE MAP ON YOUR SCREEN, UPLOAD A SCREENSHOT, OR TAP THE MIDDLE OF YOUR NEWEST RING.</p>
-      <button class="primary" id="take" type="button"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>TAKE PHOTO</button>
+      <p><span class="by-camera">TAKE A PHOTO OF THE MAP ON YOUR SCREEN, UPLOAD A SCREENSHOT, OR TAP THE MIDDLE OF YOUR NEWEST RING.</span><span class="by-screen">CAPTURE THE SCREEN WITH THE MAP OPEN, UPLOAD A SCREENSHOT, OR CLICK THE MIDDLE OF YOUR NEWEST RING.</span></p>
+      <button class="primary" id="take" type="button">
+        <span class="by-camera"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>TAKE PHOTO</span>
+        <span class="by-screen"><svg class="icon" aria-hidden="true"><use href="#i-screen"/></svg>CAPTURE SCREEN</span>
+      </button>
       <div class="pair">
         <button class="soft" id="pick" type="button">UPLOAD SCREENSHOT</button>
         <button class="soft" id="tap" type="button">TAP THE MAP</button>
       </div>
-      <button class="soft only-wide" id="capture-2" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-screen"/></svg>CAPTURE SCREEN</button>
     </div>
 
     <div class="play">
@@ -115,8 +120,8 @@
             <li class="spot"><b class="badge">2</b><div><h3><span class="wait">28% — HEIGHTS</span></h3><p><span class="wait">190 M EAST OF CENTER</span></p></div></li>
             <li class="spot"><b class="badge">3</b><div><h3><span class="wait">14% — CITY HALL</span></h3><p><span class="wait">130 M NORTH OF CENTER</span></p></div></li>
           </ol>
-          <p id="why"><span class="wait">The middle of Ring 2 is 580 m from the pull center (the cross), so expect the far side.</span></p>
-          <p class="print" id="basis"><span class="wait">BASED ON THE 543 RECORDED GAMES THAT ENDED WHERE THIS RING CAN STILL CLOSE</span></p>
+          <p id="why"><span class="wait">The middle of Ring 2 is 580 m from the pull center (the cross), so expect the far side: 94% of the odds are on the half facing away from it.</span></p>
+          <p class="print" id="basis"><span class="wait">BASED ON THE 543 RECORDED GAMES THAT ENDED WHERE THIS RING CAN STILL CLOSE, OUT OF 4,022 ON E-DISTRICT</span></p>
           <div class="foot">
             <ul class="legend" aria-label="WHERE IT SHOULD END">
               <li><i class="half"></i>HALF OF GAMES END HERE</li>
@@ -127,12 +132,12 @@
         </article>
         <article class="card" id="where-card">
           <h2>ODDS BY LOCATION</h2>
-          <ul class="bars" id="where"><li class="bar"><span class="wait">Heights</span><i style="--share:.83"></i><b class="wait">83%</b></li><li class="bar"><span class="wait">Vibe Isle</span><i style="--share:.15"></i><b class="wait">15%</b></li></ul>
+          <ul class="bars" id="where"><li class="bar"><span class="wait">Heights</span><i></i><b class="wait">62%</b></li><li class="bar"><span class="wait">Vibe Isle</span><i></i><b class="wait">21%</b></li><li class="bar"><span class="wait">Energy Bank</span><i></i><b class="wait">12%</b></li><li class="bar"><span class="wait">Galleria</span><i></i><b class="wait">5%</b></li></ul>
         </article>
         <article class="card" id="accuracy-card">
           <h2 id="accuracy-heading"><span class="wait">HOW OFTEN IT'S RIGHT FROM RING 2</span></h2>
-          <ul class="meters" id="accuracy"></ul>
-          <p class="print" id="accuracy-note"></p>
+          <ul class="meters" id="accuracy"><li class="meter"><span class="wait">Spot 1 alone</span><b class="wait">60%</b><i></i></li><li class="meter"><span class="wait">Any of the three spots</span><b class="wait">92%</b><i></i></li><li class="meter"><span class="wait">Just guessing</span><b class="wait">22%</b><i></i></li></ul>
+          <p class="print" id="accuracy-note"><span class="wait">Tested on recorded games that were left out of the data the odds came from.</span></p>
         </article>
       </div>
     </div>
@@ -145,6 +150,8 @@
       <article class="card"><div class="head"><span class="thumb wait"></span><span><strong><span class="wait">E-DISTRICT</span></strong><small><span class="wait">20 locations, 4,022 recorded games</span></small></span></div></article>
       <article class="card"><div class="head"><span class="thumb wait"></span><span><strong><span class="wait">OLYMPUS</span></strong><small><span class="wait">22 locations, 938 recorded games</span></small></span></div></article>
       <article class="card"><div class="head"><span class="thumb wait"></span><span><strong><span class="wait">BROKEN MOON</span></strong><small><span class="wait">20 locations, 819 recorded games</span></small></span></div></article>
+      <article class="card"><div class="head"><span class="thumb wait"></span><span><strong><span class="wait">STORM POINT</span></strong><small><span class="wait">23 locations, 3,837 recorded games</span></small></span></div></article>
+      <article class="card"><div class="head"><span class="thumb wait"></span><span><strong><span class="wait">WORLD'S EDGE</span></strong><small><span class="wait">20 locations, 1,127 recorded games</span></small></span></div></article>
     </div>
   </section>
 

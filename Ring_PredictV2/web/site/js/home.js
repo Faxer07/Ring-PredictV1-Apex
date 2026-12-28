@@ -55,6 +55,7 @@ function choice() {
         place.replaceChildren(...info.maps.map((m, i) => make('button', { class: 'chip', type: 'button', onclick: () => choose(i) }, m.name)));
         place.setAttribute('aria-busy', 'false');
         which.replaceChildren(...info.maps.map((m, i) => make('option', { value: String(i) }, m.name)));
+        which.classList.remove('wait');
     }
     which.value = String(view.map);
     [...place.children].forEach((chip, i) => {

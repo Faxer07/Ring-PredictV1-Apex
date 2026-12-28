@@ -5,31 +5,45 @@ import { $, $$, change } from './dom.js';
 const PAGES = ['home', 'maps', 'location', 'options'], DEPTH = { home: 0, maps: 1, options: 1, location: 2 };
 const HOLD = 160;                                                // how long the old page stays while the next one gets ready
 const root = document.documentElement;
-const enter = {}, prepare = {}, scrolled = {};
+const enter = {}, prepare = {}, scrolled = {}, leaving = [];
 let now = root.dataset.page;                                     // js/first.js has read it off the address
+let latest = { hash: '', arrived: Promise.resolve() };           // the address shown last, or on its way
 
 export const page = () => now;
 // `work(numbers)` fills the page, at the latest when it comes on show. `onPrepare` comes before it: what takes a moment, so that the page is there when it glides in.
 export const onEnter = (name, work) => { enter[name] = work; };
 export const onPrepare = (name, work) => { prepare[name] = work; };
-export const go = hash => { if (location.hash.slice(1) !== hash) location.hash = hash; else show(); };
+export const onLeave = work => { leaving.push(work); };
+// Resolves when the page is on show
+export function go(hash) {
+    if ((location.hash.slice(1) || 'home') !== hash) location.hash = hash;
+    return show();
+}
 
-export async function show() {
-    const [name, ...rest] = location.hash.slice(1).split('-'), numbers = rest.map(Number), next = PAGES.includes(name) ? name : 'home', wanted = location.hash;
+// Called by go() and once more by the browser's own event: the same address twice is one change
+function show() {
+    const { hash } = location;
+    if (latest.hash !== hash) latest = { hash, arrived: turn(hash) };
+    return latest.arrived;
+}
+
+async function turn(hash) {
+    const [name, ...rest] = hash.slice(1).split('-'), numbers = rest.map(Number), next = PAGES.includes(name) ? name : 'home';
     if (prepare[next]) {
         await Promise.race([prepare[next](numbers), new Promise(done => setTimeout(done, HOLD))]);
-        if (location.hash !== wanted) return;                    // the player has gone somewhere else meanwhile
+        if (location.hash !== hash) return;                      // the player has gone somewhere else meanwhile
     }
     const before = now;
     if (next === before && next !== 'location') return;          // from one location to another, though
     scrolled[before] = scrollY;
+    leaving.forEach(work => work());
     const kind = DEPTH[next] > DEPTH[before] ? 'deeper' : DEPTH[next] < DEPTH[before] ? 'back' : 'beside';
     await change(() => {
         now = next;
         root.dataset.page = next;
         mark();
         enter[next]?.(numbers);
-        scrollTo({ top: kind === 'deeper' ? 0 : scrolled[next] ?? 0, behavior: 'instant' });
+        scrollTo({ top: next === 'location' ? 0 : scrolled[next] ?? 0, behavior: 'instant' });
         if (before !== next) $(`#${next} h1[tabindex]`)?.focus({ preventScroll: true });
     }, kind);
 }
@@ -53,6 +67,7 @@ export async function start() {
         scrollTo({ top: 0, behavior: 'smooth' });
     });
     mark();
+    latest.hash = location.hash;
     const numbers = location.hash.split('-').slice(1).map(Number);
     await prepare[now]?.(numbers);
     enter[now]?.(numbers);

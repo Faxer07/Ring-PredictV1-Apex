@@ -3,7 +3,6 @@ import { $, icon, make } from './dom.js';
 import { NAMES, canSave, reset, save, take, texts } from './data-files.js';
 import { notice } from './parts.js';
 import { buzz, can, talk } from './phone.js';
-import { onEnter } from './route.js';
 import { switches } from './switches.js';
 
 function toggle(name, title, text, turned = () => {}) {
@@ -27,13 +26,13 @@ function phone() {
 }
 
 function camera() {
-    if (!can.camera) return null;
+    if (!can.camera || can.captureScreen) return null;           // without the live camera there is nothing to choose
     return card('CAMERA', toggle('byItself', 'Take the photo by itself', 'As soon as the map is in view. When this is off, press the button.'));
 }
 
-function data() {
+function data(loaded) {
     const said = make('p', { role: 'status', hidden: true });
-    const tell = (kind, text) => { notice(said, kind, text); said.style.margin = '0 0 12px'; };
+    const tell = (kind, text) => { notice(said, kind, text); said.style.margin = '14px 0 0'; };
     const files = make('div', { class: 'files' }), saving = fold(make('p', {}, 'Save the files you want. The Windows program reads the same ones.'), files);
     const sure = fold(make('p', {}, 'This replaces maps.json, zoneStats.json and recordedGames.json with the built-in data, and your edits to them are lost.'),
         make('div', { class: 'pair' }, make('button', { class: 'primary', type: 'button', onclick: clear }, 'Yes, Reset'), make('button', { class: 'soft', type: 'button', onclick: () => sure.classList.remove('open') }, 'Keep My Data')));
@@ -60,6 +59,11 @@ function data() {
     });
     canSave().then(yes => { hand.parentElement.hidden = !yes; });
     const undo = soft('', 'Reset Data to Defaults', () => { saving.classList.remove('open'); sure.classList.toggle('open'); });
+    // Not before there is data to take the place of
+    for (const button of [bring, hand, undo]) {
+        button.disabled = true;
+        loaded.then(() => { button.disabled = false; }, () => {});
+    }
     async function clear() {
         sure.classList.remove('open');
         try {
@@ -73,11 +77,7 @@ function data() {
         make('div', { class: 'stack' }, make('div', {}, bring), make('div', {}, hand, saving), make('div', {}, undo, sure)));
 }
 
-export function start() {
-    let made = false;
-    onEnter('options', () => {
-        if (made) return;
-        made = true;
-        $('#settings').append(...[camera(), phone(), data()].filter(Boolean), make('p', { class: 'lead', style: 'margin:4px 4px 0;font-size:15px' }, 'Your pictures are read on this device. They are not sent anywhere.'));
-    });
+// `loaded` resolves when the data files are in use. The rest of the page does not wait for them.
+export function start(loaded) {
+    $('#settings').append(...[camera(), phone(), data(loaded)].filter(Boolean), make('p', { class: 'lead', style: 'margin:4px 4px 0;font-size:15px' }, 'Your pictures are read on this device. They are not sent anywhere.'));
 }
