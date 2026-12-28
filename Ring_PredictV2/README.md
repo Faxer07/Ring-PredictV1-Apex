@@ -150,7 +150,7 @@ on the other PC.
 With the Visual Studio generator instead of Ninja, use `-G "Visual Studio 17 2022" -A x64`, build with
 `cmake --build build --config Release`, and find the program in `build\Release`.
 
-Run the tests with `ctest --test-dir build --output-on-failure` (add `-C Release` with the Visual Studio
+Run the tests with `ctest --test-dir build --output-on-failure -j 4` (add `-C Release` with the Visual Studio
 generator). They need the Qt and OpenCV `bin` folders on `PATH`.
 
 ### Linux (for development and the tests)
@@ -164,7 +164,7 @@ sudo apt-get install cmake ninja-build g++ qt6-base-dev qt6-image-formats-plugin
                      libopencv-dev nlohmann-json3-dev
 cmake -S Ring_PredictV2 -B build -G Ninja
 cmake --build build
-QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure -j 4
 ./build/Ring_PredictV2
 ```
 
