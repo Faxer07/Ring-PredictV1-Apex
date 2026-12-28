@@ -52,7 +52,7 @@ RP_BROWSER=webkit npm run test:browser
 RP_BROWSER=firefox npm run test:browser
 ```
 
-`RP_PICTURES=<folder>` leaves a picture of the page there for each test that fails. Six tests are skipped in WebKit and
+`RP_PICTURES=<folder>` leaves a picture of the page there for each test that fails. A few tests are skipped in WebKit and
 Firefox. They need something that only Chromium lets a test do, such as pinching with two fingers or sharing a tab.
 
 The tests count what they can in place of looking: contrast of every text, size of everything that can be tapped, and

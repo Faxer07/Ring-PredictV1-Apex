@@ -136,11 +136,12 @@ no hard outlines. Every control shows within 70 ms that it is pressed: a button 
 
 Whatever takes longer than a moment shows its outline first (skeleton): the map picture, the odds at the start, the reading
 of a photo, the pictures of the maps. The outlines stand still and one light runs over each surface, which costs a phone next
-to no work while it is busy with loading.
+to no work while it is busy with loading. The pages can be opened while an outline is still there, and a button that shows
+can be pressed: the odds do what was asked as soon as the data is in.
 
 Changes glide. A page comes in from the side it lies on and takes taps from the first moment, the map glides to a ring,
-figures and bars grow to their new size. With "reduce motion" switched on, the end state is there at once, and the light over
-an outline or a photo comes and goes in its place.
+figures and bars grow to their new size, and the first figure stands at once. With "reduce motion" switched on, the end
+state is there at once, and the light over an outline or a photo comes and goes in its place.
 
 ## How it is checked
 

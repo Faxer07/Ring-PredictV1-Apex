@@ -13,7 +13,7 @@ const barLine = kind => () => make('li', { class: kind }, make('span'), kind ===
 
 function putBar(line, { share, percent, label }, quiet) {
     const name = line.querySelector('span'), figure = line.querySelector('b');
-    name.className = figure.className = '';
+    name.className = '';
     write(name, label);
     line.classList.toggle('quiet', quiet);
     line.querySelector('i').style.setProperty('--share', Math.min(1, share).toFixed(4));

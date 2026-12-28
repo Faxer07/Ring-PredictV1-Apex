@@ -83,7 +83,6 @@ function answer({ odds, focus }) {
     for (const card of answers.children) card.hidden = !odds.has;
     if (!odds.has) return;
     $('#where-card').hidden = odds.where.length < 2;             // one bar of 100% compares nothing
-    $('#gauge').className = '';
     count($('#gauge'), best.percent);
     $('.gauge .value').style.setProperty('--value', (best.p * 100).toFixed(1));
     write($('#place'), best.place);

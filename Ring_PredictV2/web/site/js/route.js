@@ -56,7 +56,7 @@ function mark() {
     }
 }
 
-export async function start() {
+export function start() {
     // The page takes care of the scroll position itself: the browser would set it before the page has its height
     if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
     addEventListener('hashchange', show);
@@ -69,6 +69,6 @@ export async function start() {
     mark();
     latest.hash = location.hash;
     const numbers = location.hash.split('-').slice(1).map(Number);
-    await prepare[now]?.(numbers);
+    prepare[now]?.(numbers);
     enter[now]?.(numbers);
 }

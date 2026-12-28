@@ -5,7 +5,7 @@ import { bars, legend, notice, spots } from './parts.js';
 import { go, onEnter, onPrepare, page as onShow } from './route.js';
 import { session } from './session.js';
 
-let map = null, page = null, asked = '', outlined = true;        // the page as it was loaded is an outline already
+let map = null, page = null, asked = '', outlined = false;
 
 const wait = text => make('span', { class: 'wait' }, text);
 const card = (title, ...inside) => make('article', { class: 'card' }, make('h2', {}, title), ...inside);
@@ -93,5 +93,4 @@ export function start() {
     });
     onEnter('location', () => { if (page) render(); else outline(); });
     $('#back').addEventListener('click', () => go('maps'));
-    if (onShow() === 'location') outline();                      // the address leads straight to it
 }

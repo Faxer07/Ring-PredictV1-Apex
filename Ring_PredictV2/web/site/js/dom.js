@@ -71,12 +71,13 @@ export async function change(work, kind, carry = false) {
     const mine = gliding = Promise.allSettled([carried?.finished, ...moving.map(a => a.finished)]).then(() => { if (mine === gliding) delete html.dataset.change; });
 }
 
-// A figure that runs to its new value: "43%" to "50%"
+// A figure that runs to its new value: "43%" to "50%". What takes the place of an outline stands at once.
 const running = new WeakMap();
-export function count(element, text, at_once = false) {
-    const to = Number.parseFloat(text), from = Number.parseFloat(element.textContent);
+export function count(element, text) {
+    const to = Number.parseFloat(text), from = element.classList.contains('wait') ? Number.NaN : Number.parseFloat(element.textContent);
+    element.classList.remove('wait');
     cancelAnimationFrame(running.get(element));
-    if (at_once || calm() || !Number.isFinite(to) || !Number.isFinite(from) || from === to || document.visibilityState !== 'visible') {
+    if (calm() || !Number.isFinite(to) || !Number.isFinite(from) || from === to || document.visibilityState !== 'visible') {
         write(element, text);
         return;
     }

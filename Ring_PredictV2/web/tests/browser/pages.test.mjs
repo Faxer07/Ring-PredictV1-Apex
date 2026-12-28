@@ -1,6 +1,6 @@
 // The other pages, their addresses, and what shows while something is still on its way (site/js/route.js, maps.js, location.js)
 import assert from 'node:assert/strict';
-import { address, chromiumOnly, loaded, maps, pause, place, still, until, visit, withBrowser } from './page.mjs';
+import { address, chromiumOnly, loaded, maps, pause, place, rest, still, until, visit, withBrowser } from './page.mjs';
 
 // A device with a camera, as a phone is, and with the scroll bars of a PC, which the test browser hides unless it is told not to
 withBrowser({ channel: 'chromium', args: ['--use-fake-device-for-media-stream'], ignoreDefaultArgs: ['--hide-scrollbars'] });
@@ -79,6 +79,50 @@ for (const [name, at, rings, parts, about] of [
         }
     });
 }
+
+// ---- The first moments on a slow connection
+
+let begin;
+const slow = page => {
+    const held = new Promise(done => { begin = done; });
+    return page.route('**/data/*.json', async route => { await held; await route.continue(); });
+};
+visit('the pages can be opened while the data is still on its way', { ready: false, before: slow }, async page => {
+    await page.tap('.places a[href="#options"]');
+    await on(page, 'options');
+    assert.ok(await page.isVisible('#settings [role="switch"]'), 'what needs no data is there');
+    await page.tap('.places a[href="#maps"]');
+    await on(page, 'maps');
+    assert.equal(await page.locator('.places [aria-current="page"]').innerText(), 'Maps');
+    assert.ok(await page.locator('#atlas .wait').count() > 0, 'outlines stand for the maps');
+    begin();
+    await loaded(page);
+    await until(page, () => document.querySelectorAll('#atlas .head').length === 5);
+    await page.tap('.places a[href="#home"]');
+    await on(page, 'home');
+    await page.tap('.places a[href="#maps"]');
+    await on(page, 'maps');
+});
+
+visit('a ring chosen while the data is still on its way is the chosen one', { ready: false, before: slow, rings: played }, async page => {
+    await page.tap('#stages button:nth-child(2)');
+    begin();
+    await loaded(page);
+    await until(page, () => document.querySelector('#stages [aria-pressed="true"]')?.innerText === 'RING 3');
+});
+
+const figures = () => {
+    globalThis.seen = [];
+    addEventListener('DOMContentLoaded', () => new MutationObserver(() => {
+        const all = ['#gauge', '#where b', '#accuracy b'].map(name => document.querySelector(name)).filter(e => e && !e.className).map(e => e.textContent).join(' ');
+        if (all && seen.at(-1) !== all) seen.push(all);
+    }).observe(document.body, { subtree: true, childList: true, characterData: true }));
+};
+visit('the first figures are the right ones: nothing counts up or down from an outline', { ready: false, rings: { map: 'STORM POINT', stage: 3, rings: { 'STORM POINT': { 2: [1000, 900], 3: [1100, 950] } } }, init: [[figures]] }, async page => {
+    await loaded(page);
+    await rest(page);
+    assert.equal((await page.evaluate(() => seen)).length, 1, `one after the other: ${await page.evaluate(() => seen.join(', '))}`);
+});
 
 const lost = page => page.route('**/data/zoneStats.json', route => route.fulfill({ status: 404, body: '' }));
 visit('the data does not arrive: the page says so', { ready: false, before: lost, expect: [/Failed to load resource|404|did not arrive/] }, async page => {

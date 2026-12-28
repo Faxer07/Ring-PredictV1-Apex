@@ -233,7 +233,7 @@ picture.
 - [ ] A card titled `Read off your photo` names the map (`Match nn% (...)`) and Ring 3 (`Confidence: ...`). Both rings
       are on the map of the page, in the same places as on the monitor.
 - [ ] `SHOW PHOTO` lays the photo over the map, and the circles agree with it.
-- [ ] `CONFIRM` makes the status read `Confirmed: Rings 2 and 3 on Storm Point.`
+- [ ] `CONFIRM` makes the status read `Confirmed: Ring 3 on Storm Point.`
 
 Take more photos, and count how many are read right:
 
@@ -280,3 +280,5 @@ Refuse the camera to the page in the browser's settings and press `TAKE PHOTO`.
 ### F. Speed
 
 - [ ] Every button shows that it is pressed. Pages change without a jump, and dragging a ring stays smooth.
+- [ ] On a slow connection the outlines come first. `Maps`, `Settings` and the ring buttons can be pressed before they are
+      gone, and each press counts.

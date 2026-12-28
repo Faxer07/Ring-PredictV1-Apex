@@ -40,6 +40,7 @@ async function start() {
     places.start();
     settings.start();
     pictures.start();
+    route.start();                                               // the pages can be opened before the data is there
     let trouble;
     try {
         trouble = await files.load();
@@ -49,10 +50,9 @@ async function start() {
     }
     const kept = recall('rings');
     if (kept) await session.restore(kept);
-    home.render();
+    session.begin();
     session.addEventListener('view', keep);
     route.onLeave(() => say(''));                                // a line belongs to the page it was said on
-    route.start();
     if (trouble) say(trouble, 'bad');
     camera.goOn();
     pictures.warmUp();

@@ -10,15 +10,28 @@ class Session extends EventTarget {
     #engine = new Asking(new URL('./odds-worker.js', import.meta.url));
     #dragging = null;
     #next = null;
+    #begin;
+    #begun = new Promise(done => { this.#begin = done; });
+    #ready = false;
     info = null;                       // the maps, as they are in the data files
     view = null;
 
+    // The data is in, and the rings of last time: the page draws itself, and what the player did meanwhile happens now
+    begin() {
+        this.#ready = true;
+        this.#tell('view');
+        this.#begin();
+    }
     async #do(request) {
+        await this.#begun;
+        return this.#ask(request);
+    }
+    async #ask(request) {
         const said = JSON.parse(await this.#engine.ask(JSON.stringify(request)));
         if (said.error) throw Object.assign(new Error(said.error), { file: said.file });
         if (said.info) this.info = said.info;
         if (said.view) this.view = said.view;
-        if (said.view) this.#tell('view');
+        if (said.view && this.#ready) this.#tell('view');
         if (said.status) this.#tell('status', said.status);
         if (said.readAs !== undefined) this.#tell('readAs', said.readAs);
         return said;
@@ -28,7 +41,10 @@ class Session extends EventTarget {
     get map() { return this.info?.maps[this.view?.map] ?? null; }
     get hasRings() { return Boolean(this.view?.rings.length); }
 
-    data(texts) { return this.#do({ do: 'data', texts }); }
+    // These come before begin()
+    data(texts) { return this.#ask({ do: 'data', texts }); }
+    restore(saved) { return this.#ask({ do: 'restore', saved }); }
+
     chooseMap(index) { return this.#do({ do: 'map', index }); }
     chooseRing(ring) { return this.#do({ do: 'stage', ring }); }
     tap(x, y) { return this.#do({ do: 'tap', x, y }); }
@@ -63,7 +79,6 @@ class Session extends EventTarget {
     async location(map, poi) { return (await this.#do({ do: 'page', map, poi })).page; }
     async sortFiles(files, inUse) { return this.#do({ do: 'import', files, inUse }); }
     async save() { return (await this.#do({ do: 'save' })).saved; }
-    restore(saved) { return this.#do({ do: 'restore', saved }); }
 }
 
 export const session = new Session();
