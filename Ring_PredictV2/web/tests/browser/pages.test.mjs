@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { address, chromiumOnly, loaded, maps, pause, place, still, until, visit, withBrowser } from './page.mjs';
 
-withBrowser({ channel: 'chromium', args: ['--use-fake-device-for-media-stream'] });     // a device with a camera, as a phone is
+// A device with a camera, as a phone is, and with the scroll bars of a PC, which the test browser hides unless it is told not to
+withBrowser({ channel: 'chromium', args: ['--use-fake-device-for-media-stream'], ignoreDefaultArgs: ['--hide-scrollbars'] });
 
 const on = (page, name) => until(page, name => document.documentElement.dataset.page === name, name);
 const titled = (page, title) => until(page, title => document.querySelector('#location-title').innerText === title, title);
@@ -92,11 +93,36 @@ visit('a browser that cannot run it says so', { ready: false, init: [[() => { de
     assert.equal(await page.isVisible('.dock'), false);
 });
 
+const around = () => {
+    place('frame.html', `<!DOCTYPE html><meta name="viewport" content="width=device-width"><body style="margin:0"><iframe src="${address.replace('127.0.0.1', 'localhost')}" sandbox="allow-scripts allow-same-origin allow-downloads" style="display:block;width:100vw;height:100vh;border:0"></iframe>`);
+    return `${address}frame.html`;
+};
+const inside = async page => (await page.waitForSelector('iframe')).contentFrame();
+
 visit('inside another page that allows it nothing', { ready: false, skip: chromiumOnly, expect: [/camera is not allowed in this document/, /404/] }, async page => {
-    place('frame.html', `<!DOCTYPE html><meta name="viewport" content="width=device-width"><body style="margin:0"><iframe src="${address.replace('127.0.0.1', 'localhost')}" sandbox="allow-scripts allow-same-origin allow-downloads" style="width:100vw;height:100vh;border:0"></iframe>`);
-    await page.goto(`${address}frame.html`);
-    const frame = await (await page.waitForSelector('iframe')).contentFrame();
+    await page.goto(around());
+    const frame = await inside(page);
     await loaded(frame);
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), frame.tap('#take')]);
     assert.equal(await chooser.element().getAttribute('id'), 'from-camera', 'the frame has no camera, the phone has');
+    // A phone short of memory drops the page while its camera app is open. Loaded again, it does not ask by itself.
+    await page.reload();
+    const again = await inside(page);
+    await loaded(again);
+    await pause(500);
+    assert.equal(await again.evaluate(() => document.querySelector('#camera').open), false);
+});
+
+visit('the place of the scroll bar has the color of the page when nothing scrolls, inside another page too', { touch: false, width: 900, height: 1600, skip: chromiumOnly, expect: [/404/] }, async page => {
+    const colors = async () => page.evaluate(async png => {
+        const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob()), pen = new OffscreenCanvas(picture.width, picture.height).getContext('2d');
+        pen.drawImage(picture, 0, 0);
+        const { data } = pen.getImageData(0, 0, picture.width, picture.height), seen = new Set();
+        for (let i = 0; i < data.length; i += 4) seen.add(data.slice(i, i + 3).join(' '));
+        return [...seen];
+    }, (await page.screenshot({ clip: { x: 888, y: 100, width: 12, height: 1400 } })).toString('base64'));
+    assert.deepEqual(await colors(), ['11 11 11']);
+    await page.goto(around());
+    await loaded(await inside(page));
+    assert.deepEqual(await colors(), ['11 11 11'], 'in a frame');
 });

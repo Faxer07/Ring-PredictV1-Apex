@@ -58,18 +58,20 @@ visit('closing the camera turns it off and leaves everything as it was', { init:
     assert.equal(await page.evaluate(() => document.documentElement.dataset.mode), 'start');
 });
 
-visit('refused at once, as in the Claude app: the camera app of the phone opens instead', { init: [withDevices, [() => { devices.refused = 'NotAllowedError'; }]] }, async page => {
-    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.tap('#take')]);
-    assert.equal(await chooser.element().getAttribute('id'), 'from-camera');
-    await chooser.setFiles(photo('by-hand'));
-    await until(page, () => 'check' in document.documentElement.dataset);
-    assert.equal(await open(page), false, 'the panel that explains it is gone');
-    await page.tap('#confirm');
-    // and from then on it opens right away
-    const [again] = await Promise.all([page.waitForEvent('filechooser'), page.tap('#shoot')]);
-    assert.equal(await again.element().getAttribute('id'), 'from-camera');
-    assert.equal(await open(page), false);
-});
+// The first is what the Claude app says, the second a browser inside another app that has no camera of its own
+for (const refused of ['NotAllowedError', 'NotFoundError'])
+    visit(`refused at once (${refused}): the camera app of the phone opens instead`, { init: [withDevices, [name => { devices.refused = name; }, refused]] }, async page => {
+        const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.tap('#take')]);
+        assert.equal(await chooser.element().getAttribute('id'), 'from-camera');
+        await chooser.setFiles(photo('by-hand'));
+        await until(page, () => 'check' in document.documentElement.dataset);
+        assert.equal(await open(page), false, 'the panel that explains it is gone');
+        await page.tap('#confirm');
+        // and from then on it opens right away
+        const [again] = await Promise.all([page.waitForEvent('filechooser'), page.tap('#shoot')]);
+        assert.equal(await again.element().getAttribute('id'), 'from-camera');
+        assert.equal(await open(page), false);
+    });
 
 visit('refused by the player: the panel says why and offers both other ways', {
     init: [withDevices, [() => { navigator.mediaDevices.getUserMedia = () => new Promise((_, no) => setTimeout(() => no(new DOMException('no', 'NotAllowedError')), 1200)); }]],
@@ -82,10 +84,11 @@ visit('refused by the player: the panel says why and offers both other ways', {
     assert.equal(await open(page), false);
 });
 
-visit('no camera at all: the panel offers the library, and no camera app', { init: [withDevices, [() => { devices.refused = 'NotFoundError'; }]] }, async page => {
+visit('no camera found: the panel says so and offers both other ways', { init: [withDevices, [() => { devices.refused = 'NotFoundError'; }]] }, async page => {
     await page.tap('#take');
     await page.waitForSelector('#refused', { state: 'visible' });
-    assert.equal(await page.isVisible('#native'), false);
+    assert.match(await page.innerText('#refused-why'), /found no camera/);
+    assert.ok(await page.isVisible('#native'));
     const [library] = await Promise.all([page.waitForEvent('filechooser'), page.tap('#refused-pick')]);
     assert.equal(await library.element().getAttribute('id'), 'from-library');
 });

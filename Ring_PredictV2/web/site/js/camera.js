@@ -21,7 +21,7 @@ const dialog = $('#camera'), video = $('#live'), frozen = $('#frozen'), found = 
 let to = null;                                                   // where a reading goes: { take, native, library }
 let stream = null, watching = 0, taking = false;
 const inFrame = top !== self;
-let off = false;                                                 // refused once: from then on the button leads to the camera app
+let off = false;                                                 // no camera for this page: from then on the button leads to the camera app
 
 export const isOpen = () => dialog.open;
 const words = map => session.info.maps[map].words;
@@ -36,21 +36,24 @@ export function status({ text, kind }) {
 
 // ---- On and off
 
+const APP = 'The camera app of your phone works too: take a photo of the map there and it is read here.';
 const REFUSED = {
-    NotAllowedError: 'Your browser or its settings do not let this page use the camera. The camera app of your phone works too: take a photo of the map there and it is read here.',
-    NotFoundError: 'No camera was found on this device. Upload a screenshot or a photo of the map.',
+    NotAllowedError: `Your browser or its settings do not let this page use the camera. ${APP}`,
+    NotFoundError: `Your browser found no camera. ${APP}`,
     NotReadableError: 'Another app is using the camera. Close it and try again, or take the photo with the camera app.',
 };
 
 function refuse(error, waited) {
     dialog.classList.add('off');
-    off = error.name === 'NotAllowedError';
+    off = error.name === 'NotAllowedError' || error.name === 'NotFoundError';
     write($('#refused-why'), REFUSED[error.name] ?? 'The camera did not start. Take the photo with the camera app of your phone, or upload a screenshot.');
-    $('#native').hidden = error.name === 'NotFoundError';
     $('#refused').hidden = false;
-    // The Claude app on a phone is such a place. The tap still counts, so the camera app can open right away; the panel
-    // behind it is for browsers that do not let it.
-    if (off && waited < AT_ONCE) to.native();
+    // The Claude app on a phone is such a place, and so are other apps that show pages without a camera of their own. The tap
+    // still counts, so the camera app can open right away; the panel behind it is for browsers that do not let it.
+    if (off && waited < AT_ONCE) {
+        remember('camera', 0);
+        to.native();
+    }
 }
 
 async function turnOn() {

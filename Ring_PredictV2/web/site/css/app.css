@@ -56,7 +56,10 @@ html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
-  scrollbar-gutter: stable;
+  /* On a PC the bar is always there, so that nothing moves when a page is longer than the window. Room kept free for it
+     (scrollbar-gutter) stays white when the page is shown inside another one. */
+  overflow-y: scroll;
+  scrollbar-color: #555 var(--bg);
 }
 body {
   margin: 0;
