@@ -47,19 +47,25 @@ export async function live(video, stream) {
 
 // ---- Motion
 
-const less = matchMedia('(prefers-reduced-motion: reduce)');
+const html = document.documentElement, less = matchMedia('(prefers-reduced-motion: reduce)');
 export const calm = () => less.matches;
 
-// Changes the page with a soft change-over where the browser has one
-export function change(work, kind = '') {
-    if (calm() || !document.startViewTransition || document.visibilityState !== 'visible') {
-        work();
-        return Promise.resolve();
-    }
-    document.documentElement.dataset.change = kind;
-    const running = document.startViewTransition(work);
-    running.ready.catch(() => {});                               // skipped: a second change came before the first was done
-    return running.finished.catch(() => {}).finally(() => { if (document.documentElement.dataset.change === kind) delete document.documentElement.dataset.change; });
+// Changes what is on show, and resolves when that is done. What is new glides in (css/app.css, "Changes glide") and can be
+// used from the first moment. With `carry` something moves to another place as well: the browser takes it there if it can,
+// as a picture that no tap reaches on the way. `gliding` resolves when everything has come to rest.
+export let gliding = Promise.resolve();
+export async function change(work, kind, carry = false) {
+    if (calm() || document.visibilityState !== 'visible') { work(); return; }
+    const before = new Set(document.getAnimations());
+    html.dataset.change = kind;
+    const carried = carry && document.startViewTransition ? document.startViewTransition(work) : null;
+    if (carried) {
+        carried.ready.catch(() => {});                           // left out, because the next change came before this one was done
+        carried.finished.catch(() => {});
+        await carried.updateCallbackDone;
+    } else work();
+    const moving = document.getAnimations().filter(a => !before.has(a) && a.effect.getComputedTiming().iterations !== Infinity);
+    const mine = gliding = Promise.allSettled([carried?.finished, ...moving.map(a => a.finished)]).then(() => { if (mine === gliding) delete html.dataset.change; });
 }
 
 // A figure that runs to its new value: "43%" to "50%"

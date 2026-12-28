@@ -31,6 +31,9 @@ function keep() {
 }
 document.addEventListener('visibilitychange', () => { if (saving && document.visibilityState === 'hidden') save(); });
 
+// An iPhone shows a pressed button (:active) only on a page that listens for touches
+document.addEventListener('touchstart', () => {}, { passive: true });
+
 async function start() {
     home.start();
     maps.start();

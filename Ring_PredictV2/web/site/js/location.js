@@ -32,6 +32,7 @@ function board() {
 function outline() {
     outlined = true;
     map = null;
+    $('#location-body').setAttribute('aria-busy', 'true');
     write($('#location-title'), '');
     $('#location-title').append(wait('Energy Bank (on E-DISTRICT)'));
     const line = text => make('p', {}, wait(text));
@@ -49,6 +50,7 @@ function outline() {
 function render() {
     const body = $('#location-body'), title = $('#location-title');
     outlined = false;
+    body.setAttribute('aria-busy', 'false');
     const [, name, where] = /^(.*) (\(on [^()]*\))$/.exec(page.title) ?? [];                 // "(on STORM POINT)" stays in one piece
     title.replaceChildren(...(where ? [`${name} `, make('span', { class: 'whole' }, where)] : [page.exists ? page.title : 'LOCATION NOT FOUND']));
     if (!page.exists) {

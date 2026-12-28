@@ -1,5 +1,5 @@
 // The Home page: the map with your rings, and what follows from them
-import { $, $$, change, count, icon, make, write } from './dom.js';
+import { $, $$, change, count, gliding, icon, make, write } from './dom.js';
 import { MapView } from './map-view.js';
 import { bars, meters, notice, spots } from './parts.js';
 import { buzz, can, share, stayAwake, talk } from './phone.js';
@@ -35,7 +35,7 @@ export const map = new MapView($('#map'), {
 
 export function play(work = () => {}) {
     if (mode() === 'play') { work(); return Promise.resolve(); }
-    return change(() => { root.dataset.mode = 'play'; work(); render(); }, 'play');
+    return change(() => { root.dataset.mode = 'play'; work(); render(); }, 'play', true);
 }
 
 function begin() {
@@ -57,7 +57,7 @@ function choice() {
         place.replaceChildren(...info.maps.map((m, i) => make('button', { class: 'chip', type: 'button', onclick: () => choose(i) }, m.name)));
         place.setAttribute('aria-busy', 'false');
         which.replaceChildren(...info.maps.map((m, i) => make('option', { value: String(i) }, m.name)));
-        which.classList.remove('wait');
+        which.parentElement.classList.remove('wait');
     }
     which.value = String(view.map);
     [...place.children].forEach((chip, i) => {
@@ -156,7 +156,8 @@ export async function fill(yes) {
         full.setAttribute('aria-label', yes ? 'LEAVE FULL SCREEN' : 'FULL SCREEN');
         full.replaceChildren(icon(yes ? 'small' : 'full'));
         scrollTo({ top: 0, behavior: 'instant' });
-    }, 'full');
+    }, 'full', true);
+    await gliding;
     // Where the browser hands over the whole screen, its own bars go away as well
     try {
         if (yes) await root.requestFullscreen?.({ navigationUI: 'hide' });
