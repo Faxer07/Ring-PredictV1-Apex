@@ -137,6 +137,20 @@ visit('the light over the outlines of what is still on its way costs the phone n
     assert.deepEqual(costly(moving), []);
 });
 
+visit('the gauge shows no value before there is one', { ready: false, rings: placed, before: held }, async page => {
+    await outlined(page);
+    const gauge = (await page.locator('.gauge').screenshot()).toString('base64');
+    const red = await page.evaluate(async gauge => {
+        const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${gauge}`)).blob()), pen = new OffscreenCanvas(picture.width, picture.height).getContext('2d');
+        pen.drawImage(picture, 0, 0);
+        const { data } = pen.getImageData(0, 0, picture.width, picture.height);
+        let red = 0;
+        for (let i = 0; i < data.length; i += 4) if (data[i] > 150 && data[i + 1] < 60 && data[i + 2] < 60) red++;
+        return red;
+    }, gauge);
+    assert.equal(red, 0, `${red} pixels of it are bright red`);
+});
+
 visit('nor does the one over a picture that is being read', {}, async page => {
     await reading(page);
     const moving = await endless(page);

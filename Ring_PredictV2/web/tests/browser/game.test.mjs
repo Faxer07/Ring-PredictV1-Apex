@@ -1,6 +1,6 @@
 // The map in the player's hand (site/js/map-view.js, home.js), and what a phone adds to it (phone.js)
 import assert from 'node:assert/strict';
-import { chromiumOnly, near, onMap, pause, rest, rings, still, until, visit, withBrowser } from './page.mjs';
+import { chromiumOnly, namesOf, near, onMap, pause, rest, rings, still, until, visit, withBrowser } from './page.mjs';
 
 withBrowser();
 
@@ -38,6 +38,14 @@ visit('the first tap wakes the map, the second one places the ring', {}, async p
     await says(page, 'ZOOM OUT');
     assert.match(await page.innerText('#gauge'), /^\d+%$/);
     assert.ok(await page.isEnabled('#new-game'));
+});
+
+// The page's clock says 200 ms when the finger lifts, as on a phone that has the page open in no time
+const early = () => addEventListener('pointerup', () => { performance.now = () => 200; setTimeout(() => { delete performance.now; }); }, true);
+visit('the first tap counts, however soon it comes', { rings: placed, init: [[early]] }, async page => {
+    await tapMap(page, 1100, 1000);
+    await says(page, 'ZOOM OUT');
+    near(await ring(page), [1100, 1000], 10, 'Ring 2');              // a pixel of the whole map is 6 m, and some browsers round
 });
 
 visit('the rings are back when the page is opened again, and go with NEW GAME', { rings: placed }, async page => {
@@ -132,6 +140,28 @@ visit('two fingers zoom on what is between them, and WHOLE MAP goes back', { rin
 });
 
 // ---- Keys
+
+// Zooms for longer than a name takes to fade, and answers with the names that are on the map at the end of it
+const zoomed = (page, by) => page.evaluate(async by => {
+    const map = document.querySelector('#map'), { left, top, width, height } = map.getBoundingClientRect(), x = left + width / 2, y = top + height / 2;
+    const send = (Kind, type, about) => map.dispatchEvent(new Kind(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, ...about }));
+    const both = (type, apart) => [-apart, apart].forEach((off, i) => send(PointerEvent, type, { pointerId: 71 + i, pointerType: 'touch', clientX: x + off }));
+    if (by === 'two fingers') both('pointerdown', 30);
+    for (const begin = performance.now(); performance.now() - begin < 700; await new Promise(requestAnimationFrame)) {
+        if (by === 'two fingers') both('pointermove', 30 + (performance.now() - begin) / 12);
+        else send(WheelEvent, 'wheel', { ctrlKey: true, deltaY: -3 });
+    }
+    const names = globalThis.written.map(({ text }) => text).filter(text => /[A-Z]{3}/.test(text));
+    if (by === 'two fingers') both('pointerup', 90);
+    return names;
+}, by);
+for (const [by, touch] of [['two fingers', true], ['a trackpad', false]]) visit(`the names are off the map while ${by} zoom${touch ? '' : 's'}, and come back`, { rings: placed, names: true, touch }, async page => {
+    await rest(page);
+    assert.ok((await namesOf(page)).length > 4, 'no names before it');
+    assert.deepEqual(await zoomed(page, by), []);
+    await says(page, 'WHOLE MAP');
+    await until(page, () => globalThis.written.some(({ text }) => /[A-Z]{3}/.test(text)));
+});
 
 visit('it works with the keys alone', { touch: false, width: 1366, height: 768 }, async page => {
     const to = async wanted => { for (let i = 0; i < 30; i++) { await page.keyboard.press('Tab'); if (await page.evaluate(id => document.activeElement.matches(id), wanted)) return; } assert.fail(`Tab never reaches ${wanted}`); };

@@ -45,7 +45,7 @@ export class MapView {
     #held = null;                                                // a ring in the hand, ahead of the engine's answer
     #pictures = {}; #photo = null; #ghost = null;
     #names = null; #namesBefore = null; #sprites = new Map(); #widths = new Map();
-    #fingers = new Map(); #grab = null; #pinch = null; #lastTap = 0; #lastKey = 0; #nudged = null;
+    #fingers = new Map(); #grab = null; #pinch = null; #wheeling = 0; #lastTap = -Infinity; #lastKey = 0; #nudged = null;
     #frame = 0; #covering = [];
     #asleep = false;
 
@@ -56,6 +56,9 @@ export class MapView {
         this.#on = on;
         this.#covering = covering;
         new ResizeObserver(() => this.#resize()).observe(canvas);
+        // the names make room for a button on the map that comes, goes or says something longer
+        const buttons = new ResizeObserver(() => this.#letter());
+        for (const element of covering) buttons.observe(element);
         document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') this.#wake(); });
         // the names are drawn with the page's own type, which may come after the map
         Promise.all([`600 14px ${FONT}`, `700 24px ${FONT}`].map(f => document.fonts?.load(f))).then(() => { this.#sprites.clear(); this.#widths.clear(); this.#letter(); this.#wake(); }).catch(() => {});
@@ -343,6 +346,7 @@ export class MapView {
     #endPinch() {
         const wide = this.#at.span >= this.#whole().span * .92;
         this.#pinch = null;
+        this.#wheeling = 0;
         if (wide && (this.#mode === 'near' || !this.#view.parent)) { this.zoom(false); return; }
         this.#letter();
         this.#wake();
@@ -358,8 +362,8 @@ export class MapView {
         this.#hideNames();
         const at = this.#place(e), span = clamp(this.#at.span * Math.exp(e.deltaY / 200), this.#map.radii[3] * 2.2, this.#whole().span);
         this.#zoomTo(span, at, this.#toMap(at), this.#mode === 'near');
-        clearTimeout(this.wheeling);
-        this.wheeling = setTimeout(() => this.#endPinch(), 200);
+        clearTimeout(this.#wheeling);
+        this.#wheeling = setTimeout(() => this.#endPinch(), 200);
     }
 
     #key(e) {
@@ -398,7 +402,7 @@ export class MapView {
 
     // Places the names for the view as it stands. They are kept in meters: under a drag they move with the map.
     #letter() {
-        if (!this.#map || !this.#w || this.#glide) return;
+        if (!this.#map || !this.#w || this.#glide || this.#pinch || this.#wheeling) return;       // once it has come to rest
         const { size, zoomed, big } = this.#sizes(), k = this.#scale(), f = this.#focus(), ring = { ...this.#toPanel(f), r: this.#map.radii[f.n - 1] * k };
         const taken = [], box = this.#canvas.getBoundingClientRect();
         for (const element of this.#covering) {

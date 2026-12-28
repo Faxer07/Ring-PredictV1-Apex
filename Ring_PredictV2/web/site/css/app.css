@@ -197,7 +197,7 @@ html[data-page="home"][data-mode="play"] .which { display: block; }
 
 /* ---- Home: the map */
 
-.board { position: relative; height: clamp(200px, 100svh - var(--rest, 350px), 100vw - 2 * var(--side)); border-radius: 24px; overflow: hidden; background: #101010; box-shadow: 0 0 0 1px rgb(0 0 0 / .8), 0 1px 0 1px rgb(255 255 255 / .07), 0 18px 34px -20px #000; isolation: isolate; }
+.board { position: relative; height: clamp(var(--least, 200px), 100svh - var(--rest, 350px), 100vw - 2 * var(--side)); border-radius: 24px; overflow: hidden; background: #101010; box-shadow: 0 0 0 1px rgb(0 0 0 / .8), 0 1px 0 1px rgb(255 255 255 / .07), 0 18px 34px -20px #000; isolation: isolate; }
 .board::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 3px 12px rgb(0 0 0 / .75), inset 0 0 0 1px rgb(0 0 0 / .6); pointer-events: none; }
 .board canvas { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: crosshair; opacity: 1; transition: opacity var(--calm); }
 .board canvas.dragging { cursor: grabbing; }
@@ -256,6 +256,7 @@ html[data-mode="start"] { --rest: 414px; }
 .gauge svg { width: 100%; height: 100%; transform: rotate(-90deg); }
 .gauge circle { fill: none; stroke: #2a0505; stroke-width: 9; }
 .gauge .value { stroke: #f00; stroke-linecap: round; stroke-dasharray: var(--value, 0) 100; transition: stroke-dasharray 420ms var(--out); }
+[aria-busy="true"] .gauge .value { opacity: 0; }                  /* its round end would show as a dot */
 .gauge strong { position: absolute; inset: 0; margin: auto; width: max-content; height: 1.1em; line-height: 1.1; font: 700 27px/1.1 var(--display); font-variant-numeric: tabular-nums; }
 .spot { display: flex; gap: 10px; min-width: 0; }
 .spot > div { min-width: 0; flex: 1; }
@@ -456,6 +457,7 @@ html[data-full] .first h2 { font-size: 28px; }
   html[data-change="back"] .top > :is(.brand, .which, #upload) { animation: appear var(--calm); }
   html[data-check][data-page="home"] :is(.which, #upload, #full, .play > :not(.hint)) { display: none; }
   html[data-check][data-page="home"] .hint { min-height: 20px; padding: 0; }
+  html[data-check][data-page="home"] { --least: 180px; }              /* the window of an iPhone SE */
 }
 
 /* ---- Phones lying on their side: pages at the left edge, the map as tall as the screen, the answer beside it */

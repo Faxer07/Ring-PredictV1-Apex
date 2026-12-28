@@ -1,7 +1,7 @@
 // Every page and state at the sizes people hold: nothing sticks out, nothing is too small to read or to hit, nothing lies on
 // top of what has to be tapped, and the text stands out from what is behind it
 import assert from 'node:assert/strict';
-import { chromiumOnly, pause, photo, still, until, visit, withBrowser } from './page.mjs';
+import { chromiumOnly, maps, namesOf, pause, photo, rest, still, until, visit, withBrowser } from './page.mjs';
 
 withBrowser();
 
@@ -91,6 +91,14 @@ for (const [device, width, height, touch] of SIZES) for (const [state, { at, rin
     });
 }
 
+visit('a photo to check needs no scrolling on an iPhone SE', { rings: game, width: 375, height: 547 }, async page => {
+    await STATES['a photo to check'].act(page);
+    await still(page);
+    const { hint, card, whole } = await page.evaluate(() => ({ hint: document.querySelector('#hint').getBoundingClientRect().bottom, card: document.querySelector('#check').getBoundingClientRect().top, whole: document.documentElement.scrollHeight }));
+    assert.equal(whole, 547);
+    assert.ok(card > hint - 1, `the card begins ${hint - card} px above the end of the line over it`);
+});
+
 // ---- On a computer: the whole map is in view next to the answer, at every shape of window
 
 for (const [width, height] of [[900, 560], [1024, 640], [1185, 600], [1366, 657], [1920, 969]]) for (const rings of [undefined, game]) {
@@ -106,6 +114,48 @@ for (const [width, height] of [[900, 560], [1024, 640], [1185, 600], [1366, 657]
         assert.ok(gap >= 20 && gap <= 32, `${gap} px lie between the map and the answer`);
     });
 }
+
+// ---- The names on the map and its buttons
+
+async function hidden(page) {
+    await still(page);
+    await rest(page);
+    const names = await namesOf(page);
+    if (names.length < 5) return [`only ${names.length} names`];
+    return page.evaluate(names => {
+        const map = document.querySelector('#map').getBoundingClientRect();
+        return [...document.querySelectorAll('.board button, #shoot')].flatMap(button => {
+            const { left, right, top, bottom, width } = button.getBoundingClientRect();
+            return names.filter(({ at: [x, y, w, h] }) => width && map.left + x + 4 < right && map.left + x + w - 4 > left && map.top + y + 4 < bottom && map.top + y + h - 6 > top).map(({ text }) => `${text} under ${button.id}`);
+        });
+    }, names);
+}
+const middles = { map: 'BROKEN MOON', stage: 2, rings: Object.fromEntries(maps.map(({ name, pullCenter: { x, y } }) => [name, { 2: [x, y] }])) };
+
+visit('no name on the map lies under a button', { rings: middles, names: true }, async page => {
+    const found = { 'a game goes on': await hidden(page) };
+    await page.selectOption('#which', { label: 'WORLD\'S EDGE' });
+    found['another map'] = await hidden(page);
+    await page.click('#full');
+    found['the whole screen'] = await hidden(page);
+    await page.click('#full');
+    found['and back'] = await hidden(page);
+    await page.setInputFiles('#from-camera', photo('by-hand'));
+    await until(page, () => 'check' in document.documentElement.dataset);
+    found['a photo to check'] = await hidden(page);
+    await page.click('#confirm');
+    found['confirmed'] = await hidden(page);
+    for (const names of Object.keys(found)) if (!found[names].length) delete found[names];
+    assert.deepEqual(found, {});
+});
+
+visit('nor under one that has just come', { rings: { ...middles, map: 'WORLD\'S EDGE' }, names: true, reducedMotion: 'reduce' }, async page => {
+    await page.click('#stages button:nth-child(2)');
+    const { x, y, width, height } = await page.locator('#map').boundingBox();
+    await page.touchscreen.tap(x + width / 2 + 12, y + height / 2 + 14);
+    await until(page, () => !document.querySelector('#undo').hidden);
+    assert.deepEqual(await hidden(page), []);
+});
 
 // ---- Contrast, measured on the picture itself: each line of text against what is really behind it
 

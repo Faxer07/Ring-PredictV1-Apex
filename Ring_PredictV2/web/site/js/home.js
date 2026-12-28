@@ -20,7 +20,7 @@ let listed = null;                                               // the data the
 export const mode = () => root.dataset.mode;
 
 export const map = new MapView($('#map'), {
-    covering: [zoom, undo, full],
+    covering: [zoom, undo, full, $('#shoot')],                   // the camera's button lies on the map when that fills the screen
     on: {
         place: async (x, y) => { settle(); buzz(); await session.tap(x, y); },
         drag: (ring, x, y, first) => { if (first) settle(); return session.drag(ring, x, y, first); },
@@ -109,11 +109,13 @@ function look() {
 export function render() {
     const { view, info } = session;
     if (!view) return;
+    const placed = new Set(view.rings.map(r => r.n)), playing = mode() === 'play';
+    zoom.hidden = full.hidden = !playing;                        // before the map, which keeps its names clear of them
+    undo.hidden = !playing || !view.canUndo;
     choice();
     map.show(session.map, view, { spots: info.spots, slack: info.slack });
     look();
     hint();
-    const placed = new Set(view.rings.map(r => r.n)), playing = mode() === 'play';
     stages.forEach((button, i) => {
         const n = i + 2;
         button.setAttribute('aria-pressed', n === view.stage);
@@ -122,8 +124,6 @@ export function render() {
     });
     $('#stages').style.setProperty('--at', view.stage - 2);
     $('#new-game').disabled = !placed.size;
-    zoom.hidden = full.hidden = !playing;
-    undo.hidden = !playing || !view.canUndo;
     answer(view);
     stayAwake(playing && placed.size > 0);
     outLoud(view);

@@ -65,15 +65,32 @@ export const place = (name, text) => writeFileSync(join(folder, name), text);
 // Safari's engine reports this for the pictures a page was just opening when it was left. It is about the page that has gone.
 const OF_THE_LAST_PAGE = /^Cannot load blob:\S+ due to access control checks\./;
 
+// The map is a canvas, so what is written on it, and where, has to be listened to: each text is painted once on a canvas of its
+// own, which the map then uses as a picture
+const listen = () => {
+    const { fillText, drawImage, setTransform } = CanvasRenderingContext2D.prototype, texts = new WeakMap();
+    globalThis.written = [];                                     // on the latest picture of the map
+    Object.assign(CanvasRenderingContext2D.prototype, {
+        fillText(text, ...more) { texts.set(this.canvas, text); fillText.call(this, text, ...more); },
+        setTransform(...to) { if (this.canvas.id === 'map') globalThis.written = []; setTransform.apply(this, to); },     // a new picture begins with it
+        drawImage(picture, ...at) {
+            if (this.canvas.id === 'map' && texts.has(picture)) globalThis.written.push({ text: texts.get(picture), at });
+            drawImage.call(this, picture, ...at);
+        },
+    });
+};
+export const namesOf = page => page.evaluate(() => globalThis.written.filter(({ text }) => /[A-Z]{3}/.test(text)));
+
 // A test on a page of its own. Fails as well when the page has reported an error, unless the test expects it.
 //   at          what comes after the address: '#maps'
 //   rings       a game that is going on: { map, stage, rings }
 //   switches    of the Settings page
 //   init        [function, argument] pairs that run in the page before anything of its own does
+//   names       true for a test that asks which names are on the map: namesOf(page)
 //   before      work on the page before it is opened: before(page)
 //   expect      errors that belong to the test, as regular expressions
 //   opened      when the page counts as opened: 'load', or 'commit' for one that does not get all its files
-export function visit(name, { at = '', width = 390, height = 664, touch = true, rings, switches, init = [], before: prepare, expect = [], skip = false, ready = true, opened = 'load', ...more }, work) {
+export function visit(name, { at = '', width = 390, height = 664, touch = true, rings, switches, init = [], names = false, before: prepare, expect = [], skip = false, ready = true, opened = 'load', ...more }, work) {
     test(name, { skip, timeout: 120000 }, async t => {
         const context = await (await browserFor(touch)).newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch && browserName !== 'firefox', serviceWorkers: 'block', ...more });
         const page = await context.newPage(), errors = [];
@@ -88,7 +105,7 @@ export function visit(name, { at = '', width = 390, height = 664, touch = true, 
             if (rings) localStorage.setItem('ring-predictor.rings', JSON.stringify(rings));
             if (switches) localStorage.setItem('ring-predictor.switches', JSON.stringify(switches));
         }, { rings, switches });
-        for (const [script, about] of init) await page.addInitScript(script, about);
+        for (const [script, about] of names ? [[listen], ...init] : init) await page.addInitScript(script, about);
         try {
             await prepare?.(page);
             await page.goto(address + at, { waitUntil: opened });
