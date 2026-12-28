@@ -167,7 +167,7 @@ bool Theme::isYellow(const QColor& color) {
 }
 
 namespace {
-// The names the four files go by on this system
+// The names the files go by on this system
 QStringList& ownFamilies() {
     static QStringList names;
     return names;
@@ -175,12 +175,13 @@ QStringList& ownFamilies() {
 
 // The font interface Qt uses on Windows sorts a typeface into families that know regular and bold only. A semi-bold file is
 // a family of its own there, "Barlow SemiBold", and is asked for by that name: as a bolder "Barlow" it can come with every
-// letter a pixel wider than it was drawn. The bold file is asked for by its style, or a semi-bold one made bolder can come.
+// letter a pixel wider than it was drawn. The same goes for the medium one. The bold file is asked for by its style, or a
+// semi-bold one made bolder can come.
 QFont fontOf(const QString& family, double pixels, QFont::Weight weight) {
-    const QString semiBold = family + QStringLiteral(" SemiBold");
-    const bool byItsName = weight == QFont::DemiBold && ownFamilies().contains(semiBold);
+    const QString itsName = family + (weight == QFont::DemiBold ? QStringLiteral(" SemiBold") : weight == QFont::Medium ? QStringLiteral(" Medium") : QString());
+    const bool byItsName = itsName != family && ownFamilies().contains(itsName);
     QFont f;
-    f.setFamilies({byItsName ? semiBold : family, QStringLiteral("Segoe UI"), QStringLiteral("Liberation Sans"), QStringLiteral("Arial")});
+    f.setFamilies({byItsName ? itsName : family, QStringLiteral("Segoe UI"), QStringLiteral("Liberation Sans"), QStringLiteral("Arial")});
     f.setStyleHint(QFont::SansSerif);
     f.setPixelSize(std::max(1, int(std::lround(pixels))));
     f.setWeight(byItsName ? QFont::Normal : weight);
@@ -193,7 +194,7 @@ QFont fontOf(const QString& family, double pixels, QFont::Weight weight) {
 bool Theme::loadFonts() {
     static const bool loaded = [] {
         bool ok = true;
-        for (const char* file : {"Barlow-Regular", "Barlow-SemiBold", "BarlowSemiCondensed-SemiBold", "BarlowSemiCondensed-Bold"}) {
+        for (const char* file : {"Barlow-Regular", "Barlow-Medium", "Barlow-SemiBold", "BarlowSemiCondensed-SemiBold", "BarlowSemiCondensed-Bold"}) {
             const int id = QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/%1.ttf").arg(QLatin1String(file)));
             ok = id >= 0 && ok;
             if (id >= 0) ownFamilies() << QFontDatabase::applicationFontFamilies(id);
@@ -203,7 +204,9 @@ bool Theme::loadFonts() {
     return loaded;
 }
 
-QFont Theme::font(double pixels, bool bold) { return fontOf(QStringLiteral("Barlow"), pixels, bold ? QFont::DemiBold : QFont::Normal); }
+QFont Theme::font(double pixels, bool bold) {
+    return fontOf(QStringLiteral("Barlow"), pixels, bold ? QFont::DemiBold : std::lround(pixels) < 15 ? QFont::Medium : QFont::Normal);
+}
 
 QFont Theme::display(double pixels) {
     const bool big = pixels >= 24;

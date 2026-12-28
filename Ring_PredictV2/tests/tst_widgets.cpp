@@ -707,9 +707,9 @@ private slots:
     void labelsWearTheirTone() {
         std::unique_ptr<QLabel> plain(makeHeading("ENERGY BANK", 34)), small(makeLabel("60 m north-west of center", 13, false, Tone::Secondary));
         QCOMPARE(plain->font().pixelSize(), 34);
-        QCOMPARE(QFontInfo(plain->font()).family(), QString("Barlow Semi Condensed"));
+        QCOMPARE(plain->font().families(), Theme::display(34).families());
         QCOMPARE(small->font().pixelSize(), 13);
-        QCOMPARE(QFontInfo(small->font()).family(), QString("Barlow"));
+        QCOMPARE(small->font().families(), Theme::font(13).families());
         const QImage a = picture(*plain), b = picture(*small);
         QVERIFY(count(a, whitish) > 200);
         QCOMPARE(count(b, whitish), 0);                                  // gray

@@ -228,12 +228,15 @@ private slots:
         QVERIFY(theme.problems().join(' ').contains("4.5"));
     }
 
-    // Four drawings: two weights for sentences, two of the narrower cut for capitals, buttons, headlines and figures.
-    // Each has to be the file it is meant to be, not the system's idea of a bolder or narrower one.
+    // Five drawings: three weights for sentences, two of the narrower cut for capitals, buttons, headlines and figures.
+    // Each has to be the file it is meant to be, not the system's idea of a bolder or narrower one. Small print has a weight of
+    // its own: strokes of a single pixel, light on black, would be drawn half as bright as their color.
     void theTypefaceIsBarlow() {
         QVERIFY(Theme::loadFonts());
         const struct { const char* what; QFont font; const char* family; const char* file; } cuts[] = {
             {"text", Theme::font(15), "Barlow", "Barlow-Regular"},
+            {"small print", Theme::font(14), "Barlow", "Barlow-Medium"},
+            {"the smallest print", Theme::font(11), "Barlow", "Barlow-Medium"},
             {"strong text", Theme::font(15, true), "Barlow", "Barlow-SemiBold"},
             {"a label", Theme::display(15), "Barlow Semi Condensed", "BarlowSemiCondensed-SemiBold"},
             {"a headline", Theme::display(40), "Barlow Semi Condensed", "BarlowSemiCondensed-Bold"},
@@ -257,7 +260,7 @@ private slots:
         const QString text = QStringLiteral("BASED ON THE 543 RECORDED GAMES THAT ENDED WHERE THIS RING, Between Stadium and The Lotus");
         for (const int size : {12, 13, 14, 15, 16, 17, 19, 22, 24, 34, 44}) {
             const struct { QFont font; const char* file; } cuts[] = {
-                {Theme::font(size), "Barlow-Regular"}, {Theme::font(size, true), "Barlow-SemiBold"},
+                {Theme::font(size), size < 15 ? "Barlow-Medium" : "Barlow-Regular"}, {Theme::font(size, true), "Barlow-SemiBold"},
                 {Theme::display(size), size < 24 ? "BarlowSemiCondensed-SemiBold" : "BarlowSemiCondensed-Bold"},
             };
             for (const auto& cut : cuts) {

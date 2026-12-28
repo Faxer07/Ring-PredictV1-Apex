@@ -290,6 +290,7 @@ sheet or of the app's own drawing is a yellow.
 Sentences are set in Barlow, headings, labels and figures in Barlow Semi Condensed. Both typefaces are compiled
 into the program; their license is in `resources/fonts/OFL.txt`. FreeType, which comes with Qt, draws them on
 Windows as well (`resources/qt.conf`): Qt's own way there sets small letters unevenly or gives them colored edges.
+Text smaller than 15 pixels is a weight heavier (medium), because thin light strokes look dim on black.
 
 The colors are defined once, at the top of `resources/stylesheets/theme.qss`. To change them, put an edited
 copy at `resources\stylesheets\theme.qss` beside the program; it is used instead of the built-in one. A

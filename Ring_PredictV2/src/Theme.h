@@ -63,7 +63,8 @@ public:
     static bool isYellow(const QColor& color);
 
     static bool loadFonts();                                       // Barlow, from the program's resources
-    // Sentences, and names as they are written: Barlow at a size in pixels
+    // Sentences, and names as they are written: Barlow at a size in pixels. Below 15 it is a little heavier (medium), as thin
+    // light strokes fade on black.
     static QFont font(double pixels, bool bold = false);
     // Capitals, buttons, headlines and figures: the semi condensed cut, semi-bold, and bold from 24 pixels up.
     // Below that size the letters are set a little apart, as small capitals want.

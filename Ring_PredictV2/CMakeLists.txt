@@ -95,7 +95,7 @@ endif()
 # Fonts, the style sheet and the map pictures travel inside the program
 file(GLOB RP_IMAGES CONFIGURE_DEPENDS resources/images/*.webp)
 qt_add_resources(ringui "assets" PREFIX "/" BASE resources OPTIONS -no-compress
-  FILES resources/fonts/Barlow-Regular.ttf resources/fonts/Barlow-SemiBold.ttf
+  FILES resources/fonts/Barlow-Regular.ttf resources/fonts/Barlow-Medium.ttf resources/fonts/Barlow-SemiBold.ttf
         resources/fonts/BarlowSemiCondensed-SemiBold.ttf resources/fonts/BarlowSemiCondensed-Bold.ttf
         resources/stylesheets/theme.qss ${RP_IMAGES})
 if(WIN32)
