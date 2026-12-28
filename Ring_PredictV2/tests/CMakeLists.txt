@@ -48,6 +48,9 @@ rp_test(tst_capture ringui)
 rp_test(tst_captureflow ringui)
 rp_test(tst_appwindow ringui)
 rp_test(tst_app ringui)
+# These look at the clock: is the map seen on its way while it glides, is the overlay still there after 150 milliseconds, is
+# a prediction there in time? On a machine that several programs share such a moment can pass unseen, so they run alone.
+set_tests_properties(tst_engine tst_maprenderer tst_makeway PROPERTIES RUN_SERIAL ON)
 if(WIN32)
   # Text on the Windows desktop, where Qt left to itself draws it in other ways than the tests above have it: are the
   # typefaces the right ones, does every letter stand in its place, is it smoothed in gray, and does all text find its room?

@@ -4,7 +4,7 @@
 
 #include <QApplication>
 #include <QTemporaryDir>
-#include <QThread>
+#include <QThreadPool>
 
 #include <opencv2/imgcodecs.hpp>
 
@@ -360,17 +360,24 @@ private slots:
 
     void anAnswerEndsTheLooking() {
         Rig r(*kit_);
-        r.shots.moreLooks = {3000};
-        int looks = 0;
-        r.shots.grabScreens = [&](const QList<QRect>&) { looks++; return QList<QImage>{ring2_}; };
-        QVERIFY(r.shots.captureScreens());
-        r.wait();
+        int looks = 0, later = 500;
+        QElapsedTimer since;
+        do {                                                         // until the answer comes before the second look, however slow the machine is
+            later *= 2;
+            QVERIFY(later <= 32000);
+            looks = 0;
+            r.shots.moreLooks = {later};
+            r.shots.grabScreens = [&](const QList<QRect>&) { looks++; return QList<QImage>{ring2_}; };
+            since.start();
+            QVERIFY(r.shots.captureScreens());
+            QVERIFY(ringNumber(r.wait(), 2));
+        } while (looks == 2);
         QVERIFY(!r.shots.isBusy());
         r.shots.moreLooks = {};
         r.shots.grabScreens = [&](const QList<QRect>&) { looks++; return QList<QImage>{desktop_}; };
         QVERIFY(r.shots.captureScreens());                           // the next request is a request of its own
         QVERIFY(!r.wait().found());
-        QTest::qWait(3200);
+        QTest::qWait(std::max(0, later + 200 - int(since.elapsed())));
         QCOMPARE(looks, 2);                                          // the look that was still to come never came
         QCOMPARE(r.finished.count(), 0);
     }
@@ -380,7 +387,7 @@ private slots:
         r.shots.moreLooks = {1};
         int looks = 0;
         r.shots.grabScreens = [&](const QList<QRect>&) {
-            if (++looks == 2) QThread::msleep(3000);                 // meanwhile the first picture has been read
+            if (++looks == 2) QThreadPool::globalInstance()->waitForDone();   // meanwhile the first picture has been read
             return QList<QImage>{looks == 1 ? ring2_ : desktop_};
         };
         QVERIFY(r.shots.captureScreens());
