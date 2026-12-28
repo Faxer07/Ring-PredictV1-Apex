@@ -8,8 +8,13 @@ and its look is red on black instead of V1's yellow. Every V1 feature is kept: s
 input, Ring 2 / 3 / 4 selection, the five maps, zoom, the overlap warning, the prediction with its two
 alternatives, the histogram of outcomes and the accuracy figures.
 
-The app gets its information about the game from pictures of the screen and from nowhere else. It does not
-read the game's memory, does not load anything into the game's process and does not send the game any input.
+A second version is a web page for the phone. There the camera takes the place of the capture hotkey: point the
+phone at the monitor or TV while the map is open, and the page reads the map and the ring off the photo. Both
+versions use the same maps, the same recorded games, and the same code for the odds and for reading pictures.
+[On a phone](#on-a-phone) says how to open it and how to use it.
+
+Both get their information about the game from pictures of the screen and from nowhere else. They do not
+read the game's memory, do not load anything into the game's process and do not send the game any input.
 
 ## Contents
 
@@ -18,12 +23,13 @@ read the game's memory, does not load anything into the game's process and does 
 3. [Build and run](#build-and-run)
 4. [Using the app](#using-the-app)
 5. [Hotkeys](#hotkeys)
-6. [Theme](#theme)
-7. [Data files](#data-files)
-8. [Defaults](#defaults)
-9. [Acceptance criteria](#acceptance-criteria)
-10. [Limits](#limits)
-11. [Assumptions](#assumptions)
+6. [On a phone](#on-a-phone)
+7. [Theme](#theme)
+8. [Data files](#data-files)
+9. [Defaults](#defaults)
+10. [Acceptance criteria](#acceptance-criteria)
+11. [Limits](#limits)
+12. [Assumptions](#assumptions)
 
 The step-by-step manual test is in [docs/MANUAL_TEST_CHECKLIST.md](docs/MANUAL_TEST_CHECKLIST.md). To try
 the screenshot reader without the game, upload one of the pictures in [docs/samples](docs/samples).
@@ -38,6 +44,8 @@ the screenshot reader without the game, upload one of the pictures in [docs/samp
 | Windows API `RegisterHotKey`, through one small class | Registers ALT+Z and ALT+Y with the operating system, so they fire while the game has the keyboard. Nothing is installed in the game. |
 | Windows Desktop Duplication, with Qt's `QScreen::grabWindow` beside it | Takes the picture of the screen that the capture hotkey reads. The first hands over the frame the monitor has just shown, for a game that fills the screen too; the second works on every PC. |
 | CMake 3.21+ and Ninja or Visual Studio | One build description for Windows and for the Linux machines the tests run on. |
+| Emscripten, for the web page | Compiles the C++ that works out the odds and reads pictures to WebAssembly, so the page gives the same answers as the Windows program and there is one source to keep. |
+| HTML, CSS and JavaScript without a framework, for the web page | It has four screens. The files in `web/site` are the ones the browser loads. |
 
 Everything is native code, and a screenshot is read on a worker thread: the windows stay responsive while a
 capture is being read.
@@ -53,7 +61,8 @@ Two windows:
   clicks go through it to the game and it never becomes the active window. Only in its adjust mode does it
   take the mouse, to be moved and resized.
 
-The parts, each a class or a small group of them in `src/`:
+The parts, each a class or a small group of them in `src/`. The ones that need neither Windows nor Qt run in the
+web page too:
 
 | Module | What it does |
 | --- | --- |
@@ -67,11 +76,13 @@ The parts, each a class or a small group of them in `src/`:
 | `OverlayWindow` | The HUD. |
 | `MakeWay` | Takes the overlay off the screen where it would cover the main window, and brings it back in the game. |
 | `PredictionEngine` | The odds: where the last ring closes, given the map and the rings placed so far. A C++ port of V1's `rings.js`, checked against V1's own output. |
-| `GameState` | The session: map, rings, the overlap check, the result and every sentence about it. |
-| `PoiStats`, `PoiCopy` | The figures and sentences of a location's page. |
+| `Session`, `Words` | The session: map, rings, the overlap check, the result and every sentence about it. Used by both versions. |
+| `GameState` | `Session` for the windows of the program, with Qt's strings and signals around it. |
+| `PoiStats`, `PoiPage`, `PoiCopy` | The figures and sentences of a location's page. |
+| `Reading` | What was read off a picture: how far to trust it, and how to say it. Used by both versions. |
 | `MapDetector` | OpenCV: which map is in a picture, where it is, and where its rings are. Joins the three steps below. |
-| `MapFinder` | Step 1: names the map and measures its place, with width and height apart, so a stretched game is read like any other. |
-| `MapSheet` | Step 2: cuts the map out, lays it flat and takes the map's own picture away, which leaves what the game painted on top. |
+| `MapFinder` | Step 1: names the map and measures its place, with width and height apart, so a stretched game is read like any other. On a photo it also finds the angle the phone was held at. |
+| `MapSheet` | Step 2: cuts the map out, lays it flat and takes the map's own picture away, which leaves what the game painted on top. On a photo it also takes out the bend of the lens and of a curved monitor, and the phone's own colors. |
 | `RingReader` | Step 3: tells the storm, the white next ring and the green revealed ring apart, and measures each. |
 | `ScreenGrab`, `DesktopDuplication` | A picture of every screen as it looks at this moment, taken in two ways, so that one covers for the other. |
 | `ScreenshotManager` | Looks at the screens three times within a second, or opens the uploaded file, and runs the detector off the main thread. |
@@ -98,10 +109,13 @@ Ring_PredictV2/
     stylesheets/theme.qss       the colors and the style rules
     qt.conf                     how Qt draws text on Windows
     app.ico, app.rc             the program's icon
-  tests/                        25 test programs, with real screenshots of the game in fixtures/screens
-  tools/                        scripts that rebuild the data, the test references and the icon
+  tests/                        26 test programs, with real screenshots of the game in fixtures/screens
+                                and photos made from them in fixtures/photos
+  tools/                        scripts that rebuild the data, the test references, the photos and the icon
+  web/                          the web page for the phone; web/README.md describes its parts
   docs/
     MANUAL_TEST_CHECKLIST.md    the step-by-step manual test
+    WEB_VERSION_BRIEF.md        why the web page is built the way it is
     samples/                    three made-up screenshots for trying the upload without the game
 ```
 
@@ -156,8 +170,8 @@ generator). They need the Qt and OpenCV `bin` folders on `PATH`.
 ### Linux (for development and the tests)
 
 Ubuntu 24.04 or newer (it has Qt 6.4). The windows, the data, the odds and the screenshot reader are the same
-code on Linux. The Windows-only parts have stand-ins there: the hotkeys work while the app has the keyboard, and the overlay is an ordinary
-always-on-top window.
+code on Linux. The Windows-only parts have stand-ins there: the hotkeys work while the app has the keyboard, and the
+overlay is an ordinary always-on-top window.
 
 ```sh
 sudo apt-get install cmake ninja-build g++ qt6-base-dev qt6-image-formats-plugins \
@@ -265,6 +279,86 @@ combination is rejected, with the reason shown under the fields, when it
 An accepted combination is registered and saved at once. If Windows refuses a combination because another
 program holds it, Settings shows `ALT+X could not be registered: another program is already using it.` and
 the Home page points there. `Reset to Defaults` restores ALT+Z and ALT+Y.
+
+## On a phone
+
+`web/` is a web page that does what the Windows program does, laid out for one hand. It opens in the phone's browser,
+and nothing is installed. On a tablet it works the same way; on a computer it captures the screen where a phone takes
+a photo.
+
+### Opening the page
+
+The page is a folder of plain files, so any web server can serve it. To try it out, with Node.js 22 or newer and
+nothing else:
+
+```sh
+node Ring_PredictV2/web/tools/serve.mjs
+```
+
+This prints an address for the computer and one for a phone in the same network. Browsers give a page the live camera
+only over https, and the second address is plain http. `TAKE PHOTO` opens the phone's own camera app there, and the page
+reads the photo when you come back.
+
+GitHub Pages gives the page an https address that opens anywhere:
+
+1. In the repository's settings, under Pages, set the source to `GitHub Actions`.
+2. On the Actions tab, open `Ring_PredictV2 on GitHub Pages` and press `Run workflow`. GitHub lists it there once the
+   file is on the default branch.
+3. When the run is through, the page is at `https://<owner>.github.io/<repository>/`.
+
+For another host, run `node Ring_PredictV2/web/tools/build.mjs` and upload the folder `Ring_PredictV2/web/dist`.
+
+### Taking a photo
+
+Open the map in the game, press `TAKE PHOTO` and point the phone at the screen. The page looks at the camera's picture
+about once a second. When it recognizes one of the five maps it draws a line around it, reads the rings and takes the
+photo by itself. The round button takes one at any time, the button beside it opens your pictures, and `2×` zooms in if
+the camera can.
+
+What was read is put on the map at once, and a card shows it: the map and how well it matched, the ring and the
+confidence in it. `SHOW PHOTO` lays the photo over the map, so you can see whether the circles agree. Pick another map
+or ring if one is wrong, drag a circle that is off, then press `CONFIRM`. `DISCARD` puts back what was there before.
+
+`UPLOAD SCREENSHOT` reads a screenshot or a photo you already have. `TAP THE MAP` needs no picture: tap the middle of
+your newest ring. On a computer the main button is `CAPTURE SCREEN`: the browser asks which window or screen to show
+the page, which then watches it for up to 90 seconds until the map is open.
+
+### Features for the phone
+
+- **Fingers on the map.** Drag a ring to move it. Pinch, or press `ZOOM IN`, to place it exactly. On the whole map a
+  swipe scrolls the page, unless it starts on the ring.
+- **Full screen.** The button in the corner of the map leaves the map and the likeliest spots on the screen and takes
+  everything else away, for a phone that leans on the monitor. When the phone is turned sideways, the map and the odds
+  stand side by side.
+- **The call out loud.** The likeliest spots are read out each time your ring changes. Off until you switch it on in
+  Settings.
+- **The screen stays on** while a ring is on the map.
+- **Vibration** when you place a ring and when a photo has been read, in Chrome on Android. Safari does not offer it to
+  web pages.
+- **`SHARE`** passes the call as a line of text to another app, for the team chat. Where the browser cannot, the button
+  says `COPY`.
+- **Without a connection** the page opens and reads photos as well, once it has been loaded over https. Your rings are
+  kept in the browser until you start a `NEW GAME`.
+
+### What the page leaves to Windows
+
+The overlay and the two hotkeys are not in the page: a browser cannot draw over a game or hear keys pressed in it. The
+phone beside the keyboard takes the overlay's place. The data files are kept in the browser. `Import Data...`,
+`Export Data...` and `Reset Data to Defaults` are in Settings, and both versions read the same files.
+
+The odds, the sentences and the picture reader are the C++ code of the Windows program, compiled to WebAssembly. The
+page therefore gives the same answers.
+
+Photos and screenshots are read on the phone. They are not sent anywhere, and the page loads nothing from other sites.
+
+### Browsers
+
+Safari on iOS 16.4, Chrome 111, Firefox 114, or a later version of one of them. An older browser gets a page that says
+so. The first visit loads 6.3 MB, or 3.2 MB from a server that compresses. Two thirds of that is the picture reader,
+which comes after the page can be used. The large picture of a map (0.4 to 1 MB) is loaded when you first zoom in on
+it.
+
+[web/README.md](web/README.md) describes the files, how to build the WebAssembly modules, and the tests.
 
 ## Theme
 
@@ -403,6 +497,15 @@ happen is what the program does.
 - **Confidence is a rating, not a probability.** `Match nn%` is how well the picture matched the map
   (25% and up is medium, 40% and up is high); the ring confidence comes from how clearly the circle stood
   out.
+- **No photo from a real phone was at hand.** The photo reader was built and tested on pictures that
+  `tools/photograph.py` works out from screenshots: tilted, turned and out of focus, on curved monitors and on a TV
+  across the room, with the pattern a camera sees on a screen, noise, and a lamp mirrored in the glass. It found the
+  map on all 115 of them. In four of the five sets every ring was right, 92 of 92 photos; in the set with a strong lamp
+  on the screen it was 16 of 23. How it does with your phone and your monitor is the first thing to try; the
+  [manual checklist](docs/MANUAL_TEST_CHECKLIST.md) begins with that.
+- **The page was not opened on a phone by its author.** Every push runs its tests in Chromium, in Firefox and in WebKit,
+  the engine of Safari, on Linux, with the size and the touch screen of a phone and a stand-in for the camera. An
+  iPhone, a real camera, vibration and the share sheet are left for the checklist.
 - **The numbers in the specification's example** (`43%`, `ENERGY BANK`, `625` games) depend on the ring
   placed. The tests pin the wording and format of those lines, and the values against V1.
 
@@ -430,5 +533,9 @@ happen is what the program does.
 - Opacity 0% is allowed, as the specification's 0 to 100 range says, with a note in Settings that the
   overlay cannot be seen at 0%.
 - Closing the main window quits the app and releases the hotkeys.
+- "Not an app, a web browser" for the phone: the page has no installer and no manifest, and it never asks to be put on
+  the home screen. "Take a picture of a ring" means a photo of the game's screen with its map open.
+- The page keeps the labels of the Windows program. Where the action is a phone's own it has a label of its own, in the
+  same style: `TAKE PHOTO`, `TAP THE MAP`, `SHOW PHOTO`, `SHARE`.
 - The detailed assumptions behind the data (what "probability" scales, what the placeholders mean) are in
   [data/README.md](data/README.md).

@@ -1,7 +1,8 @@
 # Ring_PredictV2: manual test checklist
 
 Thirteen steps, in the order of the build specification's checklist. Each step says what to do and what must
-be seen. Steps 7 to 10 need Windows; the others can be done on any system the program is built on.
+be seen. Steps 7 to 10 need Windows; the others can be done on any system the program is built on. The page for the
+phone has [its own part](#the-page-on-a-phone) at the end.
 
 ## Before you start
 
@@ -212,3 +213,70 @@ Not in the specification's thirteen steps, but one of its acceptance criteria.
       that the last good data stays in use. Undo the change: the message goes away.
 - [ ] `Export Data...` writes the three files to a folder you choose; `Import Data...` reads edited copies
       back; `Reset Data to Defaults` restores the built-in data after asking.
+
+## The page on a phone
+
+Needs a phone, a monitor or TV, and the page at an https address (see
+[the README](../README.md#opening-the-page)). Without the game, show `docs/samples/storm-point-rings-2-and-3.jpg` full
+screen on the monitor. Note the phone, its browser and the monitor beside what does not work: neither a real phone nor a
+real photo was at hand when this was built.
+
+### A. Take a photo
+
+Open the page. Press `TAKE PHOTO`, allow the camera, and hold the phone so that the map on the monitor fills most of the
+picture.
+
+- [ ] The first screen shows a map with a ring, `CALL THE LAST RING BEFORE IT CLOSES`, and the buttons `TAKE PHOTO`,
+      `UPLOAD SCREENSHOT` and `TAP THE MAP`.
+- [ ] The camera shows `Point the camera at the map on your screen.` Within about two seconds it reads
+      `Found Storm Point. Hold still...`, a line lies around the map, and the photo is taken by itself.
+- [ ] A card titled `Read off your photo` names the map (`Match nn% (...)`) and Ring 3 (`Confidence: ...`). Both rings
+      are on the map of the page, in the same places as on the monitor.
+- [ ] `SHOW PHOTO` lays the photo over the map, and the circles agree with it.
+- [ ] `CONFIRM` makes the status read `Confirmed: Rings 2 and 3 on Storm Point.`
+
+Take more photos, and count how many are read right:
+
+- [ ] from the left and from the right, at about 30 degrees;
+- [ ] with a lamp or a window mirrored in the monitor;
+- [ ] in a dark room, and of a TV from the sofa;
+- [ ] of the game itself, with a ring closing and with the next one revealed by a scan.
+
+Point the camera at something else and press the round button.
+
+- [ ] It reads `No map detected — open the map and try again.`, and the camera goes on looking.
+
+### B. Without the camera
+
+Refuse the camera to the page in the browser's settings and press `TAKE PHOTO`.
+
+- [ ] The phone's own camera app opens, or the page says `THE CAMERA IS OFF FOR THIS PAGE` and offers
+      `USE THE CAMERA APP`. The photo taken there is read when you come back.
+- [ ] `UPLOAD SCREENSHOT` opens the phone's pictures and reads the one you pick.
+
+### C. Fingers on the map
+
+- [ ] `TAP THE MAP`, then a tap, puts Ring 2 there. A finger on the ring moves it, and the odds follow.
+- [ ] A swipe that starts beside the ring scrolls the page.
+- [ ] Two fingers zoom on what lies between them; `WHOLE MAP` goes back. `ZOOM IN` moves in close on the ring.
+- [ ] `UNDO` takes back the last step.
+
+### D. Beside the keyboard
+
+- [ ] The button in the corner of the map leaves the map and the likeliest spots on the screen. A tap on the map goes
+      back.
+- [ ] Turned sideways, the map and the odds stand side by side, and nothing is cut.
+- [ ] With a ring on the map the screen stays on for longer than the phone's own time limit.
+- [ ] On Android, placing a ring vibrates.
+- [ ] In Settings, `Say the call out loud` speaks at once. After that the likeliest spots are read out when a ring has
+      moved.
+- [ ] `SHARE` opens the phone's share sheet with a line such as `Ring 2 on E-District: 43% Energy Bank (...)`.
+
+### E. Without a connection
+
+- [ ] Wait a few seconds after the first visit, switch on flight mode, close the page and open it again: it starts, your
+      rings are there, and a photo is still read.
+
+### F. Speed
+
+- [ ] Every button shows that it is pressed. Pages change without a jump, and dragging a ring stays smooth.
