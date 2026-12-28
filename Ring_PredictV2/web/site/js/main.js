@@ -17,12 +17,19 @@ function tooOld() {
     root.dataset.mode = 'old';
 }
 
-// The rings are kept after every change: a phone closes pages it has not shown for a while
+// The rings are kept a moment after every change, and at once when the player goes to another app: a phone stops a page it
+// does not show, and closes it after a while
 let saving = 0;
+async function save() {
+    clearTimeout(saving);
+    saving = 0;
+    remember('rings', await session.save());
+}
 function keep() {
     clearTimeout(saving);
-    saving = setTimeout(async () => remember('rings', await session.save()), 250);
+    saving = setTimeout(save, 250);
 }
+document.addEventListener('visibilitychange', () => { if (saving && document.visibilityState === 'hidden') save(); });
 
 async function start() {
     home.start();

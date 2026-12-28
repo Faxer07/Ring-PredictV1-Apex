@@ -83,6 +83,8 @@ h1:focus-visible, h2:focus-visible { outline: none; }
 symbol .full { fill: currentColor; }
 .whole { white-space: nowrap; }
 html:not([data-with="camera"]) .by-camera, html:not([data-with="screen"]) .by-screen, html:not([data-with="file"]) .by-file { display: none; }
+/* words that only a screen reader says */
+.spoken { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .print { font-size: 13px; line-height: 1.35; color: var(--text-2); }
 .lead { color: var(--text-2); }
 
@@ -161,7 +163,7 @@ html[data-page="home"] #home, html[data-page="maps"] #maps, html[data-page="loca
 .page > .lead { margin: 0 4px 16px; }
 html[data-mode="old"] :is(.page:not(.old), .dock, .which, #upload) { display: none !important; }
 html[data-mode="old"] .old { display: block; padding-top: 20px; }
-html:not([data-mode="start"]) .welcome, html[data-mode="start"] .play { display: none; }
+html:not([data-mode="start"]) .welcome, html[data-mode="start"] :is(.play, .home > .spoken) { display: none; }
 /* on the welcome both have a button of their own, right below the map */
 html[data-mode="start"][data-page="home"] .shoot { position: absolute; right: 0; visibility: hidden; opacity: 0; transform: scale(.6); }
 html[data-mode="start"][data-page="home"] #upload { display: none; }
@@ -171,11 +173,8 @@ html[data-with="file"] .welcome .pair { grid-template-columns: 1fr; }
 /* ---- Home: which map. A phone has one control for it, in the header; where there is room, all of them lie side by side. */
 
 .which { display: none; position: relative; margin-right: auto; }
-.which span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .which select { max-width: 210px; padding-right: 36px; }
 html[data-page="home"][data-mode="play"] .which { display: block; }
-html[data-page="home"][data-mode="play"] .brand { margin-right: -4px; }
-html[data-page="home"][data-mode="play"] .brand span { display: none; }
 .chips { position: relative; display: none; gap: 8px; overflow-x: auto; scrollbar-width: none; scroll-padding: 0 60px; overscroll-behavior-x: contain; }
 .chips::-webkit-scrollbar { display: none; }
 .chip { flex: none; display: inline-flex; align-items: center; height: 44px; padding: 0 16px; border-radius: 22px; font-size: 15px; color: var(--text-2); background: var(--raised-flat) var(--raised); box-shadow: var(--button); transition: color var(--quick), background-color var(--calm), box-shadow var(--calm), transform var(--quick) var(--out); }
@@ -204,6 +203,8 @@ html[data-page="home"][data-mode="play"] .brand span { display: none; }
 /* a picture is being read: it lies where the map will be, and a light runs over it */
 .scan { position: absolute; inset: 0; z-index: 3; width: 100%; height: 100%; object-fit: cover; filter: brightness(.6); animation: appear var(--calm); }
 .board.reading::before { content: ""; position: absolute; z-index: 4; left: 0; right: 0; height: 38%; background: linear-gradient(transparent, rgb(122 184 255 / .06) 40%, rgb(122 184 255 / .45) 98%, var(--info)); animation: sweep 1.7s ease-in-out infinite; }
+/* the captured screen, small: the player sees which window it is, and the map stays free to use */
+.seen { position: absolute; z-index: 2; left: 0; right: 0; bottom: 10px; margin: auto; width: 36%; max-width: 220px; aspect-ratio: 16 / 9; border-radius: 12px; background: #000; box-shadow: 0 0 0 1px var(--info), 0 6px 18px rgb(0 0 0 / .8); pointer-events: none; animation: appear var(--calm); }
 @keyframes sweep { 0% { top: -38%; } 100% { top: 100%; } }
 @keyframes appear { from { opacity: 0; } }
 
@@ -329,7 +330,7 @@ html[data-mode="start"] { --rest: 414px; }
 
 /* ---- Settings */
 
-.settings { display: grid; gap: 12px; }
+.settings { display: grid; gap: 12px; margin-top: 16px; }
 .settings .card { margin: 0; }
 .setting { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 14px; min-height: 56px; padding: 8px 0; cursor: pointer; }
 .setting + .setting { box-shadow: 0 -1px 0 rgb(255 255 255 / .06); }
@@ -343,24 +344,28 @@ html[data-mode="start"] { --rest: 414px; }
 .stack > div > .soft { width: 100%; justify-content: flex-start; }
 .files { display: grid; gap: 8px; }
 .files .soft { width: 100%; justify-content: space-between; font: 400 15px/1.2 "Barlow", sans-serif; letter-spacing: 0; }
+.files small { font-size: 13px; }
 .fold .inner { padding: 12px 0 6px; }
 .fold .inner p { padding: 0 0 12px; }
 
-/* ---- One line about what happened, above the dock */
+/* ---- One line about what happened. It lies on the upper edge of the map, beside the button for the whole screen: nothing
+   has to be tapped there, and the call below stays free. */
 
-.status { position: fixed; z-index: 30; left: 0; right: 0; bottom: calc(var(--dock) + var(--under) + 12px); display: grid; justify-items: center; padding: 0 var(--side); pointer-events: none; }
-.status > div { display: flex; align-items: center; gap: 10px; max-width: 560px; min-height: 48px; padding: 10px 14px; border-radius: 18px; background: #232323 linear-gradient(180deg, #2b2b2b, #1f1f1f); box-shadow: var(--edge), inset 0 0 0 1px color-mix(in srgb, var(--tone) 40%, transparent), 0 18px 34px -8px #000, 0 2px 8px rgb(0 0 0 / .7); font-size: 15px; line-height: 1.3; pointer-events: auto; animation: rise var(--calm) var(--out); }
+.status { position: fixed; z-index: 30; top: calc(var(--room, max(8px, env(safe-area-inset-top)) + 48px) + 10px); left: calc(max(var(--side), env(safe-area-inset-left)) + 10px); right: calc(max(var(--side), env(safe-area-inset-right)) + 62px); display: grid; justify-items: start; pointer-events: none; }
+.status > div { display: flex; align-items: center; gap: 10px; max-width: 560px; min-height: 48px; padding: 10px 14px; border-radius: 18px; background: #232323 linear-gradient(180deg, #2b2b2b, #1f1f1f); box-shadow: var(--edge), inset 0 0 0 1px color-mix(in srgb, var(--tone) 40%, transparent), 0 18px 34px -8px #000, 0 2px 8px rgb(0 0 0 / .7); font-size: 15px; line-height: 1.3; pointer-events: auto; cursor: pointer; animation: come var(--calm) var(--out); }
+.status > .busy { cursor: default; }
 .status .icon { color: var(--tone); width: 22px; height: 22px; }
+.status span { min-width: 0; overflow-wrap: anywhere; }
 .status button { flex: none; width: 44px; height: 44px; margin: -8px -10px -8px 0; display: grid; place-items: center; background: none; border-radius: 12px; color: var(--text-2); }
 .status button .icon { color: inherit; }
-.status .going { opacity: 0; transform: translateY(8px); transition: opacity var(--calm), transform var(--calm); }
+.status .going { opacity: 0; transform: translateY(var(--from, -14px)); transition: opacity var(--calm), transform var(--calm); }
 .busy > .icon { animation: turn .9s linear infinite; }
-@keyframes rise { from { opacity: 0; transform: translateY(12px) scale(.98); } }
+@keyframes come { from { opacity: 0; transform: translateY(var(--from, -14px)) scale(.98); } }
 @keyframes turn { to { transform: rotate(1turn); } }
 
 /* ---- The sheet that asks whether the reading is right */
 
-.sheet { position: fixed; z-index: 40; left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); display: grid; gap: 12px; padding: 14px; border-radius: 26px; background: #1c1c1c linear-gradient(170deg, #252525, #171717); box-shadow: var(--edge), 0 -10px 40px -6px #000, 0 2px 8px #000; max-width: 560px; margin: 0 auto; animation: sheet 340ms var(--out); }
+.sheet { position: fixed; z-index: 40; left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); display: grid; gap: 12px; padding: 14px; border-radius: 26px; background: #1c1c1c linear-gradient(170deg, #252525, #171717); box-shadow: var(--edge), 0 -3px 10px -5px #000, 0 2px 8px #000; max-width: 560px; margin: 0 auto; animation: sheet 340ms var(--out); }
 @keyframes sheet { from { transform: translateY(105%); } }
 .read { display: flex; gap: 12px; align-items: center; }
 .read h2 { font-size: 18px; overflow-wrap: anywhere; }
@@ -376,7 +381,7 @@ html[data-mode="start"] { --rest: 414px; }
 .field small .icon { width: 16px; height: 16px; color: var(--tone); }
 html[data-check][data-page="home"] .dock, html[data-check][data-page="home"] body::after { transform: translateY(140%); opacity: 0; pointer-events: none; }
 html[data-check][data-page="home"] .dock { visibility: hidden; }
-html[data-check][data-page="home"] body { padding-bottom: 300px; }
+html[data-check][data-page="home"] body { padding-bottom: 274px; }
 html:not([data-page="home"]) .sheet { display: none; }
 
 /* ---- The camera */
@@ -412,14 +417,27 @@ html:not([data-page="home"]) .sheet { display: none; }
 
 /* ---- The whole screen for the map and the answer: a phone that leans against the monitor */
 
-html[data-full] :is(.top .brand, .top .which, #upload, .places, .chips, .hint, .stage, .foot, #why, #basis, #where-card, #accuracy-card) { display: none; }
+html[data-full] :is(.top .brand, .top .which, #upload, .places, .chips, .stage, .foot, #why, #basis, #where-card, #accuracy-card), html[data-full]:not([data-check]) .hint { display: none; }
 html[data-full] .top { padding: 0; }
-html[data-full] body { padding-bottom: calc(var(--under) + 84px); }
-html[data-full] .home { padding-top: max(var(--side), env(safe-area-inset-top)); }
-html[data-full] .board { height: min(100vw - 2 * var(--side), 100svh - 270px); margin-bottom: 12px; }
-html[data-full] .dock { justify-content: flex-end; }
+html[data-full] body { padding-bottom: 12px; }
+html[data-full] body::after { display: none; }
+html[data-full] { --room: max(var(--side), env(safe-area-inset-top)); --board: min(100vw - 2 * var(--side), 100svh - 282px); }
+html[data-full] .home { padding-top: var(--room); }
+html[data-full] .board { height: var(--board); margin-bottom: 12px; }
+html[data-full]:not([data-check]) :is(#zoom, #undo) { display: none; }
+/* the camera moves onto the map, where it covers nothing that has to be read */
+html[data-full] .dock { position: absolute; top: calc(var(--room) + var(--board) - 74px); bottom: auto; right: calc(var(--side) + 10px); justify-content: flex-end; }
 html[data-full] .answer { padding: 14px; }
 html[data-full] .first h2 { font-size: 28px; }
+
+/* ---- A narrow screen shows what the moment needs. The header is for choosing a map or a file, which happens on Home, and
+   while a reading waits for its yes there is the map and the sheet. */
+
+@media not all and (min-width: 900px) and (min-height: 541px) {
+  html:not([data-page="home"]) :is(.brand, #upload), html[data-page="home"][data-mode="play"]:not([data-check]) .brand { display: none; }
+  html[data-check][data-page="home"] :is(.which, #upload, #full, .play > :not(.hint)) { display: none; }
+  html[data-check][data-page="home"] .hint { min-height: 20px; padding: 0; }
+}
 
 /* ---- Phones lying on their side: pages at the left edge, the map as tall as the screen, the answer beside it */
 
@@ -440,7 +458,7 @@ html[data-full] .first h2 { font-size: 28px; }
   .home .chips { display: flex; margin: 0 -10px; padding: 0 10px 10px; -webkit-mask: linear-gradient(90deg, transparent, #000 12px calc(100% - 12px), transparent); mask: linear-gradient(90deg, transparent, #000 12px calc(100% - 12px), transparent); }
   .welcome { padding: 4px 0 0; }
   h1 { font-size: 26px; }
-  .status { left: var(--rail); bottom: 12px; }
+  .status { top: 22px; left: calc(var(--rail) + 10px); right: auto; width: calc(100svh - 96px); }
   .location { grid-template-columns: minmax(0, calc(100svh - 24px)) minmax(0, 1fr); align-items: start; }
   .location > :first-child { grid-row: 1 / span 9; position: sticky; top: 12px; }
   .location > :not(:first-child) { grid-column: 2; }
@@ -451,10 +469,10 @@ html[data-full] .first h2 { font-size: 28px; }
   html[data-check][data-page="home"] body { padding-bottom: 12px; }
   html[data-check][data-page="home"] .dock { visibility: visible; opacity: 1; transform: none; pointer-events: auto; }
   html[data-full] body { padding-left: env(safe-area-inset-left); }
-  html[data-full] .dock { width: 76px; left: auto; right: env(safe-area-inset-right); justify-content: flex-end; }
   html[data-full] .home { padding: 8px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+  html[data-full] .status { left: calc(env(safe-area-inset-left) + 18px); }
   html[data-full] .home .board { height: calc(100svh - 16px); top: 8px; }
-  html[data-full] .play { padding-right: 72px; }
+  html[data-full] .dock { position: fixed; width: 64px; top: auto; bottom: 18px; right: auto; left: calc(env(safe-area-inset-left) + 8px + (100vw - env(safe-area-inset-left) - 30px) * 1.2 / 2.2 - 74px); }
   html[data-full][data-check][data-page="home"] .dock { visibility: hidden; }
   .controls { left: auto; top: 0; bottom: 0; right: max(12px, env(safe-area-inset-right)); width: 90px; padding: 0; grid-template: 1fr auto 1fr / auto; }
   #camera-close { right: auto; left: max(12px, env(safe-area-inset-left)); }
@@ -469,7 +487,7 @@ html[data-full] .first h2 { font-size: 28px; }
   body { padding-bottom: 40px; }
   body::after { display: none; }
   .top { padding-top: 14px; padding-bottom: 14px; }
-  .brand, html[data-page="home"][data-mode] .brand { margin-right: 20px; }
+  .brand { margin-right: 20px; }
   .dock { position: static; margin-right: auto; }
   .places { --here: var(--raised-flat) var(--raised); --here-lift: var(--button); height: 48px; padding: 4px; border-radius: 17px; background: var(--well); box-shadow: var(--sunk); backdrop-filter: none; -webkit-backdrop-filter: none; }
   .places a { flex-direction: row; gap: 8px; padding: 0 16px; border-radius: 13px; font-size: 15px; }
@@ -482,14 +500,13 @@ html[data-full] .first h2 { font-size: 28px; }
   html[data-page="home"] #home { display: grid; }
   .home { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 28px; align-items: start; grid-template-rows: auto auto 1fr; }
   html[data-page="home"][data-mode] .which { display: none; }
-  html[data-page="home"][data-mode] .brand span { display: inline; }
   .home .chips { display: flex; grid-column: 1; padding: 0 0 12px; flex-wrap: wrap; overflow: visible; }
   .chip { padding: 0 13px; }
   .home .board { grid-column: 1; height: auto; aspect-ratio: 1; max-height: calc(100svh - 160px); }
   .home :is(.welcome, .play) { grid-column: 2; grid-row: 1 / span 3; padding: 0; }
   .welcome { align-self: center; max-width: 520px; }
   .hint { justify-content: flex-start; text-align: left; padding-top: 0; }
-  .status { bottom: 20px; }
+  .status { --from: 12px; top: auto; bottom: 20px; left: var(--side); right: var(--side); justify-items: center; }
   .sheet { left: auto; right: max(24px, (100vw - 1240px) / 2 + 24px); bottom: 24px; width: 440px; margin: 0; }
   .atlas { grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); align-items: start; }
   .location { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 28px; align-items: start; }
@@ -500,6 +517,8 @@ html[data-full] .first h2 { font-size: 28px; }
   html[data-full] .top { position: fixed; z-index: 20; right: 24px; bottom: 24px; padding: 0; margin: 0; }
   html[data-full] .dock { margin: 0; }
   html[data-full] .home { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); padding-top: 24px; }
+  html[data-full]:not([data-check]) :is(#zoom, #undo) { display: block; }
+  html[data-full] .dock { position: static; }
   html[data-full] .home .board { max-height: calc(100svh - 48px); aspect-ratio: auto; height: calc(100svh - 48px); grid-row: 1 / span 3; }
 }
 

@@ -55,6 +55,19 @@ visit('the rings are back when the page is opened again, and go with NEW GAME', 
     near(await ring(page), [1000, 900], .1, 'Ring 2 after UNDO');
 });
 
+// A phone may stop a page the moment another app comes to the front: no timer of the page runs after that
+const frozen = () => { const later = setTimeout; globalThis.setTimeout = (work, ms, ...about) => (globalThis.stopped ? 0 : later(() => { if (!globalThis.stopped) work(...about); }, ms)); };
+visit('a ring placed right before the phone shows another app is kept', { rings: placed, init: [[frozen]] }, async page => {
+    await page.evaluate(async () => {
+        const { session } = await import(new URL('js/session.js', document.baseURI));
+        await session.tap(1200, 1100);
+        globalThis.stopped = true;
+        Object.defineProperty(document, 'visibilityState', { value: 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await until(page, () => JSON.parse(localStorage.getItem('ring-predictor.rings')).rings['E-DISTRICT'][2][0] === 1200);
+});
+
 visit('each ring gets its number, and a ring that sticks out is a problem', { rings: placed }, async page => {
     await page.tap('#stages button:nth-child(2)');
     await until(page, () => document.querySelector('#stages button:nth-child(2)').getAttribute('aria-pressed') === 'true');
@@ -222,6 +235,19 @@ visit('the whole screen shows the map and the call, and lets go again', { rings:
     await page.tap('#full');
     await until(page, () => !('full' in document.documentElement.dataset));
     assert.ok(await page.isVisible('.places'));
+});
+
+visit('a phone that leans on the monitor: a tap on the map brings the buttons back, and moves no ring', { rings: placed }, async page => {
+    const was = await rings(page);
+    await page.tap('#full');
+    await until(page, () => 'full' in document.documentElement.dataset);
+    await still(page);
+    for (const gone of ['#zoom', '#undo', '#hint']) assert.equal(await page.isVisible(gone), false, gone);
+    await page.tap('#map', { position: { x: 60, y: 300 } });
+    await until(page, () => !('full' in document.documentElement.dataset));
+    await pause(400);
+    assert.deepEqual(await rings(page), was);
+    assert.equal(await page.innerText('#zoom'), 'ZOOM IN', 'the whole map is on show, as before');
 });
 
 visit('with less motion nothing glides', { rings: placed, reducedMotion: 'reduce' }, async page => {

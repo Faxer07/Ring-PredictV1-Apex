@@ -61,7 +61,7 @@ function render() {
 
     const ending = [make('p', {}, zones.lead || zones.missing || zones.note)];
     if (zones.lead && view?.odds.has) {
-        ending.push(spots(make('ol', { class: 'spots' }), view.odds.spots), list(view.odds.where, 'Share of the odds'));
+        ending.push(spots(make('ol', { class: 'spots' }), view.odds.spots), ...(view.odds.where.length > 1 ? [list(view.odds.where, 'Share of the odds')] : []));
         if (zones.note) { const line = make('p'); notice(line, 'warn', zones.note); line.style.margin = '14px 0 0'; ending.push(line); }
         ending.push(make('p', { class: 'print', style: 'margin-top:14px' }, view.odds.basis));
     }

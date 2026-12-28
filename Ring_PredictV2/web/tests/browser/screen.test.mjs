@@ -12,8 +12,10 @@ visit('CAPTURE SCREEN waits until the map is open in the game', { ...computer, i
     assert.equal(await page.innerText('#take'), 'CAPTURE SCREEN');
     await page.click('#take');
     await until(page, () => document.querySelector('#status .busy span')?.textContent === 'Open the map in the game. It is read as soon as it shows.');
+    assert.ok(await until(page, () => { const video = document.querySelector('#screen'); return video.checkVisibility() && !video.paused && video.videoWidth; }), 'the player sees what is captured');
     await show(page, screenshot('storm-point-1-scanned'));
     await checking(page);
+    assert.equal(await page.isVisible('#screen'), false);
     assert.equal(await page.innerText('#check-title'), 'Read off your screen');
     assert.equal(await page.innerText('#check-text'), 'Storm Point, Ring 2 read off your screen. Check it, then confirm.');
     assert.equal(await page.evaluate(() => devices.live()), 0, 'the capture has ended');

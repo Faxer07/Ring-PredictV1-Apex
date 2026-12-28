@@ -1,11 +1,10 @@
 // Pictures from the phone's camera app, its library, a paste or a drop, and the sheet that asks whether the reading is right
 // (site/js/pictures.js, check.js)
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inMeters, near, photo, photos, rings, screenshot, until, visit, withBrowser } from './page.mjs';
-import { readFileSync } from 'node:fs';
 
 withBrowser();
 
@@ -112,6 +111,12 @@ visit('no map in the picture, and no picture in the file', { rings: { map: 'OLYM
     assert.deepEqual((await rings(page)).rings, { OLYMPUS: { 2: [900, 1000] } });
     await page.tap('#status button');
     await until(page, () => !document.querySelector('#status').children.length);
+
+    // Android names its screenshots at length, and without a space to break the line at
+    await page.setInputFiles('#from-library', { name: 'Screenshot_20261228_140311_com.android.chrome.jpg', mimeType: 'image/jpeg', buffer: readFileSync(photo('no-map')) });
+    await until(page, () => document.querySelector('#status .bad span')?.textContent === 'No map detected in Screenshot_202…chrome.jpg — use a screenshot of the in-game map and try again.');
+    const [line, words] = await page.evaluate(() => ['#status .bad', '#status .bad span'].map(e => document.querySelector(e).getBoundingClientRect().right));
+    assert.ok(words <= line, 'the words stay inside the line');
 });
 
 visit('the picture picked last is the one that counts', {}, async page => {
@@ -126,12 +131,14 @@ visit('the picture picked last is the one that counts', {}, async page => {
     assert.deepEqual((await rings(page)).rings, {}, 'nothing of the first one was left behind');
 });
 
-// ---- Other ways in
+// ---- Other ways in. Not every browser takes the clipboard a script hands to a new event, so it is put on it afterwards.
 
 const handed = (page, kind, file) => page.evaluate(async ({ kind, address }) => {
     const data = new DataTransfer(), blob = await (await fetch(address)).blob();
     data.items.add(new File([blob], 'image.webp', { type: 'image/webp' }));
-    document.body.dispatchEvent(kind === 'paste' ? new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }) : new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }));
+    const event = kind === 'paste' ? new ClipboardEvent('paste', { bubbles: true, cancelable: true }) : new DragEvent('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, kind === 'paste' ? 'clipboardData' : 'dataTransfer', { value: data });
+    document.body.dispatchEvent(event);
 }, { kind, address: `data:image/webp;base64,${readFileSync(file).toString('base64')}` });
 
 for (const kind of ['paste', 'drop']) visit(`a picture comes in by ${kind}, whatever page is on show`, { at: '#options' }, async page => {

@@ -14,7 +14,7 @@ import { say } from './status.js';
 const NO_READER = 'The part that reads pictures did not load. Check your connection, then try again.';
 const SCREEN_FOR = 90000, SCREEN_EVERY = 700;                    // how long and how often a captured screen is searched
 
-const board = $('#board'), scan = $('#scan');
+const board = $('#board'), scan = $('#scan'), screen = $('#screen');
 let turn = 0;                                                    // a newer picture takes the place of one that is still being read
 let last = null;                                                 // { look, source, name } of the picture the reader holds
 
@@ -43,8 +43,11 @@ function scanning(address) {
     else scan.removeAttribute('src');
 }
 
+// A name the player can tell the file by, and no longer than the line has room for: phones write date, time and app into it
+const short = name => (name.length > 28 ? `${name.slice(0, 14)}…${name.slice(-10)}` : name);
+
 async function bring(file, source, look) {
-    const mine = ++turn, name = source === 'file' ? file.name || '' : '', address = URL.createObjectURL(file);
+    const mine = ++turn, name = source === 'file' ? short(file.name || '') : '', address = URL.createObjectURL(file);
     await toTheMap();
     scrollTo({ top: 0, behavior: 'smooth' });
     scanning(address);
@@ -62,7 +65,8 @@ async function bring(file, source, look) {
 }
 
 // ---- The screen of a computer. The browser asks which window or screen to show, and the game may still have to come to the
-// front and open its map: so it is looked at until a map shows.
+// front and open its map: so it is looked at until a map shows. The player sees it too, small, on the edge of the map; a video
+// that is nowhere in the page is one that some browsers do not play.
 
 async function captureScreen() {
     let stream;
@@ -71,18 +75,18 @@ async function captureScreen() {
     } catch {
         return;                                                  // the player has closed the chooser
     }
-    const mine = ++turn, video = document.createElement('video'), [track] = stream.getVideoTracks(), until = performance.now() + SCREEN_FOR;
+    const mine = ++turn, [track] = stream.getVideoTracks(), until = performance.now() + SCREEN_FOR;
     const going = () => mine === turn && track.readyState === 'live';
     let told = false, found = null;
     try {
         await toTheMap();
         await loaded;
         await session.reading('screen', '');
-        video.srcObject = stream;
-        video.muted = true;
-        await video.play();
+        screen.srcObject = stream;
+        screen.hidden = false;
+        await screen.play();
         while (going() && performance.now() < until) {
-            const result = await reader.read(await createImageBitmap(video), 'screen');
+            const result = await reader.read(await createImageBitmap(screen), 'screen');
             if (result.map >= 0) { found = result; break; }
             if (!told) say('Open the map in the game. It is read as soon as it shows.', 'busy');
             told = true;
@@ -93,6 +97,10 @@ async function captureScreen() {
         if (mine === turn) say(NO_READER, 'bad');
     } finally {
         track.stop();
+        if (screen.srcObject === stream) {                       // and not that of a second capture
+            screen.hidden = true;
+            screen.srcObject = null;
+        }
     }
 }
 

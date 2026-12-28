@@ -58,29 +58,29 @@ for (const [name, at, rings, parts, about] of [
     ['the welcome', '', undefined, ['#board', '.welcome', '#take', '#pick', '#tap'], 0],
     ['Home with a ring', '', played, ['#board', '#stages', '#new-game', '#answer', '#answer .call'], 26],
     ['Maps', '#maps', undefined, ['#atlas .card:nth-child(1)', '#atlas .card:nth-child(5)'], 0],
-    ['Settings', '#options', undefined, ['#settings .card:nth-child(1)', '#settings .card:nth-child(3)'], 0],
+    ['Settings', '#options', undefined, ['#settings .card:nth-child(1)', '#settings .card:nth-child(2)'], 0],
     ['a location', '#location-0-3', undefined, ['#back', '#location-title', '#location-body .board'], 26],
-]) visit(`the outline of ${name} has the places of the page itself`, { at, rings, ready: false }, async page => {
+]) {
     let go;
     const held = new Promise(done => { go = done; });
-    await page.route('**/data/*.json', async route => { await held; await route.continue(); });
-    await page.reload({ waitUntil: 'commit' });
-    await page.waitForSelector(parts.at(-1), { state: 'attached' });
-    await pause(400);
-    if (name !== 'Settings') assert.ok(await page.locator(`${name === 'Maps' ? '#maps' : name === 'a location' ? '#location' : '#home'} .wait`).count() > 0, 'something is waiting');
-    const before = await boxes(page, parts);
-    go();
-    await loaded(page);
-    await pause(700);
-    const after = await boxes(page, parts);
-    for (const [i, part] of parts.entries()) for (let side = 0; side < 4; side++) {
-        assert.ok(Math.abs(after[i][side] - before[i][side]) <= (side === 3 ? about : 1), `${part}: ${before[i]} became ${after[i]}`);
-    }
-});
+    const late = page => page.route('**/data/*.json', async route => { await held; await route.continue(); });
+    visit(`the outline of ${name} has the places of the page itself`, { at, rings, ready: false, before: late }, async page => {
+        await page.waitForSelector(parts.at(-1), { state: 'attached' });
+        await pause(400);
+        if (name !== 'Settings') assert.ok(await page.locator(`${name === 'Maps' ? '#maps' : name === 'a location' ? '#location' : '#home'} .wait`).count() > 0, 'something is waiting');
+        const before = await boxes(page, parts);
+        go();
+        await loaded(page);
+        await pause(700);
+        const after = await boxes(page, parts);
+        for (const [i, part] of parts.entries()) for (let side = 0; side < 4; side++) {
+            assert.ok(Math.abs(after[i][side] - before[i][side]) <= (side === 3 ? about : 1), `${part}: ${before[i]} became ${after[i]}`);
+        }
+    });
+}
 
-visit('the data does not arrive: the page says so', { ready: false, expect: [/Failed to load resource|404|did not arrive/] }, async page => {
-    await page.route('**/data/zoneStats.json', route => route.fulfill({ status: 404, body: '' }));
-    await page.reload();
+const lost = page => page.route('**/data/zoneStats.json', route => route.fulfill({ status: 404, body: '' }));
+visit('the data does not arrive: the page says so', { ready: false, before: lost, expect: [/Failed to load resource|404|did not arrive/] }, async page => {
     assert.equal(await until(page, () => document.querySelector('#status .bad span')?.textContent), 'The page did not load completely. zoneStats.json did not arrive. Load it again.');
 });
 

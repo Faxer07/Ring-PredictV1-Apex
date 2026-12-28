@@ -18,7 +18,8 @@ const STATES = {
     'a message': { rings: game, act: async page => { await page.setInputFiles('#from-camera', photo('no-map')); await until(page, () => document.querySelector('#status .bad')); } },
     'Maps, one of them open': { at: '#maps', act: page => page.click('#atlas .card:nth-child(4) .head') },
     'a location': { at: '#location-3-2' },
-    'Settings': { at: '#options', act: async page => { await page.click('text=Export Data...'); await page.click('text=Reset Data to Defaults'); } },
+    'Settings, files to save': { at: '#options', act: page => page.click('text=Export Data...') },
+    'Settings, before a reset': { at: '#options', act: page => page.click('text=Reset Data to Defaults') },
     'the camera refused': { act: async page => { await page.click('#take'); await until(page, () => !document.querySelector('#refused').hidden); }, phoneOnly: true },
 };
 
@@ -39,13 +40,25 @@ function look({ hit, small }) {
         if ('fontSize' in e.style && /SELECT|INPUT/.test(e.tagName) && parseFloat(getComputedStyle(e).fontSize) < 16) complaints.push(`${named(e)} makes an iPhone zoom in`);
     }
 
+    // What a screen reader says: the page has one main heading, and every control a name with the words that are on it
+    if (!dialog) {
+        const titles = [...document.querySelectorAll('h1')].filter(h => h.checkVisibility());
+        if (titles.length !== 1) complaints.push(`${titles.length} main headings`);
+    }
+    for (const e of within.querySelectorAll('button, a[href], select')) {
+        if (!shown(e)) continue;
+        const plain = text => (text ?? '').toLowerCase().replace(/\s+/g, ' ').trim(), told = plain(e.ariaLabel ?? e.labels?.[0]?.innerText ?? e.textContent);
+        if (!told) complaints.push(`${named(e)} has no name`);
+        else if (e.ariaLabel && !told.includes(plain(e.innerText))) complaints.push(`${named(e)} is called "${told}"`);
+    }
+
     // What has to be read: its size, and that no word is cut off
     const lines = document.createTreeWalker(within, NodeFilter.SHOW_TEXT);
     for (let node = lines.nextNode(); node; node = lines.nextNode()) {
         const e = node.parentElement;
         if (!node.data.trim() || !shown(e) || /SCRIPT|STYLE|OPTION/.test(e.tagName)) continue;
         const style = getComputedStyle(e), size = parseFloat(style.fontSize);
-        if (style.clip !== 'auto' || e.closest('.spoken')) continue;                         // words for screen readers alone
+        if (e.closest('.spoken')) continue;                      // words for screen readers alone
         if (size < small - .01) complaints.push(`${named(e)} has ${size} px letters`);
         const words = document.createRange();
         words.selectNodeContents(node);
@@ -92,9 +105,8 @@ visit('the text stands out from what is behind it', { skip: chromiumOnly, rings:
             const out = [], walker = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT);
             for (let node = walker.nextNode(); node; node = walker.nextNode()) {
                 const e = node.parentElement;
-                if (!node.data.trim() || !e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) || e.closest(':disabled') || /OPTION/.test(e.tagName)) continue;
+                if (!node.data.trim() || !e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) || e.closest(':disabled, .spoken') || /OPTION/.test(e.tagName)) continue;
                 const style = getComputedStyle(e), range = document.createRange();
-                if (style.clip !== 'auto') continue;
                 range.selectNodeContents(node);
                 const box = range.getBoundingClientRect();
                 if (box.width > 4) out.push({ x: box.x, y: box.y + scrollY, width: box.width, height: box.height, color: style.color, text: node.data.trim().slice(0, 40), large: parseFloat(style.fontSize) >= 24 || (parseFloat(style.fontSize) >= 18.6 && style.fontWeight >= 700) });

@@ -1,4 +1,4 @@
-// The Settings page: what the phone may do, the camera, and the data files
+// The Settings page: what the phone or the computer may do, and the data files
 import { $, icon, make } from './dom.js';
 import { NAMES, canSave, loaded, reset, save, take, texts } from './data-files.js';
 import { notice } from './parts.js';
@@ -17,17 +17,14 @@ const soft = (sign, text, work) => make('button', { class: 'soft', type: 'button
 const size = text => `${Math.max(1, Math.round(new Blob([text]).size / 1000))} KB`;
 const listed = names => names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
 
-function phone() {
+function device() {
     const rows = [];
+    // without the live camera there is nothing to choose
+    if (can.camera && can.from === 'camera') rows.push(toggle('byItself', 'Take the photo automatically', 'As soon as the map is in view. When this is off, press the button.'));
     if (can.awake) rows.push(toggle('awake', 'Keep the screen on', 'While a ring is on the map.'));
     if (can.buzz) rows.push(toggle('buzz', 'Vibrate', 'When you place a ring, and when a photo has been read.', on => on && buzz(20)));
-    if (can.talk) rows.push(toggle('aloud', 'Say the call out loud', 'The three likeliest spots, each time your ring changes.', on => talk(on ? 'I will say the call.' : '')));
-    return rows.length ? card('PHONE', ...rows) : null;
-}
-
-function camera() {
-    if (!can.camera || can.from !== 'camera') return null;       // without the live camera there is nothing to choose
-    return card('CAMERA', toggle('byItself', 'Take the photo by itself', 'As soon as the map is in view. When this is off, press the button.'));
+    if (can.talk) rows.push(toggle('aloud', 'Say the call out loud', 'The three likeliest spots, each time your ring changes.', on => talk(on ? 'The call is read out from now on.' : '')));
+    return rows.length ? card(can.from === 'camera' ? 'PHONE' : 'COMPUTER', ...rows) : null;
 }
 
 function data() {
@@ -52,9 +49,9 @@ function data() {
     const bring = soft('', 'Import Data...', () => { saving.classList.remove('open'); sure.classList.remove('open'); picker.click(); });
     const hand = soft('', 'Export Data...', () => {
         sure.classList.remove('open');
-        files.replaceChildren(...NAMES.map((name, i) => make('button', { class: 'soft', type: 'button', 'aria-label': `Save ${name}`, onclick: async () => {
+        files.replaceChildren(...NAMES.map((name, i) => make('button', { class: 'soft', type: 'button', onclick: async () => {
             try { await save(name); } catch { tell('bad', `${name} was not saved.`); }
-        } }, make('span', {}, name, make('small', { class: 'quiet' }, `  ${size(texts[i])}`)), icon('save'))));
+        } }, make('span', {}, make('span', { class: 'spoken' }, 'Save '), name, make('small', { class: 'quiet' }, `  ${size(texts[i])}`)), icon('save'))));
         saving.classList.toggle('open');
     });
     canSave().then(yes => { hand.parentElement.hidden = !yes; });
@@ -78,5 +75,5 @@ function data() {
 }
 
 export function start() {
-    $('#settings').append(...[camera(), phone(), data()].filter(Boolean), make('p', { class: 'lead', style: 'margin:4px 4px 0;font-size:15px' }, 'Your pictures are read on this device. They are not sent anywhere.'));
+    $('#settings').append(...[device(), data()].filter(Boolean), make('p', { class: 'lead', style: 'margin:4px 4px 0;font-size:15px' }, 'Your pictures are read on this device. They are not sent anywhere.'));
 }

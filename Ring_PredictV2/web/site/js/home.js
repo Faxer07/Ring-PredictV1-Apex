@@ -8,11 +8,13 @@ import { say, settle } from './status.js';
 import { switches } from './switches.js';
 
 const root = document.documentElement;
+const wide = matchMedia('(min-width: 900px) and (min-height: 541px)');         // as in the style sheet
 const board = $('#board'), zoom = $('#zoom'), undo = $('#undo'), full = $('#full'), stages = $$('#stages button'), answers = $('#answers');
 const TALK_AFTER = 900;
 
 let checking = false;                                            // a reading waits for a yes
 let talking = 0, told = '';
+let before = 'far';                                              // how the map was shown when it took the whole screen
 let listed = null;                                               // the data the choice of maps was made from
 
 export const mode = () => root.dataset.mode;
@@ -25,7 +27,7 @@ export const map = new MapView($('#map'), {
         undo: () => session.undo(),
         mode: name => { write(zoom, name === 'near' ? 'ZOOM OUT' : name === 'free' ? 'WHOLE MAP' : 'ZOOM IN'); hint(); },
         loading: yes => board.classList.toggle('wait', yes),
-        wake: () => begin(),
+        wake: () => ('full' in root.dataset ? fill(false) : begin()),
     },
 });
 
@@ -80,6 +82,7 @@ function answer({ odds, focus }) {
     notice($('#warning'), { clash: 'bad', rare: 'warn', none: 'info' }[odds.warningKind] ?? 'info', odds.warning);
     for (const card of answers.children) card.hidden = !odds.has;
     if (!odds.has) return;
+    $('#where-card').hidden = odds.where.length < 2;             // one bar of 100% compares nothing
     $('#gauge').className = '';
     count($('#gauge'), best.percent);
     $('.gauge .value').style.setProperty('--value', (best.p * 100).toFixed(1));
@@ -97,13 +100,19 @@ function answer({ odds, focus }) {
     $('#share').hidden = focus.example;
 }
 
+// On the welcome, and on a phone that shows the whole screen, the map is there to be looked at: close to the ring, and a tap
+// brings the controls back instead of moving the ring
+function look() {
+    map.asleep = mode() === 'start' || ('full' in root.dataset && !checking && !wide.matches);
+    if (map.asleep) map.zoom(true);
+}
+
 export function render() {
     const { view, info } = session;
     if (!view) return;
     choice();
     map.show(session.map, view, { spots: info.spots, slack: info.slack });
-    map.asleep = mode() === 'start';                             // on the welcome it only shows what the page does
-    if (map.asleep) map.zoom(true);
+    look();
     hint();
     const placed = new Set(view.rings.map(r => r.n)), playing = mode() === 'play';
     stages.forEach((button, i) => {
@@ -132,6 +141,7 @@ function outLoud({ spoken, focus }) {
 // While a picture is being checked the sheet asks the questions, and nothing is read out
 export function check(yes) {
     checking = yes;
+    look();
     if (!yes && session.view) outLoud(session.view);
 }
 
@@ -140,8 +150,9 @@ export function check(yes) {
 export async function fill(yes) {
     if (yes === 'full' in root.dataset) return;
     await change(() => {
-        if (yes) root.dataset.full = '';
-        else delete root.dataset.full;
+        if (yes) { root.dataset.full = ''; before = map.mode; } else delete root.dataset.full;
+        look();
+        if (!yes && before === 'far') map.zoom(false);
         full.setAttribute('aria-label', yes ? 'LEAVE FULL SCREEN' : 'FULL SCREEN');
         full.replaceChildren(icon(yes ? 'small' : 'full'));
         scrollTo({ top: 0, behavior: 'instant' });
@@ -171,4 +182,5 @@ export function start() {
         if (how === 'no' && !can.share) say('This browser did not let the page copy the text.', 'warn');
     });
     session.addEventListener('view', render);
+    wide.addEventListener('change', look);
 }

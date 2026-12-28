@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loaded, pause, photo, until, visit, withBrowser } from './page.mjs';
+import { another, loaded, pause, photo, until, visit, withBrowser } from './page.mjs';
 
 withBrowser();
 
@@ -57,8 +57,10 @@ visit('the three files can be saved, exactly as they are', { at: '#options', acc
 });
 
 visit('after the first visit the page works without a network, photos included', { serviceWorkers: 'allow' }, async page => {
+    const server = await another();
+    await page.goto(server.address);
     await until(page, async () => (await navigator.serviceWorker.getRegistration())?.active?.state === 'activated');     // not before it has every file
-    await page.context().setOffline(true);
+    await server.stop();
     await page.reload();
     await loaded(page);
     await page.setInputFiles('#from-camera', photo('by-hand'));

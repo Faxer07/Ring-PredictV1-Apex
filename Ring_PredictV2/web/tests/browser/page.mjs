@@ -22,22 +22,35 @@ export const screenshot = name => join(fixtures, 'screens', `${name}.webp`);
 export const photos = JSON.parse(readFileSync(join(fixtures, 'photos', 'photos.json'), 'utf8')).map(p => ({ ...p, name: p.file.replace('.jpg', '') }));
 export const maps = JSON.parse(readFileSync(join(fixtures, '..', '..', 'data', 'maps.json'), 'utf8'));
 
-let folder, server, browser;
+let folder, server, options;
+const browsers = {};
 export let address = '';
 export const withBrowser = (forChromium = {}) => {
+    options = forChromium;
     before(async () => {
         folder = mkdtempSync(join(tmpdir(), 'ring-predictor-'));
         ({ server, address } = await serve(build(folder)));
-        // Firefox takes a phone's pointer from its settings; the others from `hasTouch`
-        const firefoxUserPrefs = { 'ui.primaryPointerCapabilities': 1, 'ui.allPointerCapabilities': 1 };
-        browser = await playwright[browserName].launch({ chromium: forChromium, firefox: { firefoxUserPrefs } }[browserName]);
     });
     after(async () => {
-        await browser?.close();
+        await Promise.all(Object.values(browsers).map(async browser => (await browser).close()));
         server?.close();
         rmSync(folder, { recursive: true, force: true });
     });
 };
+
+// A finger or a mouse: Firefox takes it from its settings when it starts, the others from `hasTouch` page by page
+function browserFor(touch) {
+    const pointer = touch ? 1 : 6, name = browserName === 'firefox' ? `firefox ${pointer}` : browserName;
+    return browsers[name] ??= playwright[browserName].launch({
+        chromium: options, firefox: { firefoxUserPrefs: { 'ui.primaryPointerCapabilities': pointer, 'ui.allPointerCapabilities': pointer } },
+    }[browserName]);
+}
+
+// The same page from a server of its own, for a test that takes the network away
+export async function another() {
+    const own = await serve(folder);
+    return { address: own.address, stop: () => new Promise(done => { own.server.close(done); own.server.closeAllConnections(); }) };
+}
 
 // One more file on the server
 export const place = (name, text) => writeFileSync(join(folder, name), text);
@@ -47,27 +60,32 @@ export const place = (name, text) => writeFileSync(join(folder, name), text);
 //   rings       a game that is going on: { map, stage, rings }
 //   switches    of the Settings page
 //   init        [function, argument] pairs that run in the page before anything of its own does
+//   before      work on the page before it is opened: before(page)
 //   expect      errors that belong to the test, as regular expressions
-export function visit(name, { at = '', width = 390, height = 664, touch = true, rings, switches, init = [], expect = [], skip = false, ready = true, ...more }, work) {
+export function visit(name, { at = '', width = 390, height = 664, touch = true, rings, switches, init = [], before: prepare, expect = [], skip = false, ready = true, ...more }, work) {
     test(name, { skip, timeout: 120000 }, async t => {
-        const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch && browserName !== 'firefox', serviceWorkers: 'block', ...more });
+        const context = await (await browserFor(touch)).newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch && browserName !== 'firefox', serviceWorkers: 'block', ...more });
         const page = await context.newPage(), errors = [];
         page.setDefaultTimeout(30000);
         page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
         page.on('pageerror', e => errors.push(e.stack ?? e.message));
         await page.addInitScript(({ rings, switches }) => {
-            if (sessionStorage.getItem('begun')) return;         // only the first time: a reload finds what the page has kept
+            if (origin === 'null' || sessionStorage.getItem('begun')) return;     // only the first time: a reload finds what the page has kept
             sessionStorage.setItem('begun', 'yes');
             if (rings) localStorage.setItem('ring-predictor.rings', JSON.stringify(rings));
             if (switches) localStorage.setItem('ring-predictor.switches', JSON.stringify(switches));
         }, { rings, switches });
         for (const [script, about] of init) await page.addInitScript(script, about);
         try {
+            await prepare?.(page);
             await page.goto(address + at);
             if (ready) await loaded(page);
             await work(page, t);
             assert.deepEqual(errors.filter(e => !expect.some(known => known.test(e))), [], 'the page reported errors');
         } catch (e) {
+            // What the page looked like, in words: on a machine far away there may be nothing else to go by
+            const state = await page.evaluate(() => ({ ...document.documentElement.dataset, status: document.querySelector('#status')?.innerText, sheet: document.querySelector('#check')?.hidden ? '' : document.querySelector('#check-text')?.innerText })).catch(() => 'the page does not answer');
+            t.diagnostic(`${browserName} was at ${JSON.stringify(state)}${errors.length ? ` and had reported ${JSON.stringify(errors)}` : ''}`);
             if (process.env.RP_PICTURES) {
                 mkdirSync(process.env.RP_PICTURES, { recursive: true });
                 await page.screenshot({ path: join(process.env.RP_PICTURES, `${browserName} ${name.replace(/[^\w ]+/g, ' ').trim()}.png`) }).catch(() => {});
@@ -92,11 +110,12 @@ export async function until(page, look, about) {
     }
 }
 
-// The rings as the page keeps them. They are written a moment after the last change.
-export async function rings(page) {
-    await pause(400);
-    return page.evaluate(() => JSON.parse(localStorage.getItem('ring-predictor.rings')));
-}
+// The rings as the page keeps them. They are written a moment after the last change: once they are those the engine has.
+export const rings = page => until(page, async () => {
+    const { session } = await import(new URL('js/session.js', document.baseURI)), kept = JSON.parse(localStorage.getItem('ring-predictor.rings'));
+    const plain = value => JSON.stringify(value, (_, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v));
+    return plain(kept) === plain(await session.save()) && kept;
+});
 
 export function near(actual, wanted, meters, what) {
     assert.ok(actual, `${what} is missing`);

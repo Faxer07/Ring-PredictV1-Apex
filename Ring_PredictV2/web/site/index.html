@@ -46,7 +46,7 @@
     <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#eb0000"/><rect x="10" y="10" width="12" height="12" rx="2.5" fill="#000"/></svg>
     <span>RING PREDICTOR</span>
   </a>
-  <label class="which"><span>Map</span><select id="which" class="wait"><option>E-DISTRICT</option></select></label>
+  <label class="which"><span class="spoken">Map</span><select id="which" class="wait"><option>E-DISTRICT</option></select></label>
   <nav class="dock" aria-label="Pages">
     <div class="places">
       <a href="#home" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></a>
@@ -67,6 +67,7 @@
 
   <!-- Home. Until the odds are there it holds their place: the same layout, with the words not yet readable. -->
   <section class="page home" id="home" aria-label="Home">
+    <h1 class="spoken">Your game</h1>
     <div class="chips" role="group" aria-label="Map" aria-busy="true">
       <span class="chip wait">E-DISTRICT</span><span class="chip wait">OLYMPUS</span><span class="chip wait">BROKEN MOON</span><span class="chip wait">STORM POINT</span><span class="chip wait">WORLD'S EDGE</span>
     </div>
@@ -74,6 +75,7 @@
     <div class="board wait" id="board">
       <canvas id="map" role="application" aria-label="Map" tabindex="0"></canvas>
       <img class="scan" id="scan" alt="" hidden>
+      <video class="seen" id="screen" aria-label="The screen being captured" muted playsinline hidden></video>
       <button class="over left" id="zoom" type="button" hidden>ZOOM IN</button>
       <button class="over right" id="undo" type="button" hidden>UNDO</button>
       <button class="over corner" id="full" type="button" aria-label="FULL SCREEN" hidden><svg class="icon" aria-hidden="true"><use href="#i-full"/></svg></button>
@@ -165,7 +167,6 @@
 
   <section class="page" id="options" aria-labelledby="options-title">
     <h1 id="options-title" tabindex="-1">SETTINGS</h1>
-    <p class="lead">Changes are saved as you make them.</p>
     <div class="settings" id="settings"></div>
   </section>
 
