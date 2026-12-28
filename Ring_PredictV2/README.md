@@ -443,8 +443,8 @@ files cannot be written, the others stay as they were.
 
 ## Acceptance criteria
 
-How each criterion of the build specification is covered. "Tests" are the automated tests in `tests/`: 23
-programs with 815 test cases that run without a display, on Linux and on Windows, and two that need the desktop
+How each criterion of the build specification is covered. "Tests" are the automated tests in `tests/`: 26
+programs with 902 test cases that run without a display, on Linux and on Windows, and two that need the desktop
 of a Windows machine. Of those, `tst_desktop` captures it and `tst_desktopapp` runs the whole app beside a
 stand-in for the game, at 100% and at 150% scaling. Whether every text finds its room is tried on that desktop once
 more. "Windows" marks what only the game and a PC for playing can show (see [Limits](#limits)); the manual
@@ -465,6 +465,9 @@ checklist covers it.
 
 `tst_app` also walks steps 2 to 6 of the manual checklist with the mouse, so what the checklist says will
 happen is what the program does.
+
+The page for the phone has 155 more tests in `web/tests`: 15 for the two WebAssembly modules and the names on the map, 140
+that use the page in the browser engines of Chrome, Safari and Firefox.
 
 ## Limits
 

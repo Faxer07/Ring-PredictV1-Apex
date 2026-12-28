@@ -56,7 +56,8 @@ RP_BROWSER=firefox npm run test:browser
 Firefox. They need something that only Chromium lets a test do, such as pinching with two fingers or sharing a tab.
 
 The tests count what they can in place of looking: contrast of every text, size of everything that can be tapped, and
-whether anything sticks out, on every page at five sizes.
+whether anything sticks out, on every page at five sizes. They press every control to see that it shows it, and tap while
+the pages change.
 
 ## The WebAssembly modules
 

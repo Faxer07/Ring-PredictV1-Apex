@@ -132,11 +132,15 @@ colors carry meaning, each with a sign and words beside it, never alone:
 | `--bad` | light red `#ff8f8f` | no map found, rings that contradict each other, low confidence |
 
 There is no yellow, as in the specification. Surfaces are soft: charcoal on black, lit from above, with a shadow below and
-no hard outlines. A pressed button sinks in.
+no hard outlines. Every control shows within 70 ms that it is pressed: a button sinks in, a line in a list lights up.
 
 Whatever takes longer than a moment shows its outline first (skeleton): the map picture, the odds at the start, the reading
-of a photo, the pictures of the maps. Changes glide: pages cross over, the map glides to a ring, figures and bars grow to
-their new size. With "reduce motion" switched on, the phone shows the end state at once.
+of a photo, the pictures of the maps. The outlines stand still and one light runs over each surface, which costs a phone next
+to no work while it is busy with loading.
+
+Changes glide. A page comes in from the side it lies on and takes taps from the first moment, the map glides to a ring,
+figures and bars grow to their new size. With "reduce motion" switched on, the end state is there at once, and the light over
+an outline or a photo comes and goes in its place.
 
 ## How it is checked
 
@@ -146,3 +150,5 @@ their new size. With "reduce motion" switched on, the phone shows the end state 
   stand-in that shows a picture), screen capture, tapping, dragging, pinching, offline, import, reset.
 * Every screen is measured for text contrast (at least 4.5 to 1), touch targets (at least 44 pixels) and anything that sticks
   out sideways.
+* Every control is pressed and has to look different while it is. Taps in the middle of a change have to arrive. What moves
+  without end may only change its place or its opacity, because everything else is painted again for each frame.
