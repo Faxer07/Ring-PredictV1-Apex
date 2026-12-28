@@ -32,6 +32,19 @@ export function write(element, text) {
     element.replaceChildren(...text.split(/(\S*\w-\w\S*)/).map((part, i) => (i % 2 ? make('span', { class: 'whole' }, part) : part)));
 }
 
+// ---- Live pictures
+
+export const pause = ms => new Promise(done => setTimeout(done, ms));
+
+// Shows a camera or a captured screen in a video that is on the page, not hidden. Safari's engine hands pictures only to a
+// video that was already on show when it got the stream, so that waits for the next time the window is drawn; a window nobody
+// sees is not drawn, which is why it does not wait for long. The first picture has come when readyState is 2 or more.
+export async function live(video, stream) {
+    await Promise.race([new Promise(done => requestAnimationFrame(() => setTimeout(done))), pause(200)]);
+    video.srcObject = stream;
+    video.play().catch(() => {});                                // no picture comes: whoever waits for one gives up in time
+}
+
 // ---- Motion
 
 const less = matchMedia('(prefers-reduced-motion: reduce)');

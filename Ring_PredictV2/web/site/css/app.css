@@ -498,12 +498,13 @@ html[data-full] .first h2 { font-size: 28px; }
   .shoot b { position: static; width: auto; height: auto; clip-path: none; }
   html[data-check][data-page="home"] .dock { visibility: visible; opacity: 1; transform: none; pointer-events: auto; }
   html[data-page="home"] #home { display: grid; }
-  .home { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 28px; align-items: start; grid-template-rows: auto auto 1fr; }
+  /* the map is as large as the window lets it be next to the answer, and always in view as a whole */
+  .home { grid-template-columns: min(50% - 14px, 100svh - 152px) minmax(0, 1fr); gap: 0 28px; align-items: start; }
   html[data-page="home"][data-mode] .which { display: none; }
-  .home .chips { display: flex; grid-column: 1; padding: 0 0 12px; flex-wrap: wrap; overflow: visible; }
+  .home .chips { display: flex; grid-column: 1 / -1; padding: 0 0 14px; overflow: visible; }
   .chip { padding: 0 13px; }
-  .home .board { grid-column: 1; height: auto; aspect-ratio: 1; max-height: calc(100svh - 160px); }
-  .home :is(.welcome, .play) { grid-column: 2; grid-row: 1 / span 3; padding: 0; }
+  .home .board { grid-column: 1; height: auto; aspect-ratio: 1; }
+  .home :is(.welcome, .play) { grid-column: 2; padding: 0; }
   .welcome { align-self: center; max-width: 520px; }
   .hint { justify-content: flex-start; text-align: left; padding-top: 0; }
   .status { --from: 12px; top: auto; bottom: 20px; left: var(--side); right: var(--side); justify-items: center; }

@@ -1,7 +1,7 @@
 // The live camera. It looks at the picture about once a second, and when it sees one of the maps it takes the photo by
 // itself. The button takes one at any time. Without a camera for the page, the phone's own camera app is one tap further.
 import { loaded } from './data-files.js';
-import { $, write } from './dom.js';
+import { $, live, pause, write } from './dom.js';
 import { signed } from './parts.js';
 import { buzz, can } from './phone.js';
 import * as reader from './reader.js';
@@ -25,7 +25,6 @@ let off = false;                                                 // refused once
 
 export const isOpen = () => dialog.open;
 const words = map => session.info.maps[map].words;
-const pause = ms => new Promise(done => setTimeout(done, ms));
 
 export function status({ text, kind }) {
     const line = $('#camera-says');
@@ -68,8 +67,8 @@ async function turnOn() {
         return;
     }
     remember('camera', 0);
-    video.srcObject = stream;
-    await video.play().catch(() => {});
+    await live(video, stream);
+    if (!stream) return;                                         // closed again in the meantime
     const [track] = stream.getVideoTracks(), { zoom } = track.getCapabilities?.() ?? {};
     lens.hidden = !(zoom?.max >= 2);
     write(lens, '2×');

@@ -91,6 +91,22 @@ for (const [device, width, height, touch] of SIZES) for (const [state, { at, rin
     });
 }
 
+// ---- On a computer: the whole map is in view next to the answer, at every shape of window
+
+for (const [width, height] of [[900, 560], [1024, 640], [1185, 600], [1366, 657], [1920, 969]]) for (const rings of [undefined, game]) {
+    visit(`the map and its buttons in a window of ${width} x ${height}, ${rings ? 'with a ring' : 'before the first ring'}`, { rings, width, height, touch: false }, async page => {
+        const at = await page.evaluate(() => {
+            const box = e => e.getBoundingClientRect().toJSON();
+            return { board: box(document.querySelector('#board')), chips: [...document.querySelectorAll('.chip')].map(box), beside: box(document.querySelector(document.documentElement.dataset.mode === 'play' ? '.play' : '.welcome')) };
+        });
+        assert.ok(at.board.bottom <= height, `the map ends at ${at.board.bottom} of ${height}`);
+        assert.ok(Math.abs(at.board.width - at.board.height) <= 1, `the map is ${at.board.width} x ${at.board.height}`);
+        assert.equal(new Set(at.chips.map(({ top }) => top)).size, 1, 'the map buttons lie in one row');
+        const gap = at.beside.left - at.board.right;
+        assert.ok(gap >= 20 && gap <= 32, `${gap} px lie between the map and the answer`);
+    });
+}
+
 // ---- Contrast, measured on the picture itself: each line of text against what is really behind it
 
 visit('the text stands out from what is behind it', { skip: chromiumOnly, rings: game, height: 900 }, async page => {

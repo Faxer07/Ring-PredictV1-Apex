@@ -1,6 +1,6 @@
 // Where pictures come from, apart from the live camera (camera.js): the phone's own camera, its library, a paste, a file
 // dropped on the page, and the screen of a computer. Each goes to the reader, and what it finds to the engine.
-import { $ } from './dom.js';
+import { $, live, pause } from './dom.js';
 import * as camera from './camera.js';
 import * as check from './check.js';
 import { loaded } from './data-files.js';
@@ -65,8 +65,7 @@ async function bring(file, source, look) {
 }
 
 // ---- The screen of a computer. The browser asks which window or screen to show, and the game may still have to come to the
-// front and open its map: so it is looked at until a map shows. The player sees it too, small, on the edge of the map; a video
-// that is nowhere in the page is one that some browsers do not play.
+// front and open its map: so it is looked at until a map shows. The player sees it too, small, on the edge of the map.
 
 async function captureScreen() {
     let stream;
@@ -82,15 +81,15 @@ async function captureScreen() {
         await toTheMap();
         await loaded;
         await session.reading('screen', '');
-        screen.srcObject = stream;
         screen.hidden = false;
-        await screen.play();
+        await live(screen, stream);
         while (going() && performance.now() < until) {
+            if (screen.readyState < 2) { await pause(100); continue; }
             const result = await reader.read(await createImageBitmap(screen), 'screen');
             if (result.map >= 0) { found = result; break; }
             if (!told) say('Open the map in the game. It is read as soon as it shows.', 'busy');
             told = true;
-            await new Promise(done => setTimeout(done, SCREEN_EVERY));
+            await pause(SCREEN_EVERY);
         }
         if (mine === turn) await take(found ?? { opened: true, map: -1 }, { source: 'screen', name: '', look: 'screen' });
     } catch {

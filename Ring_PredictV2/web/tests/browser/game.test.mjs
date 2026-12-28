@@ -237,7 +237,10 @@ visit('the whole screen shows the map and the call, and lets go again', { rings:
     assert.ok(await page.isVisible('.places'));
 });
 
-visit('a phone that leans on the monitor: a tap on the map brings the buttons back, and moves no ring', { rings: placed }, async page => {
+// An iPhone has no full screen for a page, which then fills the window. Here it also keeps the phone's size: the full screen of
+// a browser that has one is the whole monitor of the machine that runs the test.
+const iphone = () => { delete Element.prototype.requestFullscreen; };
+visit('a phone that leans on the monitor: a tap on the map brings the buttons back, and moves no ring', { rings: placed, init: [[iphone]] }, async page => {
     const was = await rings(page);
     await page.tap('#full');
     await until(page, () => 'full' in document.documentElement.dataset);

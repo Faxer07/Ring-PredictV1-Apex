@@ -36,7 +36,7 @@ visit('five maps, their locations, one location, and back', {}, async page => {
 visit('an address opens its page', { at: '#location-3-5' }, async page => {
     await titled(page, `${maps[3].pois[5].name} (on STORM POINT)`);
     assert.ok(await page.isVisible('#location-body canvas'));
-    assert.equal(await page.locator('#location-body .wait').count(), 0);
+    await until(page, () => !document.querySelector('#location-body .wait'));          // the picture of the map comes last
 });
 
 for (const at of ['#location-9-99', '#location-1', '#location', '#location-a-b']) visit(`an address without a location says so: ${at}`, { at }, async page => {
