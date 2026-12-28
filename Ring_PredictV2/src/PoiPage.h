@@ -1,5 +1,5 @@
-// The words and figures on a location's page, made from its PoiReport. Standard C++ only: the Windows program shows them
-// in its windows (PoiCopy.h), the phone version in the browser (web/).
+// The words and figures on the Maps page and on a location's own page. Standard C++ only: the Windows program shows them
+// in its windows (MapsPage.h, PoiCopy.h), the phone version in the browser (web/).
 #pragma once
 
 #include <string>
@@ -45,7 +45,23 @@ struct PoiPage {
     std::string transitionsMissing;    // set instead of steps when there is nothing to count from
 };
 
-PoiPage poiPage(const DataSet& data, int mapIndex, int poiIndex);
+// How to change the data files, said after a file's name where a number is missing
+inline constexpr const char* kInTheFolder = " in the data folder; data/README.md says how.";
+
+PoiPage poiPage(const DataSet& data, int mapIndex, int poiIndex, const std::string& howToEdit = kInTheFolder);
+
+// A map on the Maps page
+struct MapPage {
+    std::string name;
+    std::string summary;               // "20 locations, 4,022 recorded games"
+    struct Line {
+        int poi = -1;
+        std::string name, figure;      // "Energy Bank", "16.7%" or kNoFigure
+        double fill = -1;              // length of its bar, 0 to 1, against the map's most frequent location; -1: not measured
+    };
+    std::vector<Line> lines;           // its locations, in the order of the alphabet
+};
+MapPage mapPage(const DataSet& data, int mapIndex);
 
 // 0.167 -> "16.7%"
 std::string shareInWords(double share);

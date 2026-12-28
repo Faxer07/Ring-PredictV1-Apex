@@ -11,8 +11,7 @@
 
 #include "GameState.h"
 #include "MapPictures.h"
-#include "PoiCopy.h"
-#include "PoiStats.h"
+#include "PoiPage.h"
 #include "Theme.h"
 
 namespace rp {
@@ -118,31 +117,17 @@ void PoiRow::paintEvent(QPaintEvent*) {
 
 MapCard::MapCard(const DataSet& data, int mapIndex, MapPictures* pictures, QWidget* parent) : QWidget(parent) {
     const MapInfo& map = data.maps[size_t(mapIndex)];
-    name_ = QString::fromStdString(map.name);
-    const GameSet* games = data.gamesFor(map.name);
-    const int recorded = games ? int(games->games.size()) : 0, locations = int(map.pois.size());
-    summary_ = QStringLiteral("%1 %2, %3").arg(locations).arg(locations == 1 ? QStringLiteral("location") : QStringLiteral("locations"),
-        recorded ? QStringLiteral("%1 recorded %2").arg(GameState::numberText(recorded), recorded == 1 ? QStringLiteral("game") : QStringLiteral("games")) : QStringLiteral("no recorded games"));
-    if (map.geometryPlaceholder) summary_ += QStringLiteral(", placeholder geometry");
+    const MapPage page = mapPage(data, mapIndex);
+    name_ = QString::fromStdString(page.name);
+    summary_ = QString::fromStdString(page.summary);
     const double ratio = std::max(1.0, devicePixelRatioF());
     const QImage picture = pictures ? pictures->thumbnail(map, int(kThumb * ratio)) : QImage();
-    header_ = new CardHeader(name_, summary_, locations, picture.isNull() ? QPixmap() : roundedPicture(picture, {kThumb, kThumb}, ratio));
+    header_ = new CardHeader(name_, summary_, int(page.lines.size()), picture.isNull() ? QPixmap() : roundedPicture(picture, {kThumb, kThumb}, ratio));
 
-    // the list, in alphabetical order; each bar is measured against the map's most frequent location
-    struct Entry { QString name; const ZoneStat* stat; };
-    QList<Entry> entries;
-    double most = 0;
-    for (const Poi& poi : map.pois) {
-        const ZoneStat* stat = measuredStat(data, map, poi);
-        if (stat) most = std::max(most, stat->probability);
-        entries.push_back({QString::fromStdString(poi.name), stat});
-    }
-    std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.name.compare(b.name, Qt::CaseInsensitive) < 0; });
     int least = 250;                                             // a column holds its longest line
-    for (const Entry& e : entries) {
-        PoiRow* row = e.stat ? new PoiRow(e.name, shareText(e.stat->probability), most > 0 ? e.stat->probability / most : 0)
-                             : new PoiRow(e.name, kNotMeasured, -1);
-        connect(row, &PoiRow::clicked, this, [this, name = e.name] { emit poiChosen(name); });
+    for (const MapPage::Line& line : page.lines) {
+        PoiRow* row = new PoiRow(QString::fromStdString(line.name), QString::fromStdString(line.figure), line.fill);
+        connect(row, &PoiRow::clicked, this, [this, name = row->text()] { emit poiChosen(name); });
         least = std::max(least, row->minimumSizeHint().width());
         rows_ << row;
     }

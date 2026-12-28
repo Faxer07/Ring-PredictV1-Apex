@@ -2,6 +2,7 @@
 // only: the Windows program fills it from a screenshot (CaptureFlow.h), the phone version from a photo (web/).
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -55,6 +56,7 @@ struct Reading {
     // The user says the newest ring is this one: all of them move along
     void renumber(int newest) { if (newestRing()) shift += newest - newestRing(); }
     std::vector<Session::Ring> placed(const DataSet& data) const;        // Rings 2 to 4, in meters on the map
+    std::optional<Confidence> ringSure() const;                          // how far to trust the newest ring; nothing without one
 
     // On the card that asks whether this is right
     std::string title() const;                                           // "Read off your screen"

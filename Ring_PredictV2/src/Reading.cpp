@@ -72,14 +72,18 @@ std::string Reading::title() const {
 
 std::string Reading::mapNote(const DataSet& data) const { return found() ? matchText(strength) : say("No match with %1", nameOf(data, askedMap)); }
 
-std::string Reading::ringNote() const {
+std::optional<Confidence> Reading::ringSure() const {
     const int newest = newestRing();
-    if (!newest) return onlyRing1() ? "Ring 1 only" : "No ring found";
+    if (!newest) return std::nullopt;
     double score = 0;
     for (const DetectedRing& ring : rings) if (ring.n + shift == newest) score = ring.score;
-    Confidence sure = ringConfidence(score);
-    if (partHidden() && sure == Confidence::High) sure = Confidence::Medium;      // a part of a circle fits more than one ring
-    return "Confidence: " + confidenceWord(sure);
+    const Confidence sure = ringConfidence(score);
+    return partHidden() && sure == Confidence::High ? Confidence::Medium : sure;  // a part of a circle fits more than one ring
+}
+
+std::string Reading::ringNote() const {
+    const std::optional<Confidence> sure = ringSure();
+    return sure ? "Confidence: " + confidenceWord(*sure) : onlyRing1() ? "Ring 1 only" : "No ring found";
 }
 
 // ---- The status line

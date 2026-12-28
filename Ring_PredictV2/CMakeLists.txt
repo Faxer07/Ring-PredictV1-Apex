@@ -59,6 +59,11 @@ target_link_libraries(ringcore PUBLIC Qt6::Core nlohmann_json::nlohmann_json)
 qt_add_resources(ringcore "defaults" PREFIX "/defaults" BASE data
   FILES data/maps.json data/zoneStats.json data/recordedGames.json data/README.md)
 
+# ---- ringweb: what the phone version asks for in the browser (web/). Built here as well so that it is tested with the rest.
+add_library(ringweb STATIC web/engine/Odds.cpp web/engine/Odds.h)
+target_include_directories(ringweb PUBLIC web/engine)
+target_link_libraries(ringweb PUBLIC ringcore)
+
 # ---- ringvision: reading screenshots. Kept apart so the data and the math build without OpenCV.
 add_library(ringvision STATIC
   src/MapDetector.cpp src/MapDetector.h

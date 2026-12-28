@@ -1,0 +1,6 @@
+{
+  "name": "ring-predictor-web",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" }
+}

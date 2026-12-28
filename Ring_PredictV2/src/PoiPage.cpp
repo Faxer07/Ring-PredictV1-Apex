@@ -1,5 +1,6 @@
 #include "PoiPage.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -13,8 +14,6 @@ using words::percent;
 using words::say;
 
 namespace {
-
-const std::string kSeeReadme = "in the data folder; data/README.md says how.";
 
 std::vector<Session::Bar> barsOf(const std::vector<PoiShare>& shares) {
     std::vector<Session::Bar> bars;
@@ -52,7 +51,7 @@ std::string metersInWords(double meters) {
     return number(int(std::lround(meters / by)) * by) + " m";
 }
 
-PoiPage poiPage(const DataSet& data, int mapIndex, int poiIndex) {
+PoiPage poiPage(const DataSet& data, int mapIndex, int poiIndex, const std::string& howToEdit) {
     PoiPage c;
     const PoiReport r = poiReport(data, mapIndex, poiIndex);
     if (r.poi.empty()) return c;
@@ -60,7 +59,7 @@ PoiPage poiPage(const DataSet& data, int mapIndex, int poiIndex) {
     const std::string name = r.poi, map = Session::mapInWords(r.map);
     c.title = say("%1 (on %2)", name, r.map);
     const std::string noPoint = say("%1 has no point on the map yet", name);
-    const std::string givePoint = "Give it an x and a y in maps.json " + kSeeReadme;
+    const std::string givePoint = "Give it an x and a y in maps.json" + howToEdit;
 
     // APPEARANCE FREQUENCY
     if (r.hasFrequency) {
@@ -74,7 +73,7 @@ PoiPage poiPage(const DataSet& data, int mapIndex, int poiIndex) {
         c.frequency.placeholder = true;
         c.frequency.figure = kNoFigure;
         c.frequency.caption = say("No share has been measured for %1.", name);
-        c.frequency.lines.push_back("Add its probability and sample size to zoneStats.json " + kSeeReadme);
+        c.frequency.lines.push_back("Add its probability and sample size to zoneStats.json" + howToEdit);
     }
 
     // COMMON ENDING ZONES
@@ -120,9 +119,34 @@ PoiPage poiPage(const DataSet& data, int mapIndex, int poiIndex) {
 
     // RING TRANSITIONS
     if (!r.known) c.transitionsMissing = noPoint + ", so no ring can be counted as centered on it. " + givePoint;
-    else if (!r.gamesOnMap) c.transitionsMissing = say("There are no recorded games for %1. Add them to recordedGames.json ", map) + kSeeReadme;
+    else if (!r.gamesOnMap) c.transitionsMissing = say("There are no recorded games for %1. Add them to recordedGames.json", map) + howToEdit;
     else for (const PoiReport::Transition& t : r.transitions) c.steps.push_back(stepOf(t, name));
     return c;
+}
+
+MapPage mapPage(const DataSet& data, int mapIndex) {
+    MapPage page;
+    if (mapIndex < 0 || mapIndex >= int(data.maps.size())) return page;
+    const MapInfo& map = data.maps[size_t(mapIndex)];
+    page.name = map.name;
+    const GameSet* games = data.gamesFor(map.name);
+    const int recorded = games ? int(games->games.size()) : 0, locations = int(map.pois.size());
+    page.summary = say("%1 %2, ", locations, locations == 1 ? "location" : "locations")
+                 + (recorded ? say("%1 recorded %2", number(recorded), recorded == 1 ? "game" : "games") : "no recorded games");
+    if (map.geometryPlaceholder) page.summary += ", placeholder geometry";
+
+    double most = 0;                                             // each bar is measured against the map's most frequent location
+    std::vector<const ZoneStat*> stats;
+    for (const Poi& poi : map.pois) {
+        stats.push_back(measuredStat(data, map, poi));
+        if (stats.back()) most = std::max(most, stats.back()->probability);
+    }
+    for (int i = 0; i < locations; i++) {
+        const ZoneStat* stat = stats[size_t(i)];
+        page.lines.push_back({i, map.pois[size_t(i)].name, stat ? shareInWords(stat->probability) : kNoFigure, !stat ? -1 : most > 0 ? stat->probability / most : 0});
+    }
+    std::stable_sort(page.lines.begin(), page.lines.end(), [](const MapPage::Line& a, const MapPage::Line& b) { return lower(a.name) < lower(b.name); });
+    return page;
 }
 
 } // namespace rp
