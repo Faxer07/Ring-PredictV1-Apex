@@ -7,9 +7,14 @@ const HOLD = 160;                                                // how long the
 const root = document.documentElement;
 const enter = {}, prepare = {}, scrolled = {}, leaving = [];
 let now = root.dataset.page;                                     // js/first.js has read it off the address
-let latest = { hash: '', arrived: Promise.resolve() };           // the address shown last, or on its way
+let latest = { hash: null, arrived: Promise.resolve() };         // the address shown last, or on its way
 
 export const page = () => now;
+// What an address asks for: "#location-1-5" is [ 'location', [1, 5] ]
+function asks(hash) {
+    const [name, ...rest] = hash.slice(1).split('-');
+    return [PAGES.includes(name) ? name : 'home', rest.map(Number)];
+}
 // `work(numbers)` fills the page, at the latest when it comes on show. `onPrepare` comes before it: what takes a moment, so that the page is there when it glides in.
 export const onEnter = (name, work) => { enter[name] = work; };
 export const onPrepare = (name, work) => { prepare[name] = work; };
@@ -28,7 +33,7 @@ function show() {
 }
 
 async function turn(hash) {
-    const [name, ...rest] = hash.slice(1).split('-'), numbers = rest.map(Number), next = PAGES.includes(name) ? name : 'home';
+    const [next, numbers] = asks(hash);
     if (prepare[next]) {
         await Promise.race([prepare[next](numbers), new Promise(done => setTimeout(done, HOLD))]);
         if (location.hash !== hash) return;                      // the player has gone somewhere else meanwhile
@@ -67,8 +72,9 @@ export function start() {
         scrollTo({ top: 0, behavior: 'smooth' });
     });
     mark();
+    const [next, numbers] = asks(location.hash);
+    if (next !== now) { show(); return; }                        // a link was tapped before this script had come
     latest.hash = location.hash;
-    const numbers = location.hash.split('-').slice(1).map(Number);
     prepare[now]?.(numbers);
     enter[now]?.(numbers);
 }

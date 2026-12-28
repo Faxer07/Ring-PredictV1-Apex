@@ -26,6 +26,18 @@ export function build(to = join(web, 'dist')) {
     }
     rmSync(join(to, 'engine', 'built-from.json'), { force: true });
 
+    // The scripts import each other. On a slow connection the browser would find them one after the other, so the page names them
+    // all at its start, and listens to the first tap.
+    const scripts = new Set(), follow = name => {
+        if (scripts.has(name)) return;
+        scripts.add(name);
+        for (const [, next] of readFileSync(join(to, 'js', name), 'utf8').matchAll(/^import\s[^;]*?from '\.\/([\w-]+\.js)';/gm)) follow(next);
+    };
+    follow('main.js');
+    const start = '<script type="module" src="js/main.js"></script>', page = readFileSync(join(to, 'index.html'), 'utf8');
+    if (!page.includes(start)) throw new Error('site/index.html does not start js/main.js');
+    writeFileSync(join(to, 'index.html'), page.replace(start, [...scripts].slice(1).map(name => `<link rel="modulepreload" href="js/${name}">\n`).join('') + start));
+
     // The service worker keeps the page for use without a network. It is told every file with a digest of what is in it, so a
     // later version fetches only what has changed. The large map pictures are kept once they have been looked at.
     const files = {};

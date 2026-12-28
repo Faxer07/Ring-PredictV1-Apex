@@ -87,6 +87,28 @@ const slow = page => {
     const held = new Promise(done => { begin = done; });
     return page.route('**/data/*.json', async route => { await held; await route.continue(); });
 };
+const late = page => {
+    const held = new Promise(done => { begin = done; });
+    return page.route('**/js/main.js', async route => { await held; await route.continue(); });
+};
+visit('a link tapped before the scripts have come leads to its page', { ready: false, opened: 'commit', before: late }, async page => {
+    await page.tap('.places a[href="#maps"]');
+    begin();
+    await on(page, 'maps');
+    assert.equal(await page.locator('.places [aria-current="page"]').innerText(), 'Maps');
+    await until(page, () => document.querySelectorAll('#atlas .head').length === 5);
+});
+
+visit('every script of the page is named at its start, so that the browser asks for all of them at once', {}, async page => {
+    const { named, used } = await page.evaluate(() => {
+        const short = list => [...new Set(list.map(address => new URL(address).pathname.split('/').at(-1)))].filter(name => !/^(first|main|.*-worker)\.js$/.test(name)).sort();
+        return { named: short([...document.querySelectorAll('link[rel="modulepreload"]')].map(link => link.href)),
+            used: short(performance.getEntriesByType('resource').map(entry => entry.name).filter(name => name.includes('/js/'))) };
+    });
+    assert.ok(used.length > 15, used.join(' '));
+    assert.deepEqual(named, used);
+});
+
 visit('the pages can be opened while the data is still on its way', { ready: false, before: slow }, async page => {
     await page.tap('.places a[href="#options"]');
     await on(page, 'options');

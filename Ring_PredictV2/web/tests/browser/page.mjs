@@ -62,7 +62,8 @@ export const place = (name, text) => writeFileSync(join(folder, name), text);
 //   init        [function, argument] pairs that run in the page before anything of its own does
 //   before      work on the page before it is opened: before(page)
 //   expect      errors that belong to the test, as regular expressions
-export function visit(name, { at = '', width = 390, height = 664, touch = true, rings, switches, init = [], before: prepare, expect = [], skip = false, ready = true, ...more }, work) {
+//   opened      when the page counts as opened: 'load', or 'commit' for one that does not get all its files
+export function visit(name, { at = '', width = 390, height = 664, touch = true, rings, switches, init = [], before: prepare, expect = [], skip = false, ready = true, opened = 'load', ...more }, work) {
     test(name, { skip, timeout: 120000 }, async t => {
         const context = await (await browserFor(touch)).newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch && browserName !== 'firefox', serviceWorkers: 'block', ...more });
         const page = await context.newPage(), errors = [];
@@ -78,7 +79,7 @@ export function visit(name, { at = '', width = 390, height = 664, touch = true, 
         for (const [script, about] of init) await page.addInitScript(script, about);
         try {
             await prepare?.(page);
-            await page.goto(address + at);
+            await page.goto(address + at, { waitUntil: opened });
             if (ready) await loaded(page);
             await work(page, t);
             assert.deepEqual(errors.filter(e => !expect.some(known => known.test(e))), [], 'the page reported errors');
