@@ -59,12 +59,11 @@ double luminance(const QColor& c) { return 0.2126 * linear(c.red()) + 0.7152 * l
 // White text on black gets colored edges when it is smoothed with the red, green and blue stripes of the screen
 const QFont::StyleStrategy kSmoothing = QFont::NoSubpixelAntialias;
 
-// How the letters of a font are drawn. Left to itself, Qt sets them on whole pixels on a Windows screen without scaling, and
-// small print gets gaps: "REC ORDED GAM ES". It has the newer text engine draw them, as it does on a scaled screen, once it is
-// told how far to fit them to the pixels: small ones in height, for level lines, and larger ones not at all.
+// How the letters of a font are drawn: fitted to the pixels in height, which keeps lines level, and not in width, where it
+// would leave gaps inside the words of small print, "REC ORDED GAM ES"
 void setDrawing(QFont& font) {
     font.setStyleStrategy(kSmoothing);
-    font.setHintingPreference(font.pixelSize() > 16 ? QFont::PreferNoHinting : QFont::PreferVerticalHinting);
+    font.setHintingPreference(QFont::PreferVerticalHinting);
 }
 
 // One style on every system. Windows' own paints the chosen row of a list in a blue of its own, whatever the palette says.

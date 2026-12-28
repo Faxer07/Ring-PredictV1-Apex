@@ -98,6 +98,10 @@ qt_add_resources(ringui "assets" PREFIX "/" BASE resources OPTIONS -no-compress
   FILES resources/fonts/Barlow-Regular.ttf resources/fonts/Barlow-SemiBold.ttf
         resources/fonts/BarlowSemiCondensed-SemiBold.ttf resources/fonts/BarlowSemiCondensed-Bold.ttf
         resources/stylesheets/theme.qss ${RP_IMAGES})
+if(WIN32)
+  # How Qt draws text on Windows. In this library, so that the tests run with it as well.
+  qt_add_resources(ringui "platform" PREFIX "/qt/etc" BASE resources FILES resources/qt.conf)
+endif()
 
 # ---- The program
 qt_add_executable(Ring_PredictV2 WIN32 src/main.cpp)

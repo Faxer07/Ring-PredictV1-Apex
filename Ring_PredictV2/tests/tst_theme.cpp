@@ -5,6 +5,7 @@
 
 #include <QApplication>
 #include <QDirIterator>
+#include <QFontDatabase>
 #include <QFontInfo>
 #include <QIcon>
 #include <QImageReader>
@@ -16,6 +17,7 @@
 #include <QProxyStyle>
 #include <QRawFont>
 #include <QRegularExpression>
+#include <QTextLayout>
 #include <QToolTip>
 
 #include "Theme.h"
@@ -307,6 +309,29 @@ private slots:
         }
     }
 
+    // Barlow has the Latin letters. A folder or a location may be named in others: those come from a font of the system.
+    void namesInOtherScriptsCanBeRead() {
+        QVERIFY(Theme::loadFonts());
+        const std::pair<QFontDatabase::WritingSystem, QString> names[] = {
+            {QFontDatabase::Latin, QStringLiteral("J\u00f6rg \u2013 S\u00e3o \u0141\u00f3d\u017a")},
+            {QFontDatabase::Cyrillic, QStringLiteral("C:\\Users\\\u0418\u0432\u0430\u043d\\data")},
+            {QFontDatabase::Greek, QStringLiteral("\u03a3\u03c4\u03ac\u03b4\u03b9\u03bf")},
+        };
+        for (const auto& [script, name] : names) {
+            if (QFontDatabase::families(script).isEmpty()) QSKIP("no font for these letters here, as on Windows without a display");
+            QTextLayout layout(name, Theme::font(15));
+            layout.beginLayout();
+            layout.createLine();
+            layout.endLayout();
+            int letters = 0;
+            for (const QGlyphRun& run : layout.glyphRuns()) for (const quint32 glyph : run.glyphIndexes()) {
+                QVERIFY2(glyph != 0, qPrintable(name + " has a letter that " + run.rawFont().familyName() + " lacks"));
+                letters++;
+            }
+            QVERIFY(letters > 5);
+        }
+    }
+
     // Small capitals need a little air between them; big ones and sentences are set as the typeface has them
     void smallLabelsAreSetALittleWider() {
         QVERIFY(Theme::loadFonts());
@@ -387,7 +412,8 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(list->window()));
         const QImage shot = list->viewport()->grab().toImage();
         const auto color = [&](int row) {                    // in the free part of the row, right of the name
-            return shot.pixelColor(shot.width() - 9, list->visualRect(box.model()->index(row, 0)).center().y());
+            const double scale = shot.devicePixelRatio();
+            return shot.pixelColor(shot.width() - int(9 * scale), int(list->visualRect(box.model()->index(row, 0)).center().y() * scale));
         };
         QCOMPARE(color(1), colors().accentFill);
         QCOMPARE(color(0), colors().raised);

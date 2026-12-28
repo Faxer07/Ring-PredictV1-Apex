@@ -96,6 +96,7 @@ Ring_PredictV2/
     images/                     map pictures
     fonts/                      Barlow and Barlow Semi Condensed (SIL Open Font License)
     stylesheets/theme.qss       the colors and the style rules
+    qt.conf                     how Qt draws text on Windows
     app.ico, app.rc             the program's icon
   tests/                        25 test programs, with real screenshots of the game in fixtures/screens
   tools/                        scripts that rebuild the data, the test references and the icon
@@ -287,7 +288,8 @@ computes them from the style sheet and fails if one drops below. Another test fa
 sheet or of the app's own drawing is a yellow.
 
 Sentences are set in Barlow, headings, labels and figures in Barlow Semi Condensed. Both typefaces are compiled
-into the program; their license is in `resources/fonts/OFL.txt`.
+into the program; their license is in `resources/fonts/OFL.txt`. FreeType, which comes with Qt, draws them on
+Windows as well (`resources/qt.conf`): Qt's own way there sets small letters unevenly or gives them colored edges.
 
 The colors are defined once, at the top of `resources/stylesheets/theme.qss`. To change them, put an edited
 copy at `resources\stylesheets\theme.qss` beside the program; it is used instead of the built-in one. A
@@ -347,11 +349,11 @@ files cannot be written, the others stay as they were.
 ## Acceptance criteria
 
 How each criterion of the build specification is covered. "Tests" are the automated tests in `tests/`: 23
-programs with 814 test cases that run without a display, on Linux and on Windows, and two that need the desktop
+programs with 815 test cases that run without a display, on Linux and on Windows, and two that need the desktop
 of a Windows machine. Of those, `tst_desktop` captures it and `tst_desktopapp` runs the whole app beside a
 stand-in for the game, at 100% and at 150% scaling. Whether every text finds its room is tried on that desktop once
-more, because Windows draws text with an engine of its own. "Windows" marks what only the game and a PC for playing can show
-(see [Limits](#limits)); the manual checklist covers it.
+more. "Windows" marks what only the game and a PC for playing can show (see [Limits](#limits)); the manual
+checklist covers it.
 
 | Criterion | Covered by |
 | --- | --- |
