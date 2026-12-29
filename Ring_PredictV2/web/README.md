@@ -21,7 +21,7 @@ uses too. There is no bundler: the files in `site/` are the ones the browser loa
 
 | Folder | What is in it |
 | --- | --- |
-| `site/` | The page: `index.html`, `css/app.css`, `js/`, the fonts, and `sw.js`, which keeps the page for use without a connection |
+| `site/` | The page: `index.html`, `css/app.css`, `js/`, the fonts, `sw.js`, which keeps the page for use without a connection, and `licenses.txt` for the open-source parts of the modules |
 | `site/engine/` | The two built WebAssembly modules, and `built-from.json`, the digest of the sources they were built from |
 | `engine/` | The C++ that only the page needs, and the build of the two modules |
 | `tests/` | Tests of the modules and of the placing of names on the map, run by Node.js |
@@ -72,7 +72,7 @@ tools/build-engine.sh /tmp/ring-predictor-engine
 ```
 
 The first run downloads and builds the three parts of OpenCV the reader needs. `npm test` fails when the modules are older
-than the sources.
+than the sources. If a part comes in another version, or a new one is added, change `site/licenses.txt` as well.
 
 ## Browsers
 

@@ -34,12 +34,19 @@ visit('five maps, their locations, one location, and back', {}, async page => {
     await on(page, 'home');
 });
 
-// The second sentence is the one EA's content policy asks for on a page that shows pictures from a game
-visit('Settings ends with what happens to the pictures, and whose maps these are', { at: '#options' }, async page => {
-    assert.deepEqual((await page.locator('#settings > .lead').allInnerTexts()).slice(-2), [
+// The second sentence is the one EA's content policy asks for on a page that shows pictures from a game. The licenses of
+// OpenCV and the other parts in the modules ask for their text beside every copy.
+visit('Settings ends with what happens to the pictures, whose maps these are, and the licenses', {
+    at: '#options', expect: [/404/],                             // a text file names no icon: Chromium looks for favicon.ico at the root
+}, async page => {
+    assert.deepEqual((await page.locator('#settings > .lead').allInnerTexts()).slice(-3), [
         'Your pictures are read on this device. They are not sent anywhere.',
         'The map pictures are from Apex Legends. This website is not endorsed by or affiliated with EA or its licensors.',
+        'Open-source licenses',
     ]);
+    await Promise.all([page.waitForURL('**/licenses.txt'), page.tap('#settings .lead a')]);
+    const text = await page.locator('body').innerText();
+    for (const part of ['OpenCV', 'Rob Hess', 'SoftFloat', 'zlib', 'Niels Lohmann', 'Emscripten', 'musl', 'OFL.txt']) assert.ok(text.includes(part), part);
 });
 
 visit('an address opens its page', { at: '#location-3-5' }, async page => {

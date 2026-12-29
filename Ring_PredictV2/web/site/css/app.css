@@ -90,6 +90,8 @@ html:not([data-with="camera"]) .by-camera, html:not([data-with="screen"]) .by-sc
 .spoken { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .print { font-size: 13px; line-height: 1.35; color: var(--text-2); }
 .lead { color: var(--text-2); }
+.lead a { display: inline-block; padding: 11px 0; margin: -11px 0; color: inherit; text-underline-offset: 3px; transition: color var(--quick); }
+.lead a:active { color: #fff; }
 
 /* ---- Buttons */
 
