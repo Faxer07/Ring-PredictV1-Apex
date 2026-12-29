@@ -44,7 +44,7 @@ jobs:
       - name: Put the page together
         run: node Ring_PredictV2/web/tools/build.mjs
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v4
         with:
           path: Ring_PredictV2/web/dist
       - name: Publish
@@ -71,10 +71,11 @@ jobs:
         run: |
           npm ci
           npx playwright install --with-deps chromium
-      - name: Wait until GitHub serves this version       # sw.js names a digest of every file
+      - name: Wait until GitHub serves this version of every file
         timeout-minutes: 15
         run: |
           node tools/build.mjs
-          until curl -fsS "${RP_ADDRESS%/}/sw.js" | cmp -s - dist/sw.js; do sleep 10; done
+          cd dist
+          until find * -type f | xargs -P 8 -I {} sh -c 'curl -fsS "${RP_ADDRESS%/}/{}" | cmp -s - "{}"'; do sleep 10; done
       - name: Use it
         run: node --test --test-reporter=spec tests/browser/camera.test.mjs tests/browser/files.test.mjs

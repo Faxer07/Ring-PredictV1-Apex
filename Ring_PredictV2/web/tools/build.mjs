@@ -39,11 +39,11 @@ export function build(to = join(web, 'dist')) {
     writeFileSync(join(to, 'index.html'), page.replace(start, [...scripts].slice(1).map(name => `<link rel="modulepreload" href="js/${name}">\n`).join('') + start));
 
     // The service worker keeps the page for use without a network. It is told every file with a digest of what is in it, so a
-    // later version fetches only what has changed. The large map pictures are kept once they have been looked at.
+    // later version fetches only what has changed.
     const files = {};
     for (const path of filesIn(to).sort()) {
         const name = relative(to, path).split(sep).join('/');
-        if (name === 'sw.js' || name.endsWith('.txt') || name.startsWith('maps/map-')) continue;
+        if (name === 'sw.js' || name.endsWith('.txt')) continue;
         files[name] = createHash('sha256').update(readFileSync(path)).digest('hex').slice(0, 16);
     }
     const worker = readFileSync(join(to, 'sw.js'), 'utf8');

@@ -16,6 +16,8 @@ code for the odds and for reading pictures. [On a phone](#on-a-phone) says how t
 Both get their information about the game from pictures of the screen and from nowhere else. They do not
 read the game's memory, do not load anything into the game's process and do not send the game any input.
 
+The map pictures are from Apex Legends. This project is not endorsed by or affiliated with EA or its licensors.
+
 ## Contents
 
 1. [Technology](#technology)

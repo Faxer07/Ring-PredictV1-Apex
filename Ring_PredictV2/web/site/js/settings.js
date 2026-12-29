@@ -72,6 +72,10 @@ function data() {
         make('div', { class: 'stack' }, make('div', {}, bring), make('div', {}, hand, saving), make('div', {}, undo, sure)));
 }
 
+const small = text => make('p', { class: 'lead', style: 'margin:4px 4px 0;font-size:15px' }, text);
+
 export function start() {
-    $('#settings').append(...[device(), data()].filter(Boolean), make('p', { class: 'lead', style: 'margin:4px 4px 0;font-size:15px' }, 'Your pictures are read on this device. They are not sent anywhere.'));
+    $('#settings').append(...[device(), data()].filter(Boolean),
+        small('Your pictures are read on this device. They are not sent anywhere.'),
+        small('The map pictures are from Apex Legends. This website is not endorsed by or affiliated with EA or its licensors.'));
 }

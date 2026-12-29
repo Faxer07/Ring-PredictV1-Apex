@@ -1,9 +1,10 @@
 // The data files on the Settings page (site/js/data-files.js, settings.js), and the page without a network (site/sw.js)
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { another, loaded, pause, photo, place, until, visit, withBrowser } from './page.mjs';
+import { address, another, loaded, pause, photo, place, until, visit, withBrowser } from './page.mjs';
 
 withBrowser();
 
@@ -76,7 +77,7 @@ visit('after the first visit the page works without a network, photos included',
 
 // For some minutes after an update GitHub Pages may still hand out a file of the version before. Kept beside the new ones it
 // would stay for good, in a page that no longer fits together.
-const status = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'site', 'js', 'status.js'), 'utf8');
+const web = join(dirname(fileURLToPath(import.meta.url)), '..', '..'), status = readFileSync(join(web, 'site', 'js', 'status.js'), 'utf8');
 visit('a file of another version is not kept: the page waits until it gets its own', {
     serviceWorkers: 'allow', skip: process.env.RP_ADDRESS ? 'changes a file on the server' : false, before: () => place('js/status.js', `${status}// of the version before\n`),
 }, async page => {
@@ -88,4 +89,31 @@ visit('a file of another version is not kept: the page waits until it gets its o
     assert.equal(await settled(), 'redundant');
     place('js/status.js', status);
     assert.equal(await settled(), 'activated');
+});
+
+// The large pictures of the maps are fetched, and kept, when somebody looks at them
+visit('a new picture of a map takes the place of the one that was kept', {
+    serviceWorkers: 'allow', skip: process.env.RP_ADDRESS ? 'changes files on the server' : false,
+}, async page => {
+    const name = 'maps/map-e-district.webp', picture = map => readFileSync(join(web, '..', 'resources', 'images', `map-${map}.webp`));
+    const before = picture('e-district'), after = picture('broken-moon');
+    const digest = bytes => createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+    const size = () => page.evaluate(async name => (await (await fetch(new URL(name, document.baseURI))).arrayBuffer()).byteLength, name);
+    const ready = () => until(page, async () => {
+        const { installing, waiting, active } = await navigator.serviceWorker.getRegistration() ?? {};
+        return !installing && !waiting && active?.state === 'activated';
+    });
+    await ready();
+    await page.reload();
+    assert.equal(await size(), before.length);
+
+    place('sw.js', `${(await (await fetch(`${address}sw.js`)).text()).replace(digest(before), digest(after))}// the next version\n`);
+    await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
+    await until(page, async () => Boolean((await navigator.serviceWorker.getRegistration()).waiting));
+    await page.goto('about:blank');
+    await page.goto(address);
+    await ready();
+    assert.equal(await size(), before.length, 'the server still has the older picture');
+    place(name, after);
+    assert.equal(await size(), after.length);
 });

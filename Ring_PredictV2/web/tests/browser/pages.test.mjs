@@ -34,6 +34,14 @@ visit('five maps, their locations, one location, and back', {}, async page => {
     await on(page, 'home');
 });
 
+// The second sentence is the one EA's content policy asks for on a page that shows pictures from a game
+visit('Settings ends with what happens to the pictures, and whose maps these are', { at: '#options' }, async page => {
+    assert.deepEqual((await page.locator('#settings > .lead').allInnerTexts()).slice(-2), [
+        'Your pictures are read on this device. They are not sent anywhere.',
+        'The map pictures are from Apex Legends. This website is not endorsed by or affiliated with EA or its licensors.',
+    ]);
+});
+
 visit('an address opens its page', { at: '#location-3-5' }, async page => {
     await titled(page, `${maps[3].pois[5].name} (on STORM POINT)`);
     assert.ok(await page.isVisible('#location-body canvas'));

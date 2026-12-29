@@ -24,7 +24,7 @@ export const photos = JSON.parse(readFileSync(join(fixtures, 'photos', 'photos.j
 export const maps = JSON.parse(readFileSync(join(fixtures, '..', '..', 'data', 'maps.json'), 'utf8'));
 
 // GitHub Pages serves the page from a folder with the name of the repository, so the tests do as well
-const PLACE = 'Ring-PredictV1-Apex/', online = process.env.RP_ADDRESS;
+const PLACE = 'Ring-PredictV1-Apex/', online = process.env.RP_ADDRESS?.replace(/\/*$/, '/');
 let folder, server, options;
 const browsers = {};
 export let address = online ?? '';
