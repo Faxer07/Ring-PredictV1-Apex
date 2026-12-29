@@ -2,6 +2,7 @@
 //
 //   RP_BROWSER    chromium (the default), webkit or firefox
 //   RP_PICTURES   a folder: each test that fails leaves a picture of the page there
+//   RP_ADDRESS    a page that is online already: camera.test.mjs and files.test.mjs try that one in place of a new build
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -22,19 +23,24 @@ export const screenshot = name => join(fixtures, 'screens', `${name}.webp`);
 export const photos = JSON.parse(readFileSync(join(fixtures, 'photos', 'photos.json'), 'utf8')).map(p => ({ ...p, name: p.file.replace('.jpg', '') }));
 export const maps = JSON.parse(readFileSync(join(fixtures, '..', '..', 'data', 'maps.json'), 'utf8'));
 
+// GitHub Pages serves the page from a folder with the name of the repository, so the tests do as well
+const PLACE = 'Ring-PredictV1-Apex/', online = process.env.RP_ADDRESS;
 let folder, server, options;
 const browsers = {};
-export let address = '';
+export let address = online ?? '';
 export const withBrowser = (forChromium = {}) => {
     options = forChromium;
     before(async () => {
+        if (online) return;
         folder = mkdtempSync(join(tmpdir(), 'ring-predictor-'));
-        ({ server, address } = await serve(build(folder)));
+        build(join(folder, PLACE));
+        ({ server, address } = await serve(folder));
+        address += PLACE;
     });
     after(async () => {
         await Promise.all(Object.values(browsers).map(async browser => (await browser).close()));
         server?.close();
-        rmSync(folder, { recursive: true, force: true });
+        if (folder) rmSync(folder, { recursive: true, force: true });
     });
 };
 
@@ -46,10 +52,12 @@ function browserFor(touch) {
     }[browserName]);
 }
 
-// The same page from a server of its own, for a test that takes the network away
-export async function another() {
+// The same page from a server of its own, for a test that takes the network away. A page that is online stays there: the
+// browser is told that it has no network.
+export async function another(page) {
+    if (online) return { address, stop: () => page.context().setOffline(true) };
     const own = await serve(folder);
-    return { address: own.address, stop: () => new Promise(done => { own.server.close(done); own.server.closeAllConnections(); }) };
+    return { address: own.address + PLACE, stop: () => new Promise(done => { own.server.close(done); own.server.closeAllConnections(); }) };
 }
 
 // Resolves when browsers have asked for `count` more files with `part` in their address
@@ -59,8 +67,8 @@ export const asked = (part, count) => new Promise(done => server.on('request', f
     done();
 }));
 
-// One more file on the server
-export const place = (name, text) => writeFileSync(join(folder, name), text);
+// One more file on the server, beside those of the page, or in place of one of them
+export const place = (name, text) => writeFileSync(join(folder, PLACE, name), text);
 
 // The map is a canvas, so what is written on it, and where, has to be listened to: each text is painted once on a canvas of its
 // own, which the map then uses as a picture

@@ -55,6 +55,9 @@ RP_BROWSER=firefox npm run test:browser
 `RP_PICTURES=<folder>` leaves a picture of the page there for each test that fails. A few tests are skipped in WebKit and
 Firefox. They need something that only Chromium lets a test do, such as pinching with two fingers or sharing a tab.
 
+With `RP_ADDRESS=<address>`, `camera.test.mjs` and `files.test.mjs` try a page that is online already. The workflow that
+publishes the page does so after each update.
+
 The tests count what they can in place of looking: contrast of every text, size of everything that can be tapped, and
 whether anything sticks out, on every page at five sizes. They press every control to see that it shows it, and tap while
 the pages change.

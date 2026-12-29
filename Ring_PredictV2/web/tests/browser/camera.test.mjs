@@ -68,7 +68,7 @@ visit('closing the camera turns it off and leaves everything as it was', { init:
     assert.equal(await page.evaluate(() => document.documentElement.dataset.mode), 'start');
 });
 
-// The first is what the Claude app says, the second a browser inside another app that has no camera of its own
+// Apps that show pages without a camera of their own answer with one or the other
 for (const refused of ['NotAllowedError', 'NotFoundError'])
     visit(`refused at once (${refused}): the camera app of the phone opens instead`, { init: [withDevices, [name => { devices.refused = name; }, refused]] }, async page => {
         const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.tap('#take')]);

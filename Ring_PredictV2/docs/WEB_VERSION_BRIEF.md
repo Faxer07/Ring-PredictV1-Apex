@@ -47,7 +47,7 @@ Goals:
   exporting and resetting the data.
 * Taking the picture with the phone's camera, by itself as soon as the map is in view or with a button.
 * Pictures from the photo library, by paste, and by capturing the screen where a browser offers it (on computers).
-* Works offline after the first visit, except inside claude.ai.
+* Works offline after the first visit.
 * No picture and no ring leaves the phone.
 
 Non-goals:

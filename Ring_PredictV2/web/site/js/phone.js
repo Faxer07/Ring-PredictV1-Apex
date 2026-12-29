@@ -3,7 +3,7 @@
 import { switches } from './switches.js';
 
 const touch = matchMedia('(pointer: coarse)').matches;
-// Inside another page (claude.ai shows this one in a frame) the frame's rules decide
+// Inside another page the frame's rules decide
 const allowed = name => !document.featurePolicy || document.featurePolicy.allowsFeature(name);
 
 export const can = {

@@ -8,10 +8,10 @@ and its look is red on black instead of V1's yellow. Every V1 feature is kept: s
 input, Ring 2 / 3 / 4 selection, the five maps, zoom, the overlap warning, the prediction with its two
 alternatives, the histogram of outcomes and the accuracy figures.
 
-A second version is a web page for the phone. There the camera takes the place of the capture hotkey: point the
-phone at the monitor or TV while the map is open, and the page reads the map and the ring off the photo. Both
-versions use the same maps, the same recorded games, and the same code for the odds and for reading pictures.
-[On a phone](#on-a-phone) says how to open it and how to use it.
+A second version is a web page for the phone: **<https://faxer07.github.io/Ring-PredictV1-Apex/>**. There the camera
+takes the place of the capture hotkey: point the phone at the monitor or TV while the map is open, and the page
+reads the map and the ring off the photo. Both versions use the same maps, the same recorded games, and the same
+code for the odds and for reading pictures. [On a phone](#on-a-phone) says how to use it.
 
 Both get their information about the game from pictures of the screen and from nowhere else. They do not
 read the game's memory, do not load anything into the game's process and do not send the game any input.
@@ -282,14 +282,21 @@ the Home page points there. `Reset to Defaults` restores ALT+Z and ALT+Y.
 
 ## On a phone
 
-`web/` is a web page that does what the Windows program does, laid out for one hand. It opens in the phone's browser,
-and nothing is installed. On a tablet it works the same way; on a computer it captures the screen where a phone takes
-a photo.
+`web/` is a web page that does what the Windows program does, laid out for one hand:
+**<https://faxer07.github.io/Ring-PredictV1-Apex/>**. It opens in the phone's browser, and nothing is installed. On a
+tablet it works the same way; on a computer it captures the screen where a phone takes a photo.
 
-### Opening the page
+### Putting it online
 
-The page is a folder of plain files, so any web server can serve it. To try it out, with Node.js 22 or newer and
-nothing else:
+GitHub Pages serves the page. The workflow `Ring_PredictV2 on GitHub Pages` puts it online again whenever it changes on
+`main`, and then uses the public page in a browser to see that it reads a photo and works without a connection. A copy of
+this repository needs one setting for that: under Pages, the source `GitHub Actions`. Its page is then at
+`https://<owner>.github.io/<repository>/`.
+
+The page is a folder of plain files. For another host, run `node Ring_PredictV2/web/tools/build.mjs` and upload the folder
+`Ring_PredictV2/web/dist`.
+
+To try out a change, with Node.js 22 or newer and nothing else:
 
 ```sh
 node Ring_PredictV2/web/tools/serve.mjs
@@ -298,15 +305,6 @@ node Ring_PredictV2/web/tools/serve.mjs
 This prints an address for the computer and one for a phone in the same network. Browsers give a page the live camera
 only over https, and the second address is plain http. `TAKE PHOTO` opens the phone's own camera app there, as it does
 wherever the page gets no camera, and the page reads the photo when you come back.
-
-GitHub Pages gives the page an https address that opens anywhere:
-
-1. In the repository's settings, under Pages, set the source to `GitHub Actions`.
-2. On the Actions tab, open `Ring_PredictV2 on GitHub Pages` and press `Run workflow`. GitHub lists it there once the
-   file is on the default branch.
-3. When the run is through, the page is at `https://<owner>.github.io/<repository>/`.
-
-For another host, run `node Ring_PredictV2/web/tools/build.mjs` and upload the folder `Ring_PredictV2/web/dist`.
 
 ### Taking a photo
 

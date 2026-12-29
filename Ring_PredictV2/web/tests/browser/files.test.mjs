@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { another, loaded, pause, photo, until, visit, withBrowser } from './page.mjs';
+import { another, loaded, pause, photo, place, until, visit, withBrowser } from './page.mjs';
 
 withBrowser();
 
@@ -57,7 +57,7 @@ visit('the three files can be saved, exactly as they are', { at: '#options', acc
 });
 
 visit('after the first visit the page works without a network, photos included', { serviceWorkers: 'allow' }, async page => {
-    const server = await another();
+    const server = await another(page);
     await page.goto(server.address);
     // The visit is over once the service worker has every file, and the page its reader, which it loads last
     await until(page, async () => (await navigator.serviceWorker.getRegistration())?.active?.state === 'activated');
@@ -72,4 +72,20 @@ visit('after the first visit the page works without a network, photos included',
     await page.tap('.places a[href="#maps"]');
     await until(page, () => [...document.querySelectorAll('.thumb img')].every(i => i.complete && i.naturalWidth > 0));
     await pause(200);
+});
+
+// For some minutes after an update GitHub Pages may still hand out a file of the version before. Kept beside the new ones it
+// would stay for good, in a page that no longer fits together.
+const status = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'site', 'js', 'status.js'), 'utf8');
+visit('a file of another version is not kept: the page waits until it gets its own', {
+    serviceWorkers: 'allow', skip: process.env.RP_ADDRESS ? 'changes a file on the server' : false, before: () => place('js/status.js', `${status}// of the version before\n`),
+}, async page => {
+    const settled = () => page.evaluate(async () => {
+        const { installing, waiting, active } = await navigator.serviceWorker.register('sw.js'), worker = installing ?? waiting ?? active;
+        while (worker && !['activated', 'redundant'].includes(worker.state)) await new Promise(done => worker.addEventListener('statechange', done, { once: true }));
+        return worker?.state ?? 'redundant';
+    });
+    assert.equal(await settled(), 'redundant');
+    place('js/status.js', status);
+    assert.equal(await settled(), 'activated');
 });

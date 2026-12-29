@@ -62,16 +62,9 @@ export async function reset() {
     await Promise.all(NAMES.map(dropFile));
 }
 
-// Hands a file to the player. Inside claude.ai a page may not start a download; there the site has its own way.
-export const canSave = async () => !globalThis.claude?.use || Boolean(await globalThis.claude.use('downloads').catch(() => null));
-export async function save(name) {
-    const text = texts[NAMES.indexOf(name)];
-    if (globalThis.claude?.use) {
-        const downloads = await globalThis.claude.use('downloads');
-        await downloads.save({ filename: name, data: text });
-        return;
-    }
-    const address = URL.createObjectURL(new Blob([text], { type: 'application/json' })), link = document.createElement('a');
+// Hands a file to the player, as a download
+export function save(name) {
+    const address = URL.createObjectURL(new Blob([texts[NAMES.indexOf(name)]], { type: 'application/json' })), link = document.createElement('a');
     link.href = address;
     link.download = name;
     link.click();

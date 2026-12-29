@@ -6,7 +6,6 @@ import { signed } from './parts.js';
 import { buzz, can } from './phone.js';
 import * as reader from './reader.js';
 import { session } from './session.js';
-import { recall, remember } from './store.js';
 import { switches } from './switches.js';
 
 const AIM = 'Point the camera at the map on your screen.', PRESS = 'Point the camera at the map, then press the button.';
@@ -14,13 +13,11 @@ const WATCH_FOR = 90000;                                         // then it stop
 const RINGLESS = 3;                                              // a map without a ring: look so many times more before believing it
 const SHOW_FOUND = 450;
 const AT_ONCE = 800;                                             // a refusal this quick is nobody's answer: there is no camera for this page
-const AFTER_RELOAD = 60000;
 const NO_READER = 'The part that reads pictures did not load. Check your connection, then try again.';
 
 const dialog = $('#camera'), video = $('#live'), frozen = $('#frozen'), found = $('#found'), lens = $('#lens'), shutter = $('#shutter');
 let to = null;                                                   // where a reading goes: { take, native, library }
 let stream = null, watching = 0, taking = false;
-const inFrame = top !== self;
 let off = false;                                                 // no camera for this page: from then on the button leads to the camera app
 
 export const isOpen = () => dialog.open;
@@ -48,19 +45,14 @@ function refuse(error, waited) {
     off = error.name === 'NotAllowedError' || error.name === 'NotFoundError';
     write($('#refused-why'), REFUSED[error.name] ?? 'The camera did not start. Take the photo with the camera app of your phone, or upload a screenshot.');
     $('#refused').hidden = false;
-    // The Claude app on a phone is such a place, and so are other apps that show pages without a camera of their own. The tap
-    // still counts, so the camera app can open right away; the panel behind it is for browsers that do not let it.
-    if (off && waited < AT_ONCE) {
-        remember('camera', 0);
-        to.native();
-    }
+    // Some apps show pages without a camera of their own. The tap still counts, so the phone's camera app can open right away;
+    // the panel behind it is for browsers that do not let it.
+    if (off && waited < AT_ONCE) to.native();
 }
 
 async function turnOn() {
     const asked = performance.now();
     let mine;
-    // claude.ai asks for the camera itself, and loads the page again after a yes: goOn() is what comes then
-    if (inFrame) remember('camera', Date.now());
     try {
         const wanted = { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } };
         mine = await navigator.mediaDevices.getUserMedia({ video: wanted, audio: false });
@@ -70,7 +62,6 @@ async function turnOn() {
         if (isOpen()) refuse(error, performance.now() - asked);
         return;
     }
-    remember('camera', 0);
     await live(video, stream);
     while (stream === mine && !shows(video)) await pause(50);    // before the first picture there is nothing to take
     if (stream !== mine) return;                                 // closed again in the meantime
@@ -104,7 +95,6 @@ export function open() {
 
 export function close() {
     turnOff();
-    remember('camera', 0);
     if (isOpen()) dialog.close();
 }
 
@@ -200,13 +190,6 @@ async function zoom() {
         write(lens, twice ? '1×' : '2×');
         lens.setAttribute('aria-label', twice ? 'Zoom out' : 'Zoom in');
     } catch { lens.hidden = true; }
-}
-
-// The page was loaded again because the player let it use the camera: they are waiting for it
-export function goOn() {
-    const waiting = Date.now() - recall('camera', 0) < AFTER_RELOAD;
-    remember('camera', 0);
-    if (inFrame && waiting) open();
 }
 
 export function start(where) {

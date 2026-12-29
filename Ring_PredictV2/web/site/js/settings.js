@@ -1,6 +1,6 @@
 // The Settings page: what the phone or the computer may do, and the data files
 import { $, icon, make } from './dom.js';
-import { NAMES, canSave, loaded, reset, save, take, texts } from './data-files.js';
+import { NAMES, loaded, reset, save, take, texts } from './data-files.js';
 import { notice } from './parts.js';
 import { buzz, can, talk } from './phone.js';
 import { switches } from './switches.js';
@@ -49,12 +49,10 @@ function data() {
     const bring = soft('', 'Import Data...', () => { saving.classList.remove('open'); sure.classList.remove('open'); picker.click(); });
     const hand = soft('', 'Export Data...', () => {
         sure.classList.remove('open');
-        files.replaceChildren(...NAMES.map((name, i) => make('button', { class: 'soft', type: 'button', onclick: async () => {
-            try { await save(name); } catch { tell('bad', `${name} was not saved.`); }
-        } }, make('span', {}, make('span', { class: 'spoken' }, 'Save '), name, make('small', { class: 'quiet' }, `  ${size(texts[i])}`)), icon('save'))));
+        files.replaceChildren(...NAMES.map((name, i) => make('button', { class: 'soft', type: 'button', onclick: () => save(name) },
+            make('span', {}, make('span', { class: 'spoken' }, 'Save '), name, make('small', { class: 'quiet' }, `  ${size(texts[i])}`)), icon('save'))));
         saving.classList.toggle('open');
     });
-    canSave().then(yes => { hand.parentElement.hidden = !yes; });
     const undo = soft('', 'Reset Data to Defaults', () => { saving.classList.remove('open'); sure.classList.toggle('open'); });
     // Not before there is data to take the place of
     for (const button of [bring, hand, undo]) {

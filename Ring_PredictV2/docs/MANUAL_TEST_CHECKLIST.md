@@ -216,10 +216,9 @@ Not in the specification's thirteen steps, but one of its acceptance criteria.
 
 ## The page on a phone
 
-Needs a phone, a monitor or TV, and the page at an https address (see
-[the README](../README.md#opening-the-page)). Without the game, show `docs/samples/storm-point-rings-2-and-3.jpg` full
-screen on the monitor. Note the phone, its browser and the monitor beside what does not work: neither a real phone nor a
-real photo was at hand when this was built.
+Needs a phone, a monitor or TV, and the page at <https://faxer07.github.io/Ring-PredictV1-Apex/>. Without the game, show
+`docs/samples/storm-point-rings-2-and-3.jpg` full screen on the monitor. Note the phone, its browser and the monitor beside
+what does not work: neither a real phone nor a real photo was at hand when this was built.
 
 ### A. Take a photo
 

@@ -54,11 +54,10 @@ async function start() {
     session.addEventListener('view', keep);
     route.onLeave(() => say(''));                                // a line belongs to the page it was said on
     if (trouble) say(trouble, 'bad');
-    camera.goOn();
     pictures.warmUp();
 
-    // Without a network the page still opens. Not inside another page: claude.ai serves it in a frame, its own way.
-    if ('serviceWorker' in navigator && top === self && !globalThis.claude) navigator.serviceWorker.register(new URL('../sw.js', import.meta.url)).catch(() => {});
+    // Without a network the page still opens. Inside another page that is up to the other page.
+    if ('serviceWorker' in navigator && top === self) navigator.serviceWorker.register(new URL('../sw.js', import.meta.url)).catch(() => {});
 }
 
 if (root.dataset.mode === 'old') tooOld();

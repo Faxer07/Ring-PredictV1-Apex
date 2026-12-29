@@ -171,12 +171,6 @@ visit('inside another page that allows it nothing', { ready: false, skip: chromi
     await loaded(frame);
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), frame.tap('#take')]);
     assert.equal(await chooser.element().getAttribute('id'), 'from-camera', 'the frame has no camera, the phone has');
-    // A phone short of memory drops the page while its camera app is open. Loaded again, it does not ask by itself.
-    await page.reload();
-    const again = await inside(page);
-    await loaded(again);
-    await pause(500);
-    assert.equal(await again.evaluate(() => document.querySelector('#camera').open), false);
 });
 
 visit('the place of the scroll bar has the color of the page when nothing scrolls, inside another page too', { touch: false, width: 900, height: 1600, skip: chromiumOnly, expect: [/404/] }, async page => {
