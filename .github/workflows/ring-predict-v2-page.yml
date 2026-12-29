@@ -59,8 +59,12 @@ jobs:
       run:
         working-directory: Ring_PredictV2/web
     env:
-      RP_ADDRESS: ${{ needs.publish.outputs.address }}
+      PUBLISHED_AT: ${{ needs.publish.outputs.address }}
     steps:
+      # GitHub names the address with http as long as "Enforce HTTPS" is off, and the camera works over https only
+      - name: Take the https address
+        working-directory: .
+        run: echo "RP_ADDRESS=https://${PUBLISHED_AT#*://}" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
