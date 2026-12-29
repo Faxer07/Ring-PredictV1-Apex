@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ring Predictor</title>
+<meta name="description" content="Take a photo of the Apex Legends map on your screen and see where the last ring is likely to close.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0b0b">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="preload" href="fonts/BarlowSemiCondensed-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/BarlowSemiCondensed-Bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/app.css">
+<script src="js/first.js"></script>
+<script type="module" src="js/main.js"></script>
+</head>
+<body>
+
+<svg width="0" height="0" class="symbols" aria-hidden="true">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="m4 11 8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-maps" viewBox="0 0 24 24"><path d="M9 4 3 6.5v13L9 17l6 2.5 6-2.5V4l-6 2.5zM9 4v13m6-10.5v13"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h8.500m5 0H20M4 17h2.500m5 0H20"/><circle cx="15" cy="7" r="2.5"/><circle cx="9" cy="17" r="2.5"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 7.5h3L9 5h6l2 2.5h3a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8.500a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+  <symbol id="i-picture" viewBox="0 0 24 24"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm-1 11 5-5 4.5 4.5L15 13l6 5"/><circle cx="16" cy="9" r="1"/></symbol>
+  <symbol id="i-screen" viewBox="0 0 24 24"><path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm5 15h6"/></symbol>
+  <symbol id="i-ring" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="1.5" class="full"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v11m-4-4 4 4 4-4M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5.5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="m8.200 10.8 7.6-4.1M8.200 13.2l7.600 4.1"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 8h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><path d="M4.500 16A.5.5 0 0 1 4 15.5V5a1 1 0 0 1 1-1h10.500a.5.5 0 0 1 .5.5"/></symbol>
+  <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V5a1 1 0 0 1 1-1h4m6 0h4a1 1 0 0 1 1 1v4m0 6v4a1 1 0 0 1-1 1h-4m-6 0H5a1 1 0 0 1-1-1v-4"/></symbol>
+  <symbol id="i-small" viewBox="0 0 24 24"><path d="M9 4v4a1 1 0 0 1-1 1H4m16 0h-4a1 1 0 0 1-1-1V4m0 16v-4a1 1 0 0 1 1-1h4M4 15h4a1 1 0 0 1 1 1v4"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
+  <symbol id="i-good" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.7 2.7L16 9.5"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8.2v.1"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4 2.5 20h19zm0 6v4.500m0 2.7v.1"/></symbol>
+  <symbol id="i-bad" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></symbol>
+  <symbol id="i-busy" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9"/></symbol>
+</svg>
+
+<header class="top">
+  <a class="brand" href="#home" aria-label="Ring Predictor, Home">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#eb0000"/><rect x="10" y="10" width="12" height="12" rx="2.5" fill="#000"/></svg>
+    <span>RING PREDICTOR</span>
+  </a>
+  <label class="which wait"><span class="spoken">Map</span><select id="which"><option>E-DISTRICT</option></select></label>
+  <nav class="dock" aria-label="Pages">
+    <div class="places">
+      <a href="#home" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></a>
+      <a href="#maps"><svg class="icon" aria-hidden="true"><use href="#i-maps"/></svg><span>Maps</span></a>
+      <a href="#options"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a>
+    </div>
+    <!-- The main way to a reading: the camera of a phone, the screen of a computer, or a file (js/first.js tells which) -->
+    <button class="shoot" id="shoot" type="button">
+      <span class="by-camera"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><b>TAKE PHOTO</b></span>
+      <span class="by-screen"><svg class="icon" aria-hidden="true"><use href="#i-screen"/></svg><b>CAPTURE SCREEN</b></span>
+      <span class="by-file"><svg class="icon" aria-hidden="true"><use href="#i-picture"/></svg><b>UPLOAD SCREENSHOT</b></span>
+    </button>
+  </nav>
+  <button class="soft small" id="upload" type="button">UPLOAD</button>
+</header>
+
+<main id="main">
+
+  <!-- Home. Until the odds are there it holds their place: the same layout, with the words not yet readable. -->
+  <section class="page home" id="home" aria-label="Home">
+    <h1 class="spoken">Your game</h1>
+    <div class="chips" role="group" aria-label="Map" aria-busy="true">
+      <span class="chip wait">E-DISTRICT</span><span class="chip wait">OLYMPUS</span><span class="chip wait">BROKEN MOON</span><span class="chip wait">STORM POINT</span><span class="chip wait">WORLD'S EDGE</span>
+    </div>
+
+    <div class="board wait" id="board">
+      <canvas id="map" role="application" aria-label="Map" tabindex="0"></canvas>
+      <img class="scan" id="scan" alt="" hidden>
+      <video class="seen" id="screen" aria-label="The screen being captured" muted playsinline hidden></video>
+      <button class="over left" id="zoom" type="button" hidden>ZOOM IN</button>
+      <button class="over right" id="undo" type="button" hidden>UNDO</button>
+      <button class="over corner" id="full" type="button" aria-label="FULL SCREEN" hidden><svg class="icon" aria-hidden="true"><use href="#i-full"/></svg></button>
+    </div>
+
+    <div class="welcome">
+      <h1>CALL THE LAST RING BEFORE IT CLOSES</h1>
+      <p><span class="by-camera">TAKE A PHOTO OF THE MAP ON YOUR SCREEN, UPLOAD A SCREENSHOT, OR TAP THE MIDDLE OF YOUR NEWEST RING.</span><span class="by-screen">CAPTURE THE SCREEN WITH THE MAP OPEN, UPLOAD A SCREENSHOT, OR CLICK THE MIDDLE OF YOUR NEWEST RING.</span><span class="by-file">PASTE OR UPLOAD A SCREENSHOT TAKEN WITH THE MAP OPEN, OR CLICK THE MIDDLE OF YOUR NEWEST RING.</span></p>
+      <button class="primary" id="take" type="button">
+        <span class="by-camera"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>TAKE PHOTO</span>
+        <span class="by-screen"><svg class="icon" aria-hidden="true"><use href="#i-screen"/></svg>CAPTURE SCREEN</span>
+        <span class="by-file"><svg class="icon" aria-hidden="true"><use href="#i-picture"/></svg>UPLOAD SCREENSHOT</span>
+      </button>
+      <div class="pair">
+        <button class="soft" id="pick" type="button">UPLOAD SCREENSHOT</button>
+        <button class="soft" id="tap" type="button">TAP THE MAP</button>
+      </div>
+    </div>
+
+    <div class="play">
+      <p class="hint" id="hint"><span class="wait">TAP TO MOVE RING 2, OR ZOOM IN TO ADJUST.</span></p>
+      <div class="stage">
+        <div class="switch" id="stages" role="group" aria-label="Which ring you are placing">
+          <button type="button" aria-pressed="true">RING 2</button>
+          <button type="button" aria-pressed="false">RING 3</button>
+          <button type="button" aria-pressed="false">RING 4</button>
+        </div>
+        <button class="soft small" id="new-game" type="button" disabled>NEW GAME</button>
+      </div>
+
+      <p class="notice" id="warning" role="alert" hidden></p>
+
+      <div class="answers" id="answers" aria-busy="true">
+        <article class="card answer" id="answer">
+          <div class="call">
+            <div class="gauge">
+              <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43"/><circle class="value" cx="50" cy="50" r="43" pathLength="100"/></svg>
+              <strong id="gauge" class="wait">50%</strong>
+            </div>
+            <div class="spot first">
+              <b class="badge">1</b>
+              <div><h2 id="place"><span class="wait">ENERGY BANK</span></h2><p id="offset"><span class="wait">200 M NORTH-EAST OF CENTER</span></p></div>
+            </div>
+          </div>
+          <ol class="spots" id="spots">
+            <li class="spot"><b class="badge">2</b><div><h3><span class="wait">28% — HEIGHTS</span></h3><p><span class="wait">190 M EAST OF CENTER</span></p></div></li>
+            <li class="spot"><b class="badge">3</b><div><h3><span class="wait">14% — CITY HALL</span></h3><p><span class="wait">130 M NORTH OF CENTER</span></p></div></li>
+          </ol>
+          <p id="why"><span class="wait">The middle of Ring 2 is 580 m from the pull center (the cross), so expect the far side: 94% of the odds are on the half facing away from it.</span></p>
+          <p class="print" id="basis"><span class="wait">BASED ON THE 543 RECORDED GAMES THAT ENDED WHERE THIS RING CAN STILL CLOSE, OUT OF 4,022 ON E-DISTRICT</span></p>
+          <div class="foot">
+            <ul class="legend" aria-label="WHERE IT SHOULD END">
+              <li><i class="half"></i>HALF OF GAMES END HERE</li>
+              <li><i class="most"></i>8 IN 10 END IN HERE</li>
+            </ul>
+            <button class="soft small" id="share" type="button" hidden></button>
+          </div>
+        </article>
+        <article class="card" id="where-card">
+          <h2>ODDS BY LOCATION</h2>
+          <ul class="bars" id="where"><li class="bar"><span class="wait">Heights</span><i></i><b class="wait">62%</b></li><li class="bar"><span class="wait">Vibe Isle</span><i></i><b class="wait">21%</b></li><li class="bar"><span class="wait">Energy Bank</span><i></i><b class="wait">12%</b></li><li class="bar"><span class="wait">Galleria</span><i></i><b class="wait">5%</b></li></ul>
+        </article>
+        <article class="card" id="accuracy-card">
+          <h2 id="accuracy-heading"><span class="wait">HOW OFTEN IT'S RIGHT FROM RING 2</span></h2>
+          <ul class="meters" id="accuracy"><li class="meter"><span class="wait">Spot 1 alone</span><b class="wait">60%</b><i></i></li><li class="meter"><span class="wait">Any of the three spots</span><b class="wait">92%</b><i></i></li><li class="meter"><span class="wait">Just guessing</span><b class="wait">22%</b><i></i></li></ul>
+          <p class="print" id="accuracy-note"><span class="wait">Tested on recorded games that were left out of the data the odds came from.</span></p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="page" id="maps" aria-labelledby="maps-title">
+    <h1 id="maps-title" tabindex="-1">MAPS</h1>
+    <p class="lead" id="maps-lead">Open a map for its locations. Pick a location to see where games end around it.</p>
+    <div class="atlas" id="atlas" aria-busy="true">
+      <article class="card"><div class="head"><span class="thumb wait"></span><span><strong><span class="wait">E-DISTRICT</span></strong><small><span class="wait">20 locations, 4,022 recorded games</span></small></span></div></article>
+      <article class="card"><div class="head"><span class="thumb wait"></span><span><strong><span class="wait">OLYMPUS</span></strong><small><span class="wait">22 locations, 938 recorded games</span></small></span></div></article>
+      <article class="card"><div class="head"><span class="thumb wait"></span><span><strong><span class="wait">BROKEN MOON</span></strong><small><span class="wait">20 locations, 819 recorded games</span></small></span></div></article>
+      <article class="card"><div class="head"><span class="thumb wait"></span><span><strong><span class="wait">STORM POINT</span></strong><small><span class="wait">23 locations, 3,837 recorded games</span></small></span></div></article>
+      <article class="card"><div class="head"><span class="thumb wait"></span><span><strong><span class="wait">WORLD'S EDGE</span></strong><small><span class="wait">20 locations, 1,127 recorded games</span></small></span></div></article>
+    </div>
+  </section>
+
+  <section class="page" id="location" aria-labelledby="location-title">
+    <button class="soft small back" id="back" type="button"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>BACK TO MAPS</button>
+    <h1 class="name" id="location-title" tabindex="-1"><span class="wait">Energy Bank (on E-DISTRICT)</span></h1>
+    <div class="location" id="location-body" aria-busy="true"><div><div class="board wait"></div></div></div>
+  </section>
+
+  <section class="page" id="options" aria-labelledby="options-title">
+    <h1 id="options-title" tabindex="-1">SETTINGS</h1>
+    <div class="settings" id="settings"></div>
+  </section>
+
+  <section class="page old" id="old">
+    <h1>THIS BROWSER IS TOO OLD</h1>
+    <p>Ring Predictor needs Safari 16.4 (iOS 16.4), Chrome 111, Firefox 114, or a later version of one of them. Update your browser, or open this page in another one.</p>
+  </section>
+</main>
+
+<div class="status" id="status" role="status" aria-live="polite"></div>
+
+<!-- What was read off a picture, waiting for a yes -->
+<section class="sheet" id="check" aria-labelledby="check-title" hidden>
+  <div class="read">
+    <button class="photo" id="photo" type="button" aria-pressed="false"><canvas id="thumb" width="160" height="160"></canvas><span>SHOW PHOTO</span></button>
+    <div>
+      <h2 id="check-title" tabindex="-1">Read off your photo</h2>
+      <p id="check-text" role="status"></p>
+    </div>
+  </div>
+  <div class="fields">
+    <label class="field"><span>Map</span><select id="check-map"></select><small id="map-note"></small></label>
+    <label class="field"><span>Ring</span><select id="check-ring"></select><small id="ring-note"></small></label>
+  </div>
+  <div class="pair">
+    <button class="soft" id="discard" type="button">DISCARD</button>
+    <button class="primary" id="confirm" type="button">CONFIRM</button>
+  </div>
+</section>
+
+<dialog class="camera" id="camera" aria-label="Camera">
+  <video id="live" playsinline muted autoplay></video>
+  <canvas id="frozen" hidden></canvas>
+  <svg class="found" id="found" aria-hidden="true"><polygon/></svg>
+  <div class="frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  <button class="round" id="camera-close" type="button" aria-label="Close the camera"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+  <p class="says" id="camera-says" role="status"></p>
+  <div class="refused" id="refused" hidden>
+    <h2>THE CAMERA IS OFF FOR THIS PAGE</h2>
+    <p id="refused-why"></p>
+    <button class="primary" id="native" type="button"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>USE THE CAMERA APP</button>
+    <button class="soft" id="refused-pick" type="button">UPLOAD SCREENSHOT</button>
+  </div>
+  <div class="controls">
+    <button class="round" id="library" type="button" aria-label="Pick a picture from your library"><svg class="icon" aria-hidden="true"><use href="#i-picture"/></svg></button>
+    <button class="shutter" id="shutter" type="button" aria-label="Take the photo" disabled></button>
+    <button class="round" id="lens" type="button" hidden>2×</button>
+  </div>
+</dialog>
+
+<input type="file" id="from-camera" accept="image/*" capture="environment" hidden>
+<input type="file" id="from-library" accept="image/*" hidden>
+<input type="file" id="from-files" accept=".json,application/json" multiple hidden>
+
+<noscript><p class="notice bad">Ring Predictor works out the odds in your browser and needs JavaScript for it.</p></noscript>
+</body>
+</html>

@@ -1,0 +1,81 @@
+# Puts the web version of Ring_PredictV2 online with GitHub Pages, at https://faxer07.github.io/Ring-PredictV1-Apex/, and then
+# tries it there: the camera reads a photo, data files go in and out, and the page works without a network.
+#
+# It runs when the page changes on main, and when somebody starts it: Actions > "Ring_PredictV2 on GitHub Pages" > Run workflow.
+# In the repository's settings, Pages > Source has to be "GitHub Actions".
+
+name: Ring_PredictV2 on GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Ring_PredictV2/web/**'
+      - 'Ring_PredictV2/data/**'
+      - 'Ring_PredictV2/resources/images/**'
+      - '.github/workflows/ring-predict-v2-page.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish the page
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    outputs:
+      address: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Put the page together
+        run: node Ring_PredictV2/web/tools/build.mjs
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: Ring_PredictV2/web/dist
+      - name: Publish
+        id: publish
+        uses: actions/deploy-pages@v4
+
+  try:
+    name: Try the public page
+    needs: publish
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: Ring_PredictV2/web
+    env:
+      RP_ADDRESS: ${{ needs.publish.outputs.address }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Ring_PredictV2/web/package-lock.json
+      - name: Install Playwright and Chromium
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Wait until GitHub serves this version of every file
+        timeout-minutes: 15
+        run: |
+          node tools/build.mjs
+          cd dist
+          until find * -type f | xargs -P 8 -I {} sh -c 'curl -fsS "${RP_ADDRESS%/}/{}" | cmp -s - "{}"'; do sleep 10; done
+      - name: Use it
+        run: node --test --test-reporter=spec tests/browser/camera.test.mjs tests/browser/files.test.mjs

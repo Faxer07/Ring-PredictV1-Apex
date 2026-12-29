@@ -1,0 +1,199 @@
+# Builds Ring_PredictV2 and runs its tests on Linux and on Windows. The Windows job also packages the program
+# with the libraries it needs, as a downloadable artifact. The web version is tested in the engines of Chrome, Safari and
+# Firefox, and its two WebAssembly modules are built from the C++ sources and tested as well.
+name: Ring_PredictV2
+
+on:
+  push:
+    branches: [main]
+    paths: ['Ring_PredictV2/**', '.github/workflows/ring-predict-v2.yml']
+  pull_request:
+    paths: ['Ring_PredictV2/**', '.github/workflows/ring-predict-v2.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ring-predict-v2-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux (build and tests)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt 6, OpenCV and nlohmann/json
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++ \
+            qt6-base-dev qt6-image-formats-plugins libopencv-dev nlohmann-json3-dev
+      - name: Configure
+        run: cmake -S Ring_PredictV2 -B build -G Ninja
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --parallel 4
+        env:
+          QT_QPA_PLATFORM: offscreen
+
+  windows:
+    name: Windows (build, tests and package)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt 6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.7.3'
+          arch: win64_msvc2019_64
+          modules: qtimageformats
+          cache: true
+      - name: Install OpenCV
+        shell: pwsh
+        run: |
+          choco install opencv -y --no-progress
+          "C:\tools\opencv\build\x64\vc16\bin" >> $env:GITHUB_PATH
+      - name: Set up the Microsoft compiler
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Configure
+        shell: pwsh
+        run: >
+          cmake -S Ring_PredictV2 -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR"
+          -DOpenCV_DIR=C:/tools/opencv/build
+      - name: Build
+        run: cmake --build build
+      - name: Give the desktop an ordinary size
+        shell: powershell
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Test on the desktop                       # the capture hotkey, the overlay and the window, for real
+        run: ctest --test-dir build -V -R tst_desktop
+        env:
+          RP_PICTURES: ${{ github.workspace }}/pictures
+      - name: Upload the pictures of the desktop
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ring_PredictV2-pictures
+          path: pictures
+          if-no-files-found: ignore
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --parallel 4 -E tst_desktop
+        env:
+          QT_QPA_PLATFORM: offscreen
+      - name: Package
+        run: cmake --install build --prefix package
+      - name: Start the packed program                  # by itself, with nothing but Windows on the path
+        shell: pwsh
+        run: |
+          $bin = (Resolve-Path package/bin).Path
+          Get-ChildItem $bin -Recurse -File | ForEach-Object { '{0,12:N0}  {1}' -f $_.Length, $_.FullName.Substring($bin.Length + 1) }
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          Remove-Item Env:QT_PLUGIN_PATH -ErrorAction Ignore
+          $app = Start-Process "$bin\Ring_PredictV2.exe" -PassThru -ArgumentList '--quit-after', '15000', '--settings', "$env:RUNNER_TEMP\config.json"
+          $null = $app.Handle                            # or there is no exit code to read later
+          Start-Sleep 8
+          $app.Refresh()
+          $libraries = @($app.Modules | Where-Object ModuleName -Match '^(Qt6|opencv|msvcp140|vcruntime140)')
+          $libraries.FileName
+          if (-not $app.WaitForExit(60000)) { $app.Kill(); throw 'The packed program does not end.' }
+          if ($app.ExitCode -ne 0) { throw "The packed program ended with code $($app.ExitCode)." }
+          foreach ($name in 'Qt6Core', 'opencv', 'msvcp140', 'vcruntime140') {
+            if (-not ($libraries.ModuleName -match "^$name")) { throw "The packed program did not load $name." }
+          }
+          $elsewhere = @($libraries | Where-Object { -not $_.FileName.StartsWith($bin, 'OrdinalIgnoreCase') })
+          if ($elsewhere) { throw "Missing in the package: $($elsewhere.FileName)" }
+      - name: Upload the program
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ring_PredictV2-windows
+          path: package/bin
+
+  web:
+    name: Web version (${{ matrix.browser }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit, firefox]
+    defaults:
+      run:
+        working-directory: Ring_PredictV2/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Ring_PredictV2/web/package-lock.json
+      - name: Install Playwright and the browser
+        run: |
+          npm ci
+          npx playwright install --with-deps ${{ matrix.browser }}
+      - name: Test the parts
+        run: npm test
+      - name: Test the page
+        run: npm run test:browser
+        env:
+          RP_BROWSER: ${{ matrix.browser }}
+          RP_PICTURES: ${{ runner.temp }}/pictures
+      - name: Upload the pictures of failed tests
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ring_PredictV2-web-failed-${{ matrix.browser }}
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: ignore
+      - name: Put the page together
+        if: ${{ matrix.browser == 'chromium' }}
+        run: npm run build
+      - name: Upload the page                             # plain files for any web server
+        if: ${{ matrix.browser == 'chromium' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ring_PredictV2-web
+          path: Ring_PredictV2/web/dist
+
+  engine:
+    name: Web version (modules from the C++ sources)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Ring_PredictV2/web/package-lock.json
+      - name: Install Emscripten 4.0.9
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build nlohmann-json3-dev
+          git clone --depth 1 --branch 4.0.9 https://github.com/emscripten-core/emsdk "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install 4.0.9
+          "$RUNNER_TEMP/emsdk/emsdk" activate 4.0.9
+      - name: Keep OpenCV from one run to the next       # building it takes most of the time
+        uses: actions/cache@v4
+        with:
+          path: |
+            work/cv/lib
+            work/cv/include
+          key: opencv-for-the-browser-${{ hashFiles('Ring_PredictV2/web/engine/opencv.sh') }}
+      - name: Build the modules
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          Ring_PredictV2/web/tools/build-engine.sh work
+          ls -l Ring_PredictV2/web/site/engine
+      - name: Test them
+        working-directory: Ring_PredictV2/web
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm test
+          node --test tests/browser/pictures.test.mjs
+      - name: Upload the modules                          # for web/site/engine, after a change in the C++ sources
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ring_PredictV2-web-engine
+          path: Ring_PredictV2/web/site/engine
