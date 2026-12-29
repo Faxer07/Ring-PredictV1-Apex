@@ -3,6 +3,9 @@
 // does not let the page see the screen), and can this browser run the rest? That is WebAssembly with exceptions and SIMD,
 // drawing away from the page, and the parts of CSS the layout is made with: Safari 16.4, Chrome 111, Firefox 114.
 (function () {
+    // GitHub Pages can hand out the page over http too, where the browser gives it no live camera and keeps nothing for later.
+    // Only there: the address in the home network is http and has no https to go to.
+    if (location.protocol === 'http:' && /\.github\.io$/.test(location.hostname)) return location.replace('https:' + location.href.slice(5));
     var root = document.documentElement, saved = null, fits = false, media = navigator.mediaDevices, rules = document.featurePolicy;
     var seesScreen = media && media.getDisplayMedia && (rules ? rules.allowsFeature('display-capture') : top === self);
     try { saved = JSON.parse(localStorage.getItem('ring-predictor.rings')); } catch (e) { /* nothing kept */ }

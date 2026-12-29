@@ -1,4 +1,5 @@
-// The data files on the Settings page (site/js/data-files.js, settings.js), and the page without a network (site/sw.js)
+// The data files on the Settings page (site/js/data-files.js, settings.js), the page without a network (site/sw.js), and the way
+// from http to https (site/js/first.js)
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -116,4 +117,18 @@ visit('a new picture of a map takes the place of the one that was kept', {
     assert.equal(await size(), before.length, 'the server still has the older picture');
     place(name, after);
     assert.equal(await size(), after.length);
+});
+
+// GitHub Pages can hand out a page over http as well, where browsers give it neither the camera nor a service worker. A page
+// that is online is asked for over http as it is; otherwise the files of this version play the part of GitHub.
+visit('on GitHub Pages http leads to https, to the same place', {}, async page => {
+    const live = /^https:\/\/[^/]+\.github\.io\//.test(address), secure = live ? address : 'https://somebody.github.io/Ring-PredictV1-Apex/';
+    if (!live) await page.route(/^https?:\/\/somebody\.github\.io\//, async route => {
+        const response = await route.fetch({ url: route.request().url().replace(secure.replace('https', 'http'), address).replace(secure, address) });
+        await route.fulfill({ response });
+    });
+    await page.goto(`${secure.replace('https', 'http')}?from=a-link#location-3-5`, { waitUntil: 'commit' });
+    await page.waitForURL(`${secure}?from=a-link#location-3-5`);
+    await loaded(page);
+    assert.equal(await page.evaluate(() => isSecureContext && document.documentElement.dataset.page), 'location');
 });
