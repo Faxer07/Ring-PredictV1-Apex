@@ -99,20 +99,20 @@ visit('a new picture of a map takes the place of the one that was kept', {
     const before = picture('e-district'), after = picture('broken-moon');
     const digest = bytes => createHash('sha256').update(bytes).digest('hex').slice(0, 16);
     const size = () => page.evaluate(async name => (await (await fetch(new URL(name, document.baseURI))).arrayBuffer()).byteLength, name);
-    const ready = () => until(page, async () => {
-        const { installing, waiting, active } = await navigator.serviceWorker.getRegistration() ?? {};
-        return !installing && !waiting && active?.state === 'activated';
-    });
-    await ready();
+    const waits = wanted => until(page, async ([page, wanted]) => Boolean((await navigator.serviceWorker.getRegistration(page)).waiting) === wanted, [address, wanted]);
+    await until(page, async () => (await navigator.serviceWorker.getRegistration())?.active?.state === 'activated');
     await page.reload();
     assert.equal(await size(), before.length);
 
     place('sw.js', `${(await (await fetch(`${address}sw.js`)).text()).replace(digest(before), digest(after))}// the next version\n`);
     await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
-    await until(page, async () => Boolean((await navigator.serviceWorker.getRegistration()).waiting));
-    await page.goto('about:blank');
+    await waits(true);
+    // It takes over once nobody has the page open any more, and a browser needs a moment to notice. So go somewhere else first:
+    // whoever is back sooner still gets the version before.
+    place('../elsewhere.html', '<!DOCTYPE html><link rel="icon" href="data:,">');
+    await page.goto(new URL('../elsewhere.html', address).href);
+    await waits(false);
     await page.goto(address);
-    await ready();
     assert.equal(await size(), before.length, 'the server still has the older picture');
     place(name, after);
     assert.equal(await size(), after.length);
