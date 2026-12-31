@@ -95,8 +95,8 @@ fn Shell.sync_overlay(mut s: Shell) needs { rp.win.Win } {
 
 // ---- What happened
 
-fn Shell.modifiers(mut s: Shell) needs { rp.win.Win } {
-    s.app.ui.mods = rp.desk.Press { code: 0, ctrl: rp.win.Win.key(0x11) < 0, shift: rp.win.Win.key(0x10) < 0, alt: rp.win.Win.key(0x12) < 0, win: rp.win.Win.key(0x5B) < 0 || rp.win.Win.key(0x5C) < 0 }
+fn Shell.modifiers(mut s: Shell, held: u32) {
+    s.app.ui.mods = rp.desk.Press { code: 0, alt: (held & 1) != 0, ctrl: (held & 2) != 0, shift: (held & 4) != 0, win: (held & 8) != 0 }
 }
 fn events_of(box: u64) -> Vec<rp.win.Event> { std.hot.try_with_box_mut<rp.win.Inbox, Vec<rp.win.Event>>(box, { mut i: rp.win.Inbox => std.mem.replace(mut i.events, []) }) ?? [] }
 
@@ -108,15 +108,15 @@ fn Shell.window_event(mut s: Shell, e: rp.win.Event) needs { rp.win.Win, std.sys
         .Up => { if s.app.ui.down { s.app.ui.released = true; s.app.ui.down = false; s.paint() } }
         .Lost => { if s.app.ui.down { s.app.ui.down = false; s.app.fresh = true } }
         .Wheel(n) => { s.app.ui.wheel += n; s.app.fresh = true }
-        .Held => { s.modifiers(); s.app.fresh = true }
-        .Key(code, again) => {
-            s.modifiers()
+        .Held(m) => { s.modifiers(m); s.app.fresh = true }
+        .Key(code, again, held) => {
+            s.modifiers(held)
             let m = s.app.ui.mods
             if code == 0x56 && m.ctrl && !m.alt && !again && s.app.recording is .None { s.paste() }
             else { s.app.ui.keys.push(rp.desk.Press { code, again, ctrl: m.ctrl, shift: m.shift, alt: m.alt, win: m.win }); s.paint() }
         }
         .Hotkey(id) => { if s.app.recording is .None { s.app.hotkey(id) } }
-        .Active(on) => { s.app.active = on; if on { s.app.overlay.window_used() } else { s.app.stop_recording() }; s.modifiers(); s.looked_at = 0; s.app.fresh = true }
+        .Active(on) => { s.app.active = on; if on { s.app.overlay.window_used() } else { s.app.stop_recording() }; s.modifiers(rp.win.held()); s.looked_at = 0; s.app.fresh = true }
         .Drop(drop) => {
             let files = dropped_files(drop)
             rp.win.Win.end_drop(drop)
@@ -332,7 +332,8 @@ fn Shell.do_asks(mut s: Shell) needs { rp.win.Win, rp.win.Graphics, std.sys.Fs, 
             .SavePictures => { let to = s.pick(.Save, "Save Picture", "PNG picture|*.png|", pictures_folder(), "ring-predictor-screen.png"); if !to.is_empty() { s.app.save_pictures(to[0]) } }
             .OpenFolder => { let _ = rp.win.Win.open(s.window, rp.win.wide("open"), rp.win.wide(s.app.store.folder), 0, 0, 1) }
         }
-        // what the mouse did meanwhile was meant for the other window
+        // what the mouse and the keys did meanwhile was meant for the other window
+        for e in events_of(s.box) { match e { .Active(_) | .Close | .Scale(_) | .Resized | .Moved => s.window_event(e), .Drop(d) => rp.win.Win.end_drop(d), _ => {} } }
         s.app.ui.down = false
         s.app.ui.pressed = false
         s.app.ui.released = false
@@ -373,6 +374,33 @@ fn Shell.round(mut s: Shell, tasks: std.sync.Channel<rp.desk.Task>, answers: std
     s.set_beat()
 }
 
+/// `--look FOLDER` saves what both ways to a picture of the screens give, and how long they took, and ends: for finding out
+/// why a map is not read on some computer.
+fn save_looks(folder: str) needs { rp.win.Win, rp.win.Graphics, std.sys.Fs } {
+    let said = ""
+    let n: i64 = 1
+    for m in rp.win.screens() {
+        let t = now()
+        let px = rp.win.copy_screen(m.all)
+        said.push("screen $n: ${m.all.r - m.all.l} x ${m.all.b - m.all.t} at ${m.all.l}, ${m.all.t}, copied in ${now() - t} ms\n")
+        if !px.is_empty() { let _ = rp.desk.write_png(shot_of(m.all, px, []), rp.desk.join(folder, "copy-$n.png")) }
+        n += 1
+    }
+    let d = rp.win.Duplication.new()
+    for again in 1..3 {
+        let t = now()
+        let frames = d.frames(400)
+        said.push("look $again: ${frames.len()} frames from the graphics card in ${now() - t} ms\n")
+        n = 1
+        for f in frames {
+            said.push("frame $n: at ${f.place.l}, ${f.place.t}\n")
+            if !f.pixels.is_empty() { let _ = rp.desk.write_png(shot_of(f.place, f.pixels, []), rp.desk.join(folder, "frame-$n.png")) }
+            n += 1
+        }
+    }
+    d.close()
+    let _ = std.sys.Fs.write_atomic(rp.desk.join(folder, "look.txt"), said) catch { _ => () }
+}
 fn icon(file: str, size: i32) -> u64 needs { rp.win.Win } { rp.win.Win.icon(0, rp.win.wide(file), 1, size, size, 0x10) }
 fn fonts(folder: str) -> Vec<Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError } {
     let out: Vec<Vec<u8>> = []
@@ -492,6 +520,8 @@ pub fn main() needs { std.sys.Env, std.sys.Fs } {
         let _ = rp.win.Win.mutex(0, 1, rp.win.wide("Ring_PredictV2"))
         if rp.win.Win.last_error() == 183 { let _ = rp.win.Win.box(0, rp.win.wide("Ring Predictor is already running."), rp.win.wide(TITLE), 0); return }
         let _ = rp.win.Win.com(0, 2)
+        let looks = option(std.os.args(), "--look")
+        if looks != "" { save_looks(looks); return }
         let path = Vec.filled<u16>(2048, 0)
         let _ = rp.win.Win.exe_path(0, mut path, 2048)
         let home = rp.desk.folder_of(rp.win.narrow(path))

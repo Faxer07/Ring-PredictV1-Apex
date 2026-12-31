@@ -6,8 +6,8 @@ namespace rp.win
 pub enum Event {
     Move(i32, i32), Down, Up, RightUp, Leave, Lost,
     Wheel(f64),
-    Key(u32, bool),                         // Windows' number for it, and whether it is only being held
-    Held,                                   // a modifier went up or down
+    Key(u32, bool, u32),                    // Windows' number for it, whether it is only being held, and the modifiers held with it
+    Held(u32),                              // a modifier went up or down
     Hotkey(u64), Active(bool), Drop(u64), Scale(Rect),
     Close, Resized, Moved, Tick,
 }
@@ -28,6 +28,15 @@ pub struct Inbox {
 const USER_DATA: i32 = -21
 fn low(l: i64) -> i32 { let v = l & 0xFFFF; (if v > 0x7FFF { v - 0x10000 } else { v }).to_i32() }
 fn high(l: i64) -> i32 { low(l >> 16) }
+/// The modifiers as they were when the message that is being handled was sent: later they may be up again.
+pub fn held() -> u32 needs { Win } {
+    let one = 0u32
+    if Win.key(0x12) < 0 { one |= 1 }
+    if Win.key(0x11) < 0 { one |= 2 }
+    if Win.key(0x10) < 0 { one |= 4 }
+    if Win.key(0x5B) < 0 || Win.key(0x5C) < 0 { one |= 8 }
+    one
+}
 fn note(box: u64, e: Event) { let _ = std.hot.try_with_box_mut<Inbox, ()>(box, { mut i: Inbox => i.events.push(e) }) }
 
 @c_fn("rp_window_proc")
@@ -82,15 +91,15 @@ pub fn window_proc(hwnd: u64, message: u32, w: u64, l: i64) -> i64 needs { Win }
         0x020A => { note(box, .Wheel(high(w.to_i64()).to_f64() / 120.0)); return 0 }
         0x0100 | 0x0104 => {                                    // a key; ALT+F4 and ALT+SPACE stay with Windows
             let code = w.to_u32()
-            if code >= 0x10 && code <= 0x12 { note(box, .Held); return 0 }
+            if code >= 0x10 && code <= 0x12 { note(box, .Held(held())); return 0 }
             if message == 0x0104 && (code == 0x73 || code == 0x20) { return Win.otherwise(hwnd, message, w, l) }
-            note(box, .Key(code, (l & 0x40000000) != 0))
+            note(box, .Key(code, (l & 0x40000000) != 0, held()))
             return 0
         }
         0x0101 | 0x0105 => {
             let code = w.to_u32()
-            if code == 0x2C { note(box, .Key(code, false)) }    // PRINTSCREEN only ever comes up
-            if code >= 0x10 && code <= 0x12 { note(box, .Held); return 0 }
+            if code == 0x2C { note(box, .Key(code, false, held())) }    // PRINTSCREEN only ever comes up
+            if code >= 0x10 && code <= 0x12 { note(box, .Held(held())); return 0 }
         }
         0x0106 => { if w != 32 { return 0 } }                   // WM_SYSCHAR would beep
         0x0312 => { note(box, .Hotkey(w - 1)); return 0 }

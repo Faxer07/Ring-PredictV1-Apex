@@ -278,7 +278,7 @@ pub fn App.save_pictures(mut a: App, path: str) needs { std.sys.Fs } {
     for p in saved { all = if all == "" { p.clone() } else { "$all, $p" } }
     a.miss_notice = notice("Saved: $all")
 }
-priv fn write_png(s: Shot, path: str) -> bool needs { std.sys.Fs } {
+pub fn write_png(s: Shot, path: str) -> bool needs { std.sys.Fs } {
     let n = s.picture.w * s.picture.h
     let px = Vec.filled<u8>(n * 4, 255)
     for i in 0..n {
