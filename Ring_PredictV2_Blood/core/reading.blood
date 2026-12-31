@@ -1,0 +1,22 @@
+//! A picture that has been read: which map it shows, which rings, how far to trust that, and how to say it.
+namespace rp
+
+@derive(Copy, Eq, Show)
+pub enum RingKind {
+    /// The storm stands at this circle.
+    Closed,
+    /// The pale disc: where the storm goes next.
+    Next,
+    /// The green disc: known ahead of time from a scan.
+    Revealed,
+}
+
+@derive(Copy)
+pub struct DetectedRing {
+    kind: RingKind,
+    n: i64,                         // ring number, 1 to 4
+    u: f64,                         // its middle and radius on the map, where the whole map is 1 wide and 1 high
+    v: f64,
+    r: f64,
+    score: f64,                     // how evenly the paint steps across the circle: 1 is the least that is accepted
+}

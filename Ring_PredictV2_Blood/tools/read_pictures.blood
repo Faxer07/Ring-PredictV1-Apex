@@ -1,0 +1,59 @@
+//! Reads the map and its rings off picture files and prints what it found, a line for each:
+//!
+//!     read_pictures DATA IMAGES screen|photo|glance|either FILE...
+//!
+//! DATA is the folder with maps.json, IMAGES the one with the maps' own pictures. Fully transparent parts of a
+//! screenshot count as hidden.
+namespace rp.tools
+
+/// The picture in a file, and where it is transparent (0; empty when nowhere).
+pub fn open_picture(path: str) -> (rp.vision.Picture, rp.vision.Plane) needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    let bytes = std.sys.Fs.read_os(std.path.OsPath.from_str(path))?
+    let img = image.decode(bytes, image.Caps { max_pixels: 60_000_000 })?
+    let w = img.w.to_u64()
+    let h = img.h.to_u64()
+    let clear = rp.vision.Plane.filled(w, h, 1.0)
+    let holes = false
+    for i in 0..(w * h) { if img.pixels[i * 4 + 3] == 0 { clear.px[i] = 0.0; holes = true } }
+    let usable = if holes { move clear } else { rp.vision.Plane.zero(0, 0) }
+    (rp.vision.Picture.from_rgba(w, h, img.pixels), usable)
+}
+
+/// A detector that knows the maps of a data set, with their pictures out of a folder.
+pub fn learn(data: rp.DataSet, images: str) -> rp.vision.Detector needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    let maps: Vec<rp.vision.Reference> = []
+    for m in data.maps {
+        let pictures: Vec<rp.vision.Picture> = []
+        for f in rp.vision.match_files(m) {
+            let (p, _) = open_picture("$images/$f")?
+            pictures.push(rp.vision.as_reference(p))
+        }
+        maps.push(rp.vision.Reference { pictures, ring_radii: rp.vision.ring_shares(m) })
+    }
+    rp.vision.Detector.new(maps)
+}
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, image.Error, rp.DataError } {
+    let args = std.os.args()
+    if args.len() < 4 { std.sys.Stdio.write_out("read_pictures DATA IMAGES screen|photo|glance|either FILE...\n")?; return }
+    let text = std.sys.Fs.read_text_os(std.path.OsPath.from_str("${args[0]}/maps.json"))?
+    let data = rp.parse_data(text, "[]", "")?
+    let how: rp.vision.Look = match args[2] { "photo" => .Photo, "glance" => .Glance, "either" => .Either, _ => .Screen }
+    let began = std.perf.now_ns()
+    let detector = learn(data, args[1])?
+    std.sys.Stdio.eprintln("learned in ${(std.perf.now_ns() - began) / 1000000} ms")
+    for n in 3..args.len() {
+        let (picture, usable) = open_picture(args[n])?
+        let start = std.perf.now_ns()
+        let (found, strength) = detector.read(picture, usable, how, .None)
+        let ms = (std.perf.now_ns() - start) / 1000000
+        if found is .Some(d) {
+            let rings = ""
+            for r in d.rings {
+                let kind: u64 = match r.kind { .Closed => 0, .Next => 1, .Revealed => 2 }
+                rings = "$rings\t$kind ${r.n} ${r.u} ${r.v} ${r.r} ${r.score}"
+            }
+            std.sys.Stdio.write_out("${args[n]}\t${d.map} ${d.strength} ${d.hidden} ${d.square.x} ${d.square.y} ${d.square.w} ${d.square.h} $ms$rings\n")?
+        } else { std.sys.Stdio.write_out("${args[n]}\t-1 $strength 0 0 0 0 0 $ms\n")? }
+    }
+}

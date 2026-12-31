@@ -1,0 +1,231 @@
+//! The reader on real screenshots of the game and on photos of a screen. The positions on the screenshots were measured
+//! by hand; what is on the photos is written down in photos.json.
+namespace rp.vision.tests
+
+const FIXTURES: str = "../Ring_PredictV2/tests/fixtures"
+
+priv fn detector(data: rp.DataSet) -> rp.vision.Detector needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    rp.tools.learn(data, "../Ring_PredictV2/resources/images")?
+}
+
+/// Rings as one line of text, so that a failed comparison says it all.
+priv fn listed(rings: Vec<rp.DetectedRing>) -> str {
+    let out = ""
+    for r in rings { out = "$out${word_of(r.kind)} ${r.n}; " }
+    out
+}
+
+priv fn word_of(k: rp.RingKind) -> str { match k { .Closed => "closed", .Next => "next", .Revealed => "revealed" } }
+
+@derive(Copy)
+priv struct Want { n: i64, u: f64, v: f64 }
+
+priv struct Screen { file: str, map: str, square: rp.vision.Rect, rings: str, at: Vec<Want> }
+
+priv fn screens() -> Vec<Screen> {
+    let one = "next 1; "
+    let two = "next 1; revealed 2; "
+    [
+        Screen { file: "storm-point-1", map: "STORM POINT", square: rp.vision.Rect { x: 363.6, y: 53.7, w: 712.5, h: 534.3 }, rings: one.clone(), at: [Want { n: 1, u: 0.6181, v: 0.5405 }] },
+        Screen { file: "storm-point-1-scanned", map: "STORM POINT", square: rp.vision.Rect { x: 363.6, y: 54.7, w: 712.5, h: 534.3 }, rings: two.clone(), at: [Want { n: 1, u: 0.6180, v: 0.5405 }, Want { n: 2, u: 0.5720, v: 0.4560 }] },
+        Screen { file: "worlds-edge", map: "WORLD'S EDGE", square: rp.vision.Rect { x: 363.9, y: 51.0, w: 712.3, h: 534.2 }, rings: one.clone(), at: [Want { n: 1, u: 0.4155, v: 0.4356 }] },
+        Screen { file: "storm-point-2", map: "STORM POINT", square: rp.vision.Rect { x: 363.6, y: 50.7, w: 712.5, h: 534.3 }, rings: one.clone(), at: [Want { n: 1, u: 0.5252, v: 0.3546 }] },
+        Screen { file: "storm-point-2-closing", map: "STORM POINT", square: rp.vision.Rect { x: 363.6, y: 50.7, w: 712.4, h: 534.3 }, rings: two.clone(), at: [Want { n: 1, u: 0.5251, v: 0.3547 }, Want { n: 2, u: 0.5811, v: 0.2091 }] },
+        Screen { file: "storm-point-2-zoomed", map: "STORM POINT", square: rp.vision.Rect { x: 229.8, y: 16.7, w: 1068.4, h: 801.4 }, rings: two.clone(), at: [Want { n: 1, u: 0.5242, v: 0.3552 }, Want { n: 2, u: 0.5811, v: 0.2089 }] },
+        Screen { file: "storm-point-2-zoomed-left", map: "STORM POINT", square: rp.vision.Rect { x: 40.8, y: 50.7, w: 1068.6, h: 801.3 }, rings: two.clone(), at: [Want { n: 1, u: 0.5242, v: 0.3552 }, Want { n: 2, u: 0.5811, v: 0.2089 }] },
+    ]
+}
+
+/// The wanted rings were read, with their middles within 15 meters.
+priv fn check_rings(what: str, map: rp.MapInfo, got: Vec<rp.DetectedRing>, want: Vec<Want>) needs { std.test.Asserts } {
+    std.test.assert_eq("$what: how many rings", got.len(), want.len())
+    for i in 0..want.len() {
+        let off = (got[i].u - want[i].u).hypot(got[i].v - want[i].v) * map.size_meters
+        std.test.assert_msg(off < 15.0, "$what: ring ${want[i].n} is $off m off")
+        std.test.assert_msg(got[i].score >= 1.4, "$what: ring ${want[i].n} is unsure")
+    }
+}
+
+priv fn check_screens(how: rp.vision.Look, first: bool) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed, image.Error, rp.DataError } {
+    {
+        let data = rp.kit.shipped()?
+        let d = detector(data)?
+        let all = screens()
+        for i in 0..all.len() {
+            if (i < 4) != first { continue }
+            let s = all[i]
+            let (picture, usable) = rp.tools.open_picture("$FIXTURES/screens/${s.file}.webp")?
+            {
+                let (found, strength) = d.read(picture, usable, how, .None)
+                let .Some(f) = found else { std.test.fail_msg("${s.file}: no map, best $strength"); continue }
+                assert !f.photo
+                std.test.assert_eq("${s.file}: map", data.maps[f.map].name, s.map)
+                assert strength > 0.7
+                let worst = (f.square.x - s.square.x).abs().max((f.square.y - s.square.y).abs()).max((f.square.right() - s.square.right()).abs()).max((f.square.bottom() - s.square.bottom()).abs())
+                std.test.assert_msg(worst < 2.0, "${s.file}: the map is $worst pixels off")
+                std.test.assert_eq("${s.file}: rings", listed(f.rings), s.rings)
+                check_rings(s.file, data.maps[f.map], f.rings, s.at)
+            }
+        }
+    }
+}
+
+test "real screenshots are read" { provide { std.sys.Host } { check_screens(.Screen, true)? } }
+test "real screenshots with rings closing and zoomed in are read" { provide { std.sys.Host } { check_screens(.Screen, false)? } }
+test "a screenshot is told from a photo" { provide { std.sys.Host } { check_screens(.Either, true)? } }
+test "a zoomed screenshot is told from a photo" { provide { std.sys.Host } { check_screens(.Either, false)? } }
+
+test "photos of a screen are read, and frames of a running camera at a glance" {
+    provide { std.sys.Host } {
+        let data = rp.kit.shipped()?
+        let d = detector(data)?
+        let photos = std.json.Value.parse(rp.kit.read("tests/fixtures/photos/photos.json")?)?
+        assert photos.len() >= 11
+        for i in 0..photos.len() {
+            let .Some(p) = photos.at_view(i) else { continue }
+            let file = rp.kit.word(p, "file")
+            let map = rp.kit.word(p, "map")
+            let (picture, usable) = rp.tools.open_picture("$FIXTURES/photos/$file")?
+            let rings: Vec<Want> = []
+            let names = ""
+            if p.get_view("rings") is .Some(list) {
+                for r in 0..list.len() {
+                    if list.at_view(r) is .Some(one) {
+                        let n = rp.kit.num(one, "n").to_i64()
+                        rings.push(Want { n, u: rp.kit.num(one, "u"), v: rp.kit.num(one, "v") })
+                        names = "$names${rp.kit.word(one, "kind")} $n; "
+                    }
+                }
+            }
+            for glance in [false, true] {
+                let shrink = if glance { (1280.0 / std.num.max(picture.w, picture.h).to_f64()).min(1.0) } else { 1.0 }
+                let frame = picture.shrunk(rp.vision.small_size(picture.w, shrink), rp.vision.small_size(picture.h, shrink))
+                let (found, strength) = d.read(frame, usable, if glance { .Glance } else { .Photo }, .None)
+                let what = if glance { "$file at a glance" } else { file.clone() }
+                if map == "" { std.test.assert_msg(found is .None, "$what: found a map, strength $strength"); continue }
+                let .Some(f) = found else { std.test.fail_msg("$what: no map, best $strength"); continue }
+                assert f.photo
+                std.test.assert_eq("$what: map", data.maps[f.map].name, map)
+                assert strength >= 0.4
+                std.test.assert_eq("$what: rings", listed(f.rings), names)
+                check_rings(what, data.maps[f.map], f.rings, rings)
+                if p.get_view("corners") is .Some(corners) {
+                    for c in 0..4u64 {
+                        if corners.at_view(c) is .Some(at) {
+                            let x = (if at.at_view(0) is .Some(v) { v.as_f64() ?? 0.0 } else { 0.0 }) * shrink
+                            let y = (if at.at_view(1) is .Some(v) { v.as_f64() ?? 0.0 } else { 0.0 }) * shrink
+                            let off = (f.corners[c].x - x).hypot(f.corners[c].y - y)
+                            std.test.assert_msg(off < 0.03 * f.square.w, "$what: corner $c is $off pixels off")
+                        }
+                    }
+                }
+                if file.ends_with("on-the-ring.jpg") { assert f.hidden > 0.08 }
+            }
+        }
+    }
+}
+
+/// The picture turned a quarter to the right.
+priv fn turned(p: rp.vision.Picture) -> rp.vision.Picture {
+    let px = Vec.zeroed_u8(p.w * p.h * 3)
+    for y in 0..p.h {
+        for x in 0..p.w { for c in 0..3u64 { px[(x * p.h + p.h - 1 - y) * 3 + c] = p.px[(y * p.w + x) * 3 + c] } }
+    }
+    rp.vision.Picture { w: p.h, h: p.w, px }
+}
+
+test "a photo lying on its side is read" {
+    provide { std.sys.Host } {
+        let data = rp.kit.shipped()?
+        let d = detector(data)?
+        let (photo, usable) = rp.tools.open_picture("$FIXTURES/photos/from-the-side.jpg")?
+        let p = turned(photo)
+        for way in ["to the right", "upside down", "to the left"] {
+            let (found, _) = d.read(p, usable, .Photo, .None)
+            let .Some(f) = found else { std.test.fail_msg("$way: no map"); continue }
+            std.test.assert_eq(way, listed(f.rings), "next 1; revealed 2; ")
+            check_rings(way, data.maps[f.map], f.rings, [Want { n: 1, u: 0.5251, v: 0.3547 }, Want { n: 2, u: 0.5811, v: 0.2091 }])
+            p = turned(p)
+        }
+    }
+}
+
+test "a map behind a window is found by what shows, and no ring is made up" {
+    provide { std.sys.Host } {
+        let data = rp.kit.shipped()?
+        let d = detector(data)?
+        let (picture, _) = rp.tools.open_picture("$FIXTURES/screens/storm-point-1-scanned.webp")?
+        // the window lies over the lower left of the map, and over a part of Ring 1
+        let usable = rp.vision.Plane.filled(picture.w, picture.h, 1.0)
+        for y in 380..picture.h { for x in 0..700u64 { usable.px[y * picture.w + x] = 0.0; for c in 0..3u64 { picture.px[(y * picture.w + x) * 3 + c] = 0 } } }
+        let (found, _) = d.read(picture, usable, .Screen, .None)
+        let .Some(f) = found else { std.test.fail_msg("no map"); return }
+        std.test.assert_eq("map", data.maps[f.map].name, "STORM POINT")
+        std.test.assert_msg(f.hidden > 0.1 && f.hidden < 0.3, "hidden ${f.hidden}")
+        std.test.assert_eq("rings", listed(f.rings), "next 1; revealed 2; ")
+        // and nothing at all is known of a picture that is all hidden
+        let (none, _) = d.read(picture, rp.vision.Plane.zero(picture.w, picture.h), .Screen, .None)
+        assert none is .None
+    }
+}
+
+test "a named map is the only one compared, and one without a picture is never the answer" {
+    provide { std.sys.Host } {
+        let data = rp.kit.shipped()?
+        let d = detector(data)?
+        let (picture, usable) = rp.tools.open_picture("$FIXTURES/screens/worlds-edge.webp")?
+        let (right, _) = d.read(picture, usable, .Screen, .Some(4))
+        assert right is .Some(_)
+        let (wrong, _) = d.read(picture, usable, .Screen, .Some(3))
+        assert wrong is .None
+        let nothing = rp.vision.Detector.new([rp.vision.Reference { pictures: [], ring_radii: [] }])
+        let (none, _) = nothing.read(picture, usable, .Either, .None)
+        assert none is .None
+    }
+}
+
+test "pictures without a map give no map, whatever their size" {
+    provide { std.sys.Host } {
+        let d = detector(rp.kit.shipped()?)?
+        let dice = rp.vision.Dice.new(3)
+        let sizes: Vec<(u64, u64)> = [(640, 400), (12, 9), (900, 1), (1, 1), (0, 0)]
+        for (w, h) in sizes {
+            let noise = rp.vision.Picture { w, h, px: Vec.from_fn<u8>(w * h * 3, { _ => (dice.throw() >> 24).to_u8() }) }
+            let flat = rp.vision.Picture { w, h, px: Vec.zeroed_u8(w * h * 3) }
+            for how in [rp.vision.Look.Screen, rp.vision.Look.Photo, rp.vision.Look.Either] {
+                let (a, _) = d.read(noise, rp.vision.Plane.zero(0, 0), how, .None)
+                let (b, _) = d.read(flat, rp.vision.Plane.zero(0, 0), how, .None)
+                assert a is .None && b is .None
+            }
+        }
+    }
+}
+
+test "the dice fall as the standard says" {
+    let dice = rp.vision.Dice.new(5489)
+    for _ in 0..9999 { let _ = dice.throw() }
+    std.test.assert_eq("the 10000th throw", dice.throw(), 4123659995u32)
+}
+
+test "the value at a place in order is the one sorting gives" {
+    let dice = rp.vision.Dice.new(1)
+    for n in 1..60u64 {
+        let xs = Vec.from_fn<f32>(n, { _ => (dice.throw() % 20).to_f32() })
+        let sorted = xs.clone()
+        std.slice.sort_f32(mut sorted.view_of_mut())
+        for k in 0..n {
+            let ys = xs.clone()
+            std.test.assert_eq("place $k of $n", rp.vision.nth(mut ys, k), sorted[k])
+        }
+    }
+}
+
+test "a smaller picture keeps its brightness, and blurring an even plane changes nothing" {
+    let p = rp.vision.Picture { w: 7, h: 5, px: Vec.from_fn<u8>(105, { i => if i % 2 == 0 { 10 } else { 30 } }) }
+    std.test.assert_eq("the same size", p.shrunk(7, 5).px, p.px)
+    let one = p.shrunk(1, 1)
+    assert one.px[0] >= 19 && one.px[0] <= 21
+    let even = rp.vision.Plane.filled(9, 3, 4.0)
+    for v in even.blurred(3.0, .Mirrored).px { assert (v - 4.0).abs() < 0.0001 }
+    for v in even.enlarged(20, 9).px { assert (v - 4.0).abs() < 0.0001 }
+}

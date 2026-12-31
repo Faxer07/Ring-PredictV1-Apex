@@ -1,0 +1,143 @@
+//! The small pieces of arithmetic the map reader is made of.
+namespace rp.vision
+
+/// A rectangle, in pixels of a picture or in shares of a map.
+@derive(Copy)
+pub struct Rect { x: f64, y: f64, w: f64, h: f64 }
+
+pub fn Rect.right(r: Rect) -> f64 { r.x + r.w }
+pub fn Rect.bottom(r: Rect) -> f64 { r.y + r.h }
+
+/// A rectangle of whole pixels.
+@derive(Copy, Eq)
+pub struct Box { x: i64, y: i64, w: i64, h: i64 }
+
+/// The part of the box that lies inside of a picture of this size; empty when none does.
+pub fn Box.within(b: Box, w: i64, h: i64) -> Box {
+    let x = std.num.max(b.x, 0)
+    let y = std.num.max(b.y, 0)
+    let right = std.num.min(b.x + b.w, w)
+    let bottom = std.num.min(b.y + b.h, h)
+    if right <= x || bottom <= y { return Box { x: 0, y: 0, w: 0, h: 0 } }
+    Box { x, y, w: right - x, h: bottom - y }
+}
+
+/// How a flat map is seen from somewhere in front of it: three rows of three numbers.
+@derive(Eq)
+pub struct View { m: [f64; 9] }
+
+pub fn View.times(a: View, b: View) -> View {
+    let out: [f64; 9] = [0.0; 9]
+    for r in 0..3u64 {
+        for c in 0..3u64 { out[r * 3 + c] = a.m[r * 3] * b.m[c] + a.m[r * 3 + 1] * b.m[3 + c] + a.m[r * 3 + 2] * b.m[6 + c] }
+    }
+    View { m: out }
+}
+
+/// Makes a picture wider by `kx` and higher by `ky`.
+pub fn View.scaled(kx: f64, ky: f64) -> View { View { m: [kx, 0.0, 0.0, 0.0, ky, 0.0, 0.0, 0.0, 1.0] } }
+
+/// How far a place lies in front of the camera.
+@inline
+pub fn View.ahead(v: View, x: f64, y: f64) -> f64 { v.m[6] * x + v.m[7] * y + v.m[8] }
+
+/// Where a place on the map is seen.
+@inline
+pub fn View.at(v: View, x: f64, y: f64) -> rp.Point {
+    let far = v.ahead(x, y)
+    rp.Point { x: (v.m[0] * x + v.m[1] * y + v.m[2]) / far, y: (v.m[3] * x + v.m[4] * y + v.m[5]) / far }
+}
+
+/// The dice every run throws the same way: the Mersenne Twister.
+pub struct Dice { state: Vec<u32>, next: u64 }
+
+@overflow(wrap)
+pub fn Dice.new(seed: u32) -> Dice {
+    let state = Vec.with_capacity<u32>(624)
+    state.push(seed)
+    for i in 1..624u64 {
+        let before = state[i - 1]
+        state.push((before ^ (before >> 30)) * 1812433253 + i.to_u32())
+    }
+    Dice { state, next: 624 }
+}
+
+pub fn Dice.throw(mut d: Dice) -> u32 {
+    if d.next == 624 {
+        for i in 0..624u64 {
+            let y = (d.state[i] & 0x8000_0000) | (d.state[(i + 1) % 624] & 0x7fff_ffff)
+            let mixed = d.state[(i + 397) % 624] ^ (y >> 1) ^ (if y & 1 == 1 { 0x9908_b0dfu32 } else { 0u32 })
+            d.state[i] = mixed
+        }
+        d.next = 0
+    }
+    let y = d.state[d.next]
+    d.next += 1
+    y = y ^ (y >> 11)
+    y = y ^ ((y << 7) & 0x9d2c_5680)
+    y = y ^ ((y << 15) & 0xefc6_0000)
+    y ^ (y >> 18)
+}
+
+/// Solves equations whose left side is symmetric, by Cholesky's method. `a` holds n rows of n, `b` n rows of `many`; the
+/// answers replace `b`. False when they do not settle it.
+pub fn solve(mut a: [f64], mut b: [f64], n: u64, many: u64) -> bool requires a.len == n * n && b.len == n * many {
+    for i in 0..n {
+        for j in 0..(i + 1) {
+            let sum = a[i * n + j]
+            for k in 0..j { sum -= a[i * n + k] * a[j * n + k] }
+            if i == j {
+                if !(sum > 2.3e-16) { return false }
+                a[i * n + i] = sum.sqrt()
+            } else {
+                a[i * n + j] = sum / a[j * n + j]
+            }
+        }
+    }
+    for c in 0..many {
+        for i in 0..n {
+            let sum = b[i * many + c]
+            for k in 0..i { sum -= a[i * n + k] * b[k * many + c] }
+            b[i * many + c] = sum / a[i * n + i]
+        }
+        for back in 0..n {
+            let i = n - 1 - back
+            let sum = b[i * many + c]
+            for k in (i + 1)..n { sum -= a[k * n + i] * b[k * many + c] }
+            b[i * many + c] = sum / a[i * n + i]
+        }
+    }
+    true
+}
+
+/// The value that comes at place `k` when the numbers are put in order. Moves them around.
+pub fn nth(mut xs: [f32], k: u64) -> f32 requires k < xs.len {
+    let want = k.to_i64()
+    let lo: i64 = 0
+    let hi = xs.len.to_i64() - 1
+    while lo < hi {
+        let pivot = xs[((lo + hi) / 2).to_u64()]
+        let i = lo
+        let j = hi
+        while i <= j {
+            while xs[i.to_u64()] < pivot { i += 1 }
+            while xs[j.to_u64()] > pivot { j -= 1 }
+            if i <= j {
+                let t = xs[i.to_u64()]
+                xs[i.to_u64()] = xs[j.to_u64()]
+                xs[j.to_u64()] = t
+                i += 1
+                j -= 1
+            }
+        }
+        if want <= j { hi = j } else if want >= i { lo = i } else { break }
+    }
+    xs[k]
+}
+
+/// Where between three neighboring values the top lies, from -0.5 to 0.5.
+@inline
+pub fn top_between(before: f64, top: f64, after: f64) -> f64 {
+    let bend = before - 2.0 * top + after
+    if bend.abs() < 1.0e-9 { 0.0 } else { (0.5 * (before - after) / bend).clamp(-0.5, 0.5) }
+}

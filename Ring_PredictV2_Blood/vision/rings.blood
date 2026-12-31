@@ -1,0 +1,465 @@
+//! Reads the rings off a map that has been laid flat.
+//!
+//! The game paints up to three circles over the map, and they stand for different things:
+//!   - outside the ring the storm has reached, everything is tinted red;
+//!   - the ring the storm goes to next is a pale disc, brightest at its rim;
+//!   - the ring after that one is a green disc, once a Ring Console has shown it to the squad.
+//! With the map's own picture taken away each of them is a step in one plane of what is left, and the sizes of the rings
+//! are known. So a ring is a circle of a known size across which its plane steps down evenly all the way round.
+namespace rp.vision
+
+/// A circle on the sheet, in pixels, and how a plane steps down across it from the inside to the outside.
+@derive(Copy)
+priv struct Circle {
+    x: f64 = 0.0,
+    y: f64 = 0.0,
+    r: f64 = 0.0,
+    step: f64 = 0.0,                // the step at the middle one of all the places looked at
+    score: f64 = 0.0,               // that, weighed against how uneven it is around the circle
+    shown: f64 = 0.0,               // share of the circle that could be looked at
+}
+
+/// The same step on a larger circle is less likely to be chance.
+priv fn Circle.worth(c: Circle) -> f64 { c.score * (c.r * c.shown).sqrt() }
+
+// ---- The three planes. Each is higher inside its circle than outside.
+
+priv fn pale_of(p: Vec<Plane>) -> Plane { combine(combine(p[0], p[1], { a, b => a + b }), p[2], { a, b => (a + b) / 3.0 }) }
+priv fn green_of(p: Vec<Plane>) -> Plane { combine(p[1], combine(p[0], p[2], { a, b => (a + b) / 2.0 }), { a, b => a - b }) }
+/// Clear of the storm's red.
+priv fn clear_of(p: Vec<Plane>) -> Plane { combine(combine(p[1], p[2], { a, b => (a + b) / 2.0 }), p[0], { a, b => a - b }) }
+
+// ---- Circles of a known size
+
+/// The places at which circles of one size are judged: a little inside and a little outside, all the way round.
+priv struct Probe { r: f64, at: Vec<f64> }
+
+priv fn Probe.new(r: f64, most: i64) -> Probe {
+    let rays = std.num.clamp(whole(std.f64.PI * r), 48, most).to_u64()
+    let in: [f64; 3] = [(0.04 * r).max(2.0), (0.08 * r).max(3.5), (0.13 * r).max(5.0)]
+    let out: [f64; 3] = [(0.03 * r).max(2.0), (0.055 * r).max(3.5), (0.08 * r).max(5.0)]
+    let at = Vec.with_capacity<f64>(rays * 12)
+    for i in 0..rays {
+        let (sin, cos) = (std.f64.TAU * i.to_f64() / rays.to_f64()).sin_cos()
+        for k in 0..3u64 { let far = r - in[k].min(12.0); at.push(cos * far); at.push(sin * far) }
+        for k in 0..3u64 { let far = r + out[k].min(9.0); at.push(cos * far); at.push(sin * far) }
+    }
+    Probe { r, at }
+}
+
+priv fn Probe.judge(p: Probe, plane: Plane, x: f64, y: f64) -> Circle {
+    let c = Circle { x, y, r: p.r }
+    let steps: [f32; 240] = [0.0; 240]
+    let count: u64 = 0
+    let at: [f64] = p.at.view_of()
+    let px: [f32] = plane.px.view_of()
+    let rays = at.len / 12
+    let i: u64 = 0
+    while i < at.len {
+        let step: f32 = 0.0
+        let k: u64 = 0
+        while k < 12 {
+            // one more than the pixel, so that what lies beyond the left edge is 0
+            let a = (x + at[i + k] + 1.0).round_ties_even()
+            let b = (y + at[i + k + 1] + 1.0).round_ties_even()
+            if a < 1.0 || b < 1.0 || a > S || b > S { step = std.f32.NAN; break }
+            let v = px[(b.to_u64() - 1) * SIDE + a.to_u64() - 1]
+            step = if k < 6 { step + v } else { step - v }
+            k += 2
+        }
+        if !step.is_nan() { steps[count] = step / 3.0; count += 1 }
+        i += 12
+    }
+    c.shown = count.to_f64() / rays.to_f64()
+    if c.shown < 0.2 || count < 14 { return c }
+    let step = nth(mut steps[0..count], count / 2)
+    c.step = step.to_f64()
+    if c.step <= 0.0 { return c }
+    let along: u64 = 0                      // where the step is there at all
+    for k in 0..count {
+        if steps[k].to_f64() > 0.4 * c.step { along += 1 }
+        steps[k] = (steps[k] - step).abs()
+    }
+    let uneven = nth(mut steps[0..count], count / 2).to_f64()
+    c.score = along.to_f64() / count.to_f64() * c.step / (uneven + 2.0) * c.shown.sqrt()
+    c
+}
+
+/// The value between the pixels; not a number beyond the edge.
+@inline
+priv fn between(plane: Plane, x: f64, y: f64) -> f32 {
+    if !(x >= 0.0) || !(y >= 0.0) || x >= S - 1.0 || y >= S - 1.0 { return std.f32.NAN }
+    let a = x.to_u64()
+    let b = y.to_u64()
+    let s = x - a.to_f64()
+    let t = y - b.to_f64()
+    let i = b * SIDE + a
+    let px: [f32] = plane.px.view_of()
+    ((px[i].to_f64() * (1.0 - s) + px[i + 1].to_f64() * s) * (1.0 - t) + (px[i + SIDE].to_f64() * (1.0 - s) + px[i + SIDE + 1].to_f64() * s) * t).to_f32()
+}
+
+@derive(Copy)
+priv struct Edge { cos: f64, sin: f64, off: f64, step: f64 }
+
+/// How far the plane falls at place `k` of a line across the edge.
+@inline
+priv fn fall(v: [f64], k: u64) -> f64 { (v[k - 3] + v[k - 2] + v[k - 1] - v[k + 1] - v[k + 2] - v[k + 3]) / 3.0 }
+
+/// Moves a circle onto its edge: the places, one on each ray from its middle, where the plane falls fastest. The size
+/// stays as it is unless `any_size`.
+priv fn on_edge(plane: Plane, from: Circle, any_size: bool) -> Circle {
+    let c = from
+    let edges = Vec.with_capacity<Edge>(360)
+    for turn in 0..6u64 {
+        let reach: u64 = if turn < 2 { 9 } else if turn < 4 { 6 } else { 4 }
+        let far = reach.to_f64()
+        let rays = std.num.clamp(whole(2.0 * c.r), 60, 360).to_u64()
+        edges.clear()
+        let v = Vec.filled<f64>(2 * reach + 7, 0.0)
+        for i in 0..rays {
+            let (sin, cos) = (std.f64.TAU * i.to_f64() / rays.to_f64()).sin_cos()
+            let known = true
+            for k in 0..v.len() {
+                let at = c.r + k.to_f64() - far - 3.0
+                let here = between(plane, c.x + at * cos, c.y + at * sin)
+                if here.is_nan() { known = false; break }
+                v[k] = here.to_f64()
+            }
+            if !known { continue }
+            let best: u64 = 3
+            for k in 4..(v.len() - 3) { if fall(v, k) > fall(v, best) { best = k } }
+            let step = fall(v, best)
+            if step < 4.0 { continue }
+            let off = best.to_f64() - far - 3.0
+            if best > 3 && best + 4 < v.len() { off += top_between(fall(v, best - 1), step, fall(v, best + 1)) }
+            edges.push(Edge { cos, sin, off, step })
+        }
+        if edges.len() < 12 { break }
+        // a shift of the middle and a change of the radius that bring the circle to these places; places that stay far
+        // off (a name, a coast, another circle) lose their say
+        let move_by: [f64; 3] = [0.0; 3]
+        for round in 0..8u64 {
+            let a: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, if any_size { 1.0 } else { 1.0e9 }]
+            let b: [f64; 3] = [0.0; 3]
+            for e in edges {
+                let f: [f64; 3] = [e.cos, e.sin, 1.0]
+                let left = e.off - (move_by[0] * e.cos + move_by[1] * e.sin + move_by[2])
+                let t = left / 2.5
+                let w = (if round == 0 { 1.0 / (1.0 + left.abs()) } else if t.abs() < 1.0 { (1.0 - t * t) * (1.0 - t * t) } else { 0.0 }) * e.step.min(30.0)
+                for p in 0..3u64 {
+                    b[p] += w * f[p] * e.off
+                    for q in 0..3u64 { a[p * 3 + q] += w * f[p] * f[q] }
+                }
+            }
+            let _ = solve(mut a, mut b, 3, 1)
+            move_by = b
+        }
+        c.x += move_by[0].clamp(-far, far)
+        c.y += move_by[1].clamp(-far, far)
+        c.r += move_by[2].clamp(-far, far)
+        if turn >= 3 && (move_by[0] * move_by[0] + move_by[1] * move_by[1] + move_by[2] * move_by[2]).sqrt() < 0.02 { break }
+    }
+    Probe.new(c.r, 240).judge(plane, c.x, c.y)
+}
+
+/// About 1 for a painted edge, far less where a plane only slopes, as light on a screen does.
+const SHARP: f64 = 0.55
+
+/// How much of a circle's step falls within a few pixels.
+priv fn edge_of(plane: Plane, c: Circle) -> f64 {
+    if c.step <= 0.0 { return 0.0 }
+    let steps: Vec<f32> = []
+    let rays = std.num.clamp(whole(std.f64.PI * c.r), 48, 240).to_u64()
+    for i in 0..rays {
+        let (sin, cos) = (std.f64.TAU * i.to_f64() / rays.to_f64()).sin_cos()
+        let step = between(plane, c.x + (c.r - 3.5) * cos, c.y + (c.r - 3.5) * sin) - between(plane, c.x + (c.r + 3.5) * cos, c.y + (c.r + 3.5) * sin)
+        if !step.is_nan() { steps.push(step) }
+    }
+    let count = steps.len()
+    if count < 14 { return 0.0 }
+    nth(mut steps, count / 2).to_f64() / c.step
+}
+
+/// Where the middle of a circle may be.
+@derive(Copy)
+priv struct Area { x: f64 = 0.0, y: f64 = 0.0, within: f64 = 1.0e9 }
+
+@inline
+priv fn Area.allows(a: Area, x: f64, y: f64) -> bool {
+    x >= 0.0 && y >= 0.0 && x <= S && y <= S && ((x - a.x) * (x - a.x) + (y - a.y) * (y - a.y)).sqrt() <= a.within
+}
+
+priv fn best_first(mut circles: Vec<Circle>) {
+    circles.sort_by { a, b => if a.score > b.score { .Less } else if a.score < b.score { .Greater } else { .Equal } }
+}
+
+/// The best circles of radius `r` with their middle on the map and in `area`.
+priv fn circles_of(plane: Plane, r: f64, area: Area, most: u64) -> Vec<Circle> {
+    let rough = Probe.new(r, 72)
+    let fine = Probe.new(r, 240)
+    let seen: Vec<Circle> = []
+    let apart = (0.06 * r).clamp(2.5, 5.0)
+    let y: f64 = 0.0
+    while y <= S {
+        let x: f64 = 0.0
+        while x <= S {
+            if area.allows(x, y) {
+                let c = rough.judge(plane, x, y)
+                if c.score > 0.35 && c.step > 2.0 { seen.push(c) }
+            }
+            x += apart
+        }
+        y += apart
+    }
+    best_first(mut seen)
+    let best: Vec<Circle> = []
+    let space = (0.2 * r).max(10.0)
+    for c in seen {
+        if best.len() == most { break }
+        let near = false
+        for b in best { if (c.x - b.x).hypot(c.y - b.y) < space { near = true } }
+        if !near { best.push(c) }
+    }
+    let steps: [f64; 4] = [3.0, 1.5, 0.7, 0.35]
+    for n in 0..best.len() {
+        let c = fine.judge(plane, best[n].x, best[n].y)
+        for s in 0..4u64 {
+            let moved = true
+            while moved {
+                moved = false
+                let from = c
+                for k in 0..9i64 {
+                    let tx = from.x + (k % 3 - 1).to_f64() * steps[s]
+                    let ty = from.y + (k / 3 - 1).to_f64() * steps[s]
+                    if !area.allows(tx, ty) { continue }
+                    let to = fine.judge(plane, tx, ty)
+                    if to.score > c.score + 1.0e-6 { c = to; moved = true }
+                }
+            }
+        }
+        best[n] = on_edge(plane, c, false)
+    }
+    best_first(mut best)
+    best
+}
+
+priv fn touches(covered: Plane, c: Circle) -> bool {
+    for y in 0..SIDE {
+        for x in 0..SIDE { if covered.at(x, y) != 0.0 && (x.to_f64() - c.x).hypot(y.to_f64() - c.y) <= c.r + 0.5 { return true } }
+    }
+    false
+}
+
+// ---- The storm
+
+@derive(Copy)
+priv struct Patch { x: f64, y: f64, clear: f64 }
+
+@derive(Copy)
+priv struct Parting { circle: Circle, parted: f64 }
+
+/// Tries every radius around one middle: how well does the circle part the patches into a clear inside and a red outside?
+priv fn part_around(patches: Vec<Patch>, all: f64, x: f64, y: f64, mut best: Parting) {
+    let count: [f64; 341] = [0.0; 341]
+    let sum: [f64; 341] = [0.0; 341]
+    for p in patches {
+        let dx = p.x - x
+        let dy = p.y - y
+        let k = std.num.min(((dx * dx + dy * dy).sqrt() / 3.0).to_u64(), 340)
+        count[k] += 1.0
+        sum[k] += p.clear
+    }
+    let inside: f64 = 0.0
+    let clear: f64 = 0.0
+    for k in 0..340u64 {
+        inside += count[k]
+        clear += sum[k]
+        let outside = patches.len().to_f64() - inside
+        if inside < 3.0 || outside < 12.0 { continue }
+        let gap = clear / inside - (all - clear) / outside
+        let parted = inside * outside * gap * gap
+        if gap > 0.0 && parted > best.parted { best = Parting { circle: Circle { x, y, r: ((k + 1) * 3).to_f64() }, parted } }
+    }
+}
+
+/// The circle the storm starts at, of whatever size it has at this moment: the one that parts the map best into a red
+/// outside and a clear inside. None when there is no storm on the sheet.
+priv fn storm_circle(clear: Plane) -> Option<Circle> {
+    // the plane in patches of 8 by 8 pixels: the storm lies over areas, a red roof does not
+    let patches: Vec<Patch> = []
+    let all: f64 = 0.0
+    for j in 0..64u64 {
+        for i in 0..64u64 {
+            let sum: f64 = 0.0
+            let count: u64 = 0
+            for y in (j * 8)..(j * 8 + 8) {
+                for x in (i * 8)..(i * 8 + 8) {
+                    let v = clear.at(x, y)
+                    if !v.is_nan() { sum += v.to_f64().clamp(-120.0, 40.0); count += 1 }
+                }
+            }
+            if count >= 32 { patches.push(Patch { x: (i * 8 + 4).to_f64(), y: (j * 8 + 4).to_f64(), clear: sum / count.to_f64() }); all += sum / count.to_f64() }
+        }
+    }
+    if patches.len() < 200 { return .None }
+    let best = Parting { circle: Circle {}, parted: 0.0 }
+    for y in 0..33u64 { for x in 0..33u64 { part_around(patches, all, (x * 16).to_f64(), (y * 16).to_f64(), mut best) } }
+    if best.parted <= 0.0 { return .None }
+    let steps: [f64; 3] = [8.0, 4.0, 2.0]
+    for s in 0..3u64 {
+        let from = best.circle
+        for k in 0..9i64 { part_around(patches, all, from.x + (k % 3 - 1).to_f64() * steps[s], from.y + (k / 3 - 1).to_f64() * steps[s], mut best) }
+    }
+
+    // Is it a storm? The outside has to be red, not only less clear than one pale place; both sides even, and a clear
+    // step between them.
+    let c = best.circle
+    let in: f64 = 0.0
+    let out: f64 = 0.0
+    let inside: f64 = 0.0
+    for p in patches { if (p.x - c.x).hypot(p.y - c.y) <= c.r { in += p.clear; inside += 1.0 } else { out += p.clear } }
+    let outside = patches.len().to_f64() - inside
+    in /= inside
+    out /= outside
+    let right: f64 = 0.0
+    let right_in: f64 = 0.0
+    for p in patches {
+        let is_clear = p.clear > (in + out) / 2.0
+        if (p.x - c.x).hypot(p.y - c.y) <= c.r { if is_clear { right_in += 1.0 } } else if !is_clear { right += 1.0 }
+    }
+    if out > -14.0 || in - out < 14.0 || right_in < 0.85 * inside || right < 0.85 * outside { return .None }
+    .Some(on_edge(clear, c, true))
+}
+
+/// The paint without the storm's. On its side of the circle the storm lets less of the map show through, so the map is
+/// matched there by itself, and it lies evenly over it: that is taken off, so that no step is left at its edge.
+priv fn without_storm(paint: Paint, sheet: Sheet, drawing: Drawing, storm: Circle) -> Vec<Plane> {
+    let share = Plane.zero(SIDE, SIDE)      // how much of the storm there is: its edge is 3 pixels soft
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let far = (x.to_f64() - storm.x).hypot(y.to_f64() - storm.y) - storm.r
+            share.px[y * SIDE + x] = (far / 3.0 + 0.5).clamp(0.0, 1.0).to_f32()
+        }
+    }
+    let clear = paint.over(sheet, drawing, combine(share, share, { s, _ => if s == 0.0 { 1.0f32 } else { 0.0f32 } }))
+    let red = paint.over(sheet, drawing, combine(share, share, { s, _ => if s == 1.0 { 1.0f32 } else { 0.0f32 } }))
+    let edge = Probe.new(storm.r, 240)
+    let out: Vec<Plane> = []
+    for c in 0..3u64 {
+        let mixed = combine(combine(clear[c], share, { v, s => v * (1.0 - s) }), combine(red[c], share, { v, s => v * s }), { a, b => a + b })
+        let step = edge.judge(mixed, storm.x, storm.y).step.to_f32()
+        out.push(combine(mixed, share, { v, s => v + step * s }))
+    }
+    out
+}
+
+/// The paint without what changes slowly over the sheet: light that lies on the screen in a photo.
+priv fn without_light(paint: Vec<Plane>) -> Vec<Plane> {
+    let part = SIDE / 4                     // measured on a smaller copy: it is smooth anyway
+    let known = combine(paint[0], paint[0], { v, _ => if v.is_nan() { 0.0f32 } else { 1.0f32 } })
+    let share = known.shrunk(part, part).blurred(6.25, .Repeated)
+    let out: Vec<Plane> = []
+    for p in paint {
+        let clean = combine(p, known, { v, k => if k == 0.0 { 0.0f32 } else { v } })
+        let slow = combine(clean.shrunk(part, part).blurred(6.25, .Repeated), share, { v, s => v / s.max(0.001) }).enlarged(SIDE, SIDE)
+        out.push(combine(p, slow, { v, s => v - s }))           // what is not known stays not known
+    }
+    out
+}
+
+// ---- All of them together
+
+@derive(Copy)
+priv struct Found { circle: Circle, n: u64, size: u64 }
+
+/// The rings on the sheet, smallest number first: the last one is the newest. `sizes`: the radii of Rings 1 to 5 on this
+/// map as shares of its width, today's first and then older ones. A closed ring with a part that is hidden is only given
+/// together with a ring inside it: by itself it may be an older ring than the one behind the hole.
+pub fn read_rings(sheet: Sheet, drawing: Drawing, sizes: Vec<[f64; 5]>) -> Vec<rp.DetectedRing> {
+    let rings: Vec<rp.DetectedRing> = []
+    if sizes.len() == 0 { return rings }
+    let fine = Paint.new(sheet, drawing)
+    let paint = fine.over(sheet, drawing, Plane.filled(SIDE, SIDE, 1.0))
+    let found_storm = storm_circle(clear_of(paint))
+    let storm = if found_storm is .Some(s) { s } else { Circle {} }
+    if storm.r > 0.0 { paint = without_storm(fine, sheet, drawing, storm) }
+    if sheet.photo { paint = without_light(paint) }
+    let pale = pale_of(paint)
+    let whole_map = sheet.shown.w > 0.93
+
+    // The pale ring. The storm is at the ring before it, or on its way from there.
+    let next: Option<Found> = .None
+    let worth: f64 = 0.0
+    for s in 0..sizes.len() {
+        for n in 1..5u64 {
+            let r = sizes[s][n - 1] * S
+            let area = Area {}
+            if storm.r > 0.0 {
+                let loose = 0.03 + 0.2 * (0.8 - storm.shown).max(0.0)           // how far off the storm's radius may be
+                if storm.r < r * (1.0 - loose) { continue }
+                if n > 1 && storm.r > sizes[s][n - 2] * S * (1.0 + loose) + 5.0 { continue }
+                if storm.r < 0.6 * S { area = Area { x: storm.x, y: storm.y, within: (1.1 * (storm.r - r) + 6.0).max(6.0) } }
+            } else if whole_map && n > 1 { continue }                           // without a storm on the map there is only Ring 1
+            for c in circles_of(pale, r, area, 4) {
+                if c.score < 1.0 || c.step < 5.0 { continue }
+                if storm.r <= 0.0 && n > 1 && c.shown < 0.7 { continue }        // an arc alone may belong to a ring of another size
+                let least: f64 = 1.0e9
+                let most: f64 = 0.0                                             // pale, not colored: it shows in all three colors
+                let probe = Probe.new(r, 240)
+                for p in paint { let step = probe.judge(p, c.x, c.y).step; least = least.min(step); most = most.max(step) }
+                if least < 0.35 * most { continue }
+                if sheet.photo && edge_of(pale, c) < SHARP { continue }
+                if c.worth() > worth { worth = c.worth(); next = .Some(Found { circle: c, n, size: s }) }
+            }
+        }
+    }
+
+    // The storm stands still at a ring, or is between two
+    let closed: Option<Found> = .None
+    let off: f64 = 1.0e9
+    if storm.r > 0.0 {
+        for s in 0..sizes.len() {
+            for n in 1..5u64 {
+                if next is .Some(f) { if s != f.size || n + 1 != f.n && n != f.n { continue } }
+                let share = storm.r / (sizes[s][n - 1] * S)
+                if share < 0.985 || share > 1.045 { continue }
+                if (share - 1.01).abs() < off { off = (share - 1.01).abs(); closed = .Some(Found { circle: storm, n, size: s }) }
+            }
+        }
+    }
+    if closed is .Some(f) { rings.push(as_ring(.Closed, f, sizes)) }
+    if next is .Some(f) {
+        let same = if closed is .Some(c) { c.n == f.n } else { false }
+        if !same { rings.push(as_ring(.Next, f, sizes)) }
+    }
+
+    // The green ring lies inside the newest of the others. Before Ring 1 is shown it can be the only one: then it is Ring 2.
+    let newest = if next is .Some(_) { next } else { closed }
+    let look = if newest is .Some(f) { f.n < 4 } else { whole_map && storm.r <= 0.0 }
+    if look {
+        let green = green_of(paint)
+        let n = if newest is .Some(f) { f.n + 1 } else { 2u64 }
+        let revealed: Option<Found> = .None
+        let score: f64 = 0.0
+        for s in 0..sizes.len() {
+            let area = Area {}
+            if newest is .Some(f) {
+                if s != f.size { continue }
+                area = Area { x: f.circle.x, y: f.circle.y, within: 1.06 * (sizes[s][f.n - 1] - sizes[s][f.n]) * S + 3.0 }
+            }
+            for c in circles_of(green, sizes[s][n - 1] * S, area, 3) {
+                if c.score < 1.0 || c.step < 4.0 || c.score <= score { continue }
+                if sheet.photo && edge_of(green, c) < SHARP { continue }
+                score = c.score
+                revealed = .Some(Found { circle: c, n, size: s })
+            }
+        }
+        if revealed is .Some(f) { rings.push(as_ring(.Revealed, f, sizes)) }
+    }
+    if rings.len() == 1 && closed is .Some(f) { if touches(sheet.covered, f.circle) { rings.clear() } }
+    rings
+}
+
+priv fn as_ring(kind: rp.RingKind, f: Found, sizes: Vec<[f64; 5]>) -> rp.DetectedRing {
+    rp.DetectedRing { kind, n: f.n.to_i64(), u: (f.circle.x + 0.5) / S, v: (f.circle.y + 0.5) / S, r: sizes[f.size][f.n - 1], score: f.circle.score }
+}

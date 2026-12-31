@@ -1,0 +1,156 @@
+//! Finds the in-game map on a screenshot, or on a photo of the screen, and reads the rings off it. Pixels are all it
+//! looks at.
+//!
+//!   1. finder: which map is it, and where does it lie? Width and height apart, so a stretched game is no trouble.
+//!   2. sheet: the map is cut out, laid flat and compared with the map's own picture in every detail.
+//!   3. rings: what the game has painted over the map is parted into the storm and the rings.
+namespace rp.vision
+
+/// One map the detector can recognize.
+pub struct Reference {
+    pictures: Vec<Picture>,         // the map as the game draws it, SIDE by SIDE; more than one when it was redrawn
+    ring_radii: Vec<[f64; 5]>,      // Rings 1 to 5 as shares of the picture's width: today's sizes, then older ones
+}
+
+pub struct Detection {
+    map: u64,
+    strength: f64,                  // how much of the detail agrees with the map's own picture, 0 to 1
+    square: Rect,                   // where the whole map lies, in pixels of the picture that was read
+    panel: Box,                     // the part of the picture that shows the map
+    hidden: f64,                    // share of the panel of which nothing is known
+    rings: Vec<rp.DetectedRing>,    // smallest number first; the last one is the newest ring
+    flat: Picture,                  // the part of the map that shows, laid flat
+    shown: Rect,                    // which part of the map that is, 0 to 1 across the map
+    corners: [rp.Point; 4],         // of the whole map in the picture: top left, top right, bottom right, bottom left
+    photo: bool,                    // read as a photo of a screen
+}
+
+/// A weaker match is "no map".
+pub const ACCEPT: f64 = 0.17
+/// The game's map panel is never smaller than this share of the picture's shorter side: a third of it for a small window
+/// on a big screen. What is smaller is a picture of a map on a web page, or a detail that happens to look alike.
+const SMALLEST_PANEL: f64 = 0.2
+
+/// What the caller asks to be read.
+@derive(Copy, Eq)
+pub enum Look {
+    /// The screen itself: the map lies straight.
+    Screen,
+    /// A photo of a screen.
+    Photo,
+    /// One frame of the running camera: quicker, and it may miss a hard one.
+    Glance,
+    /// A picture from the library: a screenshot or a photo.
+    Either,
+}
+
+pub struct Detector { finder: Finder, sizes: Vec<Vec<[f64; 5]>>, drawings: Vec<Vec<Drawing>> }
+
+/// The pictures each map is told by, today's first.
+pub fn match_files(m: rp.MapInfo) -> Vec<str> {
+    let files: Vec<str> = []
+    if m.match_image != "" { files.push(m.match_image.clone()) }
+    for f in m.other_match_images { files.push(f.clone()) }
+    files
+}
+
+/// The shares of the map's width its rings have.
+pub fn ring_shares(m: rp.MapInfo) -> Vec<[f64; 5]> {
+    let out: Vec<[f64; 5]> = []
+    if m.size_meters <= 0.0 { return out }
+    out.push(shares_of(m.ring_radii, m.size_meters))
+    for r in m.other_ring_radii { out.push(shares_of(r, m.size_meters)) }
+    out
+}
+
+priv fn shares_of(r: [f64; 5], size: f64) -> [f64; 5] { [r[0] / size, r[1] / size, r[2] / size, r[3] / size, r[4] / size] }
+
+/// The picture at the size maps are compared at.
+pub fn as_reference(p: Picture) -> Picture {
+    if p.w >= SIDE && p.h >= SIDE { return p.shrunk(SIDE, SIDE) }
+    let out = Picture { w: SIDE, h: SIDE, px: Vec.zeroed_u8(SIDE * SIDE * 3) }
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            put(mut out, y * SIDE + x, p.look((x.to_f64() + 0.5) * p.w.to_f64() / S - 0.5, (y.to_f64() + 0.5) * p.h.to_f64() / S - 0.5))
+        }
+    }
+    out
+}
+
+pub fn Detector.new(maps: Vec<Reference>) -> Detector {
+    let drawings: Vec<Vec<Drawing>> = []
+    let sizes: Vec<Vec<[f64; 5]>> = []
+    let pictures: Vec<Vec<Picture>> = []
+    for m in maps {
+        drawings.push(m.pictures.map({ p => Drawing.new(p) }))
+        sizes.push(m.ring_radii.clone())
+        pictures.push(m.pictures.clone())
+    }
+    Detector { finder: Finder.new(pictures), sizes, drawings }
+}
+
+/// Reads a picture. `usable`: 0 where nothing is known of a screenshot; may be empty. `only`: compare it with that map
+/// alone. The second answer is how well the best map matched when none was accepted.
+pub fn Detector.read(d: Detector, picture: Picture, usable: Plane, how: Look, only: Option<u64>) -> (Option<Detection>, f64) {
+    if picture.is_empty() { return (.None, 0.0) }
+    let alone: Option<Finder> = if only is .Some(m) { .Some(d.finder.only(m)) } else { .None }
+    let finder = if alone is .Some(f) { f } else { d.finder }
+    match how {
+        .Screen => d.screen(finder, picture, usable),
+        .Photo => d.photo(finder, picture, .Whole),
+        .Glance => d.photo(finder, picture, .Glance),
+        .Either => {
+            let (photo, sure) = d.photo(finder, picture, .Whole)
+            if photo is .Some(p) { if !lies_straight(p.corners) { return (photo, sure) } }
+            // As straight as in a screenshot, or nowhere to be seen at an angle. A screenshot is read as well one way as
+            // the other; a photo is not, not even one taken from right in front.
+            let (shot, strength) = d.screen(finder, picture, usable)
+            if shot is .Some(_) && strength > sure - 0.1 { (shot, strength) } else { (photo, sure) }
+        },
+    }
+}
+
+priv fn Detector.screen(d: Detector, finder: Finder, picture: Picture, usable: Plane) -> (Option<Detection>, f64) {
+    let .Some(place) = finder.find(picture, usable) else { return (.None, 0.0) }
+    let drawing = d.drawings[place.map][place.drawing]
+    let .Some(sheet) = lay_flat(picture, usable, place.square, drawing) else { return (.None, 0.0) }
+    let s = sheet.square
+    let x0 = whole(s.x + sheet.shown.x * s.w)
+    let y0 = whole(s.y + sheet.shown.y * s.h)
+    let x1 = whole(s.x + sheet.shown.right() * s.w)
+    let y1 = whole(s.y + sheet.shown.bottom() * s.h)
+    let panel = Box { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }.within(picture.w.to_i64(), picture.h.to_i64())
+    let strength = sheet.strength
+    let shorter = std.num.min(picture.w, picture.h).to_f64()
+    if strength < ACCEPT || std.num.min(panel.w, panel.h).to_f64() < SMALLEST_PANEL * shorter { return (.None, strength) }
+    let rings = read_rings(sheet, drawing, d.sizes[place.map])
+    let corners: [rp.Point; 4] = [rp.Point { x: s.x, y: s.y }, rp.Point { x: s.right(), y: s.y }, rp.Point { x: s.right(), y: s.bottom() }, rp.Point { x: s.x, y: s.bottom() }]
+    (.Some(Detection { map: place.map, strength, square: s, panel, hidden: sheet.hidden, rings, flat: shown_part(sheet), shown: sheet.shown, corners, photo: false }), strength)
+}
+
+priv fn Detector.photo(d: Detector, finder: Finder, photo: Picture, how: PhotoLook) -> (Option<Detection>, f64) {
+    let .Some(view) = finder.find_in_photo(photo, how) else { return (.None, 0.0) }
+    let drawing = d.drawings[view.map][view.drawing]
+    let .Some(sheet) = lay_photo_flat(photo, view.onto, drawing) else { return (.None, 0.0) }
+    let strength = sheet.strength
+    if strength < ACCEPT { return (.None, strength) }
+    let s = sheet.square
+    let panel = Box { x: whole(s.x), y: whole(s.y), w: whole(s.w), h: whole(s.h) }.within(photo.w.to_i64(), photo.h.to_i64())
+    let rings = read_rings(sheet, drawing, d.sizes[view.map])
+    (.Some(Detection { map: view.map, strength, square: s, panel, hidden: sheet.hidden, rings, flat: shown_part(sheet), shown: sheet.shown, corners: view.onto.corners(), photo: true }), strength)
+}
+
+/// Is this an upright rectangle? On screenshots the corners are at most a thousandth of the map's width off, on photos
+/// taken from as straight ahead as one can by hand nearly a hundredth.
+priv fn lies_straight(c: [rp.Point; 4]) -> bool {
+    let left = (c[0].x + c[3].x) / 2.0
+    let right = (c[1].x + c[2].x) / 2.0
+    let top = (c[0].y + c[1].y) / 2.0
+    let bottom = (c[2].y + c[3].y) / 2.0
+    let off = (c[0].x - left).abs().max((c[1].x - right).abs()).max((c[0].y - top).abs()).max((c[2].y - bottom).abs())
+    off < 0.004 * (right - left).min(bottom - top)
+}
+
+priv fn shown_part(s: Sheet) -> Picture {
+    s.flat.part((s.shown.x * S).round().to_u64(), (s.shown.y * S).round().to_u64(), (s.shown.w * S).round().to_u64(), (s.shown.h * S).round().to_u64())
+}
