@@ -1,0 +1,105 @@
+//! Runs the program without a window, step by step, and writes what it shows to PNG files. For tests and for looking.
+//!
+//!     look RESOURCES DATA FOLDER STEP...
+//!
+//! Steps: size=1440x940  click=x,y  press=x,y  move=x,y  release  wheel=n  key=CTRL+Z  wait=ms  file=PICTURE  screen=PICTURE
+//! hotkey=0 (capture) or 1 (overlay)  adjust  shot=OUT.png  overlay=OUT.png  say (the status, the reading and the odds, to the output)
+namespace rp.desk.tools
+
+layer AllKeysFree(): rp.desk.Keys {
+    fn take(id: u64, modifiers: u32, code: u32) -> bool { true }
+    fn give_back(id: u64) {}
+}
+
+fn fonts(folder: str) -> Vec<Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<Vec<u8>> = []
+    for f in rp.desk.FONT_FILES { out.push(std.sys.Fs.read_os(std.path.OsPath.from_str("$folder/fonts/$f"))?) }
+    out
+}
+fn two(text: str) -> (f64, f64) {
+    let parts: Vec<str> = []
+    for p in text.replace("x", ",").split(",") { parts.push(p.clone()) }
+    if parts.len() != 2 { return (0.0, 0.0) }
+    (std.num.parse_f64(parts[0]) catch { _ => 0.0 }, std.num.parse_f64(parts[1]) catch { _ => 0.0 })
+}
+
+struct Stage { app: rp.desk.App, reader: rp.desk.Reader, w: u64, h: u64, screen: str }
+
+fn Stage.work(mut s: Stage) needs { std.sys.Fs, rp.desk.Keys } {
+    loop {
+        let asks = std.mem.replace(mut s.app.asks, [])
+        for a in asks {
+            if a == .Look {
+                let shots: Vec<rp.desk.Shot> = []
+                if rp.desk.open_file(s.screen, true) is .Some(p) { shots.push(p) }
+                s.app.looked(shots, [])
+            }
+        }
+        let .Some(t) = s.app.next_task() else { break }
+        match move t {
+            .Learn(d) => s.reader.learn(d),
+            .Read(j) => { let a = s.reader.read(move j); s.app.answered(move a) }
+        }
+    }
+}
+fn Stage.paint(mut s: Stage) needs { std.sys.Fs, rp.desk.Keys } { s.app.paint(s.w, s.h, 1.0) }
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, text.font.Error, image.Error, rp.DataError } {
+    provide { AllKeysFree() } {
+        let args = std.os.args()
+        let res = args[0].clone()
+        let folder = args[2].clone()
+        let settings_file = "$folder/settings.json"
+        let store = rp.desk.Store.new("$folder/data", args[1])
+        let app = rp.desk.App.new(rp.desk.Paper.new(fonts(res)?)?, rp.desk.Paper.new(fonts(res)?)?, rp.desk.load_settings(settings_file), settings_file, move store, "$res/images")?
+        let s = Stage { reader: rp.desk.Reader { folders: app.images.clone() }, app, w: 1440, h: 940, screen: "" }
+        s.app.overlay.place = rp.desk.box_at(0, 0, 440, 190)
+        let now: i64 = 1000
+        s.work()
+        s.app.tick(now, false)
+        s.paint()
+        for i in 3..args.len() {
+            let step = args[i].clone()
+            let name = step.clone()
+            let value = ""
+            if (try step.find("=")) is .Ok(at) { name = step[0..at].clone(); value = step[(at + 1)..step.len()].clone() }
+            now += 50
+            s.app.ui.now = now
+            if name == "size" { let (w, h) = two(value); s.w = w.to_u64(); s.h = h.to_u64(); s.paint() }
+            else if name == "click" || name == "press" || name == "move" || name == "release" {
+                if name != "release" { let (x, y) = two(value); s.app.ui.x = x; s.app.ui.y = y }
+                if name == "click" || name == "press" { s.app.ui.pressed = true; s.app.ui.down = true; s.paint() }
+                if name == "click" || name == "release" { s.app.ui.released = true; s.app.ui.down = false }
+                if name != "press" { s.paint() }
+            }
+            else if name == "wheel" { s.app.ui.wheel = std.num.parse_f64(value) catch { _ => 0.0 }; s.paint() }
+            else if name == "key" {
+                let h = rp.desk.parse_hotkey(value)
+                let key = if h.key == "" { value.clone() } else { h.key.clone() }
+                s.app.ui.keys.push(rp.desk.Press { code: rp.desk.key_code(key), ctrl: h.ctrl, shift: h.shift, alt: h.alt, win: h.win })
+                s.paint()
+            }
+            else if name == "wait" {
+                let until = now + two("$value,0").0.to_i64()
+                while now < until { now += 16; s.app.tick(now, false); s.work(); if s.app.fresh { s.paint() } }
+            }
+            else if name == "file" { s.app.read_file(value) }
+            else if name == "screen" { s.screen = value.clone() }
+            else if name == "hotkey" { s.app.hotkey(if value == "1" { 1 } else { 0 }) }
+            else if name == "adjust" { s.app.overlay.adjust(true) }
+            else if name == "say" {
+                std.sys.Stdio.write_out("${s.app.status.text}\n${s.app.s.results.warning}|${s.app.s.results.basis}\n")?
+                for p in s.app.s.results.spots { std.sys.Stdio.write_out("  ${p.line} | ${p.offset}\n")? }
+            }
+            else if name == "shot" || name == "overlay" {
+                let began = std.perf.now_ns()
+                if name == "shot" { s.paint() } else { s.app.overlay.paint(s.app.s) }
+                let took = (std.perf.now_ns() - began) / 1_000_000
+                let sheet = if name == "shot" { s.app.ui.p.sheet } else { s.app.overlay.p.sheet }
+                std.sys.Fs.write_atomic(value, image.png_encode(image.Image { w: sheet.width.to_u32(), h: sheet.height.to_u32(), pixels: sheet.pixels.clone() })?)?
+                std.sys.Stdio.write_out("$value: $took ms\n")?
+            }
+            s.work()
+        }
+    }
+}

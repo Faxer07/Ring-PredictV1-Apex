@@ -1,0 +1,114 @@
+//! What the player can set, kept in config.json.
+namespace rp.desk
+
+/// Whole pixels of the screen.
+@derive(Copy, Eq)
+pub struct Box { x: i64 = 0, y: i64 = 0, w: i64 = 0, h: i64 = 0 }
+pub fn box_at(x: i64, y: i64, w: i64, h: i64) -> Box { Box { x, y, w, h } }
+pub fn Box.shared(a: Box, b: Box) -> Box {
+    let x = std.num.max(a.x, b.x)
+    let y = std.num.max(a.y, b.y)
+    Box { x, y, w: std.num.max(std.num.min(a.x + a.w, b.x + b.w) - x, 0), h: std.num.max(std.num.min(a.y + a.h, b.y + b.h) - y, 0) }
+}
+pub fn Box.area(a: Box) -> i64 { a.w * a.h }
+
+pub const OVERLAY_W: i64 = 440
+pub const OVERLAY_H: i64 = 190
+pub const OVERLAY_LEAST_W: i64 = 352
+pub const OVERLAY_LEAST_H: i64 = 152
+
+@derive(Eq)
+pub struct Settings {
+    capture: str = "ALT+Z",
+    overlay: str = "ALT+Y",
+    overlay_on: bool = true,
+    opacity: i64 = 70,                      // percent
+    place: Option<Box> = .None,             // of the overlay; none until it was moved
+    map: str = "E-DISTRICT",                // what the Home page opens on
+    ring: i64 = 2,
+}
+
+priv fn text_of(v: std.json.Value, key: str, other: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? other.clone() } else { other.clone() } }
+priv fn whole(v: std.json.Value, key: str, other: i64) -> i64 {
+    if v.get_view(key) is .Some(x) { if x.as_f64() is .Some(f) { if f.is_finite() { return f.clamp(-1.0e9, 1.0e9).round().to_i64() } } }
+    other
+}
+/// Written the standard way, or the standard one when it cannot be used.
+priv fn hotkey_of(v: std.json.Value, key: str, other: str) -> str {
+    let h = parse_hotkey(text_of(v, key, other))
+    if refuse_hotkey(h, Hotkey {}, "") == "" { h.text() } else { other.clone() }
+}
+
+/// Whatever of the file makes sense; the rest is as it comes.
+pub fn read_settings(text: str) -> Settings {
+    let s = Settings {}
+    let .Ok(v) = (try std.json.Value.parse(text)) else { return s }
+    s.capture = hotkey_of(v, "captureHotkey", "ALT+Z")
+    s.overlay = hotkey_of(v, "overlayHotkey", "ALT+Y")
+    if s.capture == s.overlay { s.capture = "ALT+Z"; s.overlay = "ALT+Y" }          // one key cannot do both
+    if v.get_view("overlayEnabled") is .Some(x) { s.overlay_on = x.as_bool() ?? true }
+    s.opacity = std.num.clamp(whole(v, "overlayOpacity", 70), 0, 100)
+    let map = text_of(v, "initialMap", "").trim()
+    if map != "" { s.map = map.clone() }
+    let ring = whole(v, "initialRing", 2)
+    if ring >= 2 && ring <= 4 { s.ring = ring }
+    if v.get_view("overlayGeometry") is .Some(g) {
+        let b = box_at(whole(g, "x", 0), whole(g, "y", 0), whole(g, "width", 0), whole(g, "height", 0))
+        if b.w > 0 && b.h > 0 && b.w <= 20000 && b.h <= 20000 { s.place = .Some(b) }
+    }
+    s
+}
+
+priv fn quoted(text: str) -> str {
+    let out = "\""
+    for c in text.chars() {
+        let v: u32 = c
+        if v == 34 || v == 92 { out.push("\\") }
+        if v >= 32 { out.push_char(c) }
+    }
+    out.push("\"")
+    out
+}
+pub fn Settings.written(s: Settings) -> str {
+    let place = if s.place is .Some(b) { "\n  \"overlayGeometry\": {\"x\": ${b.x}, \"y\": ${b.y}, \"width\": ${b.w}, \"height\": ${b.h}}," } else { "" }
+    let on = if s.overlay_on { "true" } else { "false" }
+    "{\n  \"captureHotkey\": ${quoted(s.capture)},\n  \"overlayHotkey\": ${quoted(s.overlay)},\n  \"overlayEnabled\": $on,\n  \"overlayOpacity\": ${s.opacity},$place\n  \"initialMap\": ${quoted(s.map)},\n  \"initialRing\": ${s.ring}\n}\n"
+}
+
+/// Where the overlay is until it is moved: in the middle, a little below the top. `k` is the screen's scale.
+pub fn overlay_start(screen: Box, k: f64) -> Box {
+    let w = std.num.min((OVERLAY_W.to_f64() * k).round().to_i64(), screen.w)
+    let h = std.num.min((OVERLAY_H.to_f64() * k).round().to_i64(), screen.h)
+    box_at(screen.x + (screen.w - w) / 2, screen.y + std.num.min((screen.h.to_f64() * 0.14).round().to_i64(), screen.h - h), w, h)
+}
+
+/// A place wholly on one of the screens, the first of which is the main one.
+pub fn fit_to_screens(wanted: Option<Box>, screens: Vec<Box>, k: f64) -> Box {
+    if screens.is_empty() { return wanted ?? box_at(0, 0, OVERLAY_W, OVERLAY_H) }
+    let .Some(b) = wanted else { return overlay_start(screens[0], k) }
+    let home = screens[0]
+    let most: i64 = 0
+    for s in screens {
+        let shown = b.shared(s).area()
+        if shown == b.area() { return b }
+        if shown > most { most = shown; home = s }
+    }
+    let w = std.num.min(std.num.max(b.w, (OVERLAY_LEAST_W.to_f64() * k).round().to_i64()), home.w)
+    let h = std.num.min(std.num.max(b.h, (OVERLAY_LEAST_H.to_f64() * k).round().to_i64()), home.h)
+    box_at(std.num.clamp(b.x, home.x, home.x + home.w - w), std.num.clamp(b.y, home.y, home.y + home.h - h), w, h)
+}
+
+pub fn folder_of(path: str) -> str { std.path.parent_in(std.path.host_flavor(), path) catch { _ => "" } }
+
+/// Says why it could not be saved; empty when it was.
+pub fn Settings.save(s: Settings, path: str) -> str needs { std.sys.Fs } {
+    if !make_folder(folder_of(path)) { return "The settings could not be saved to $path (its folder could not be created)" }
+    try {
+        std.sys.Fs.write_atomic(path, s.written())?
+        ""
+    } catch { std.sys.IoError { kind, path: _ } => "The settings could not be saved to $path (${reason(kind)})" }
+}
+pub fn load_settings(path: str) -> Settings needs { std.sys.Fs } {
+    try { read_settings(std.sys.Fs.read_text_os(std.path.OsPath.from_str(path))?) } catch { _ => Settings {} }
+}
+pub fn reason(kind: std.sys.IoKind) -> str { match kind { .NotFound => "it was not found", .Denied => "access was denied", _ => "Windows reported an error" } }

@@ -1,0 +1,227 @@
+//! The small panel over the game: when it shows, and what it says.
+namespace rp.desk
+
+pub const AT_LAUNCH: i64 = 6000             // milliseconds it stays before it steps aside
+pub const AFTER_A_CHANGE: i64 = 4000
+priv const HARD_TO_MISS: f64 = 0.9          // while it is being moved
+
+@derive(Copy, Eq)
+priv enum Pull { None, Move, Size }
+
+pub struct Overlay {
+    p: Paper,
+    wanted: bool = false,                   // it is switched on and was not hidden
+    making_way: bool = false,
+    concealed: bool = false,                // out of the picture while the screens are looked at
+    introducing: bool = false,
+    adjusting: bool = false,
+    place: Box = Box {},                    // on the desktop, in pixels
+    k: f64 = 1.0,                           // the screen's scale
+    message: str = "",
+    problem: bool = false,
+    until: i64 = 0,
+    note: str = "",
+    idle: str = "",
+    x: f64 = -1.0,                          // the mouse, in pixels of the window; only while it is adjusted
+    y: f64 = -1.0,
+    cursor: Cursor = .Move,
+    fresh: bool = false,                    // it has to be painted anew
+    priv pull: Pull = .None,
+    priv on_done: bool = false,
+    priv pressed_x: i64 = 0,                // on the desktop
+    priv pressed_y: i64 = 0,
+    priv pressed_place: Box = Box {},
+    // making way for the program's own window
+    priv asked: bool = false,
+    priv stay_until: i64 = 0,
+}
+
+pub fn Overlay.new(move p: Paper) -> Overlay { Overlay { p } }
+
+/// On the screen, unless it has to make way.
+pub fn Overlay.shows(o: Overlay) -> bool { o.wanted && (o.adjusting || !o.making_way) }
+/// A hair under 1 at most: only a window that is not solid lets clicks through to the game.
+pub fn Overlay.opacity(o: Overlay, percent: i64) -> f64 {
+    let chosen = percent.to_f64() / 100.0
+    (if o.concealed { 0.0 } else if o.introducing { 1.0 } else if o.adjusting { chosen.max(HARD_TO_MISS) } else { chosen }).min(0.998)
+}
+pub fn Overlay.say(mut o: Overlay, text: str, problem: bool, now: i64, long: i64 = 6000) {
+    o.message = text.clone()
+    o.problem = problem && text != ""
+    o.introducing = false
+    o.until = now + long
+    o.fresh = true
+}
+pub fn Overlay.introduce(mut o: Overlay, text: str, now: i64) { o.say(text, false, now, AT_LAUNCH); o.introducing = true }
+pub fn Overlay.set_note(mut o: Overlay, text: str) { if o.note != text { o.note = text.clone(); o.fresh = true } }
+pub fn Overlay.set_idle(mut o: Overlay, text: str) { if o.idle != text { o.idle = text.clone(); o.fresh = true } }
+
+// ---- Making way
+
+/// The player asked for it, so it stays where it covers the window until that window is used.
+pub fn Overlay.asked_for(mut o: Overlay) { o.asked = true }
+pub fn Overlay.stay(mut o: Overlay, now: i64, long: i64) { o.stay_until = now + long }
+/// The program's window has become the active one.
+pub fn Overlay.window_used(mut o: Overlay) { o.asked = false }
+/// To be called often. `in_the_way`: the program's window can be seen where the overlay is.
+pub fn Overlay.look(mut o: Overlay, in_the_way: bool, now: i64) {
+    if !in_the_way { o.asked = false }
+    o.making_way = in_the_way && !o.asked && now >= o.stay_until
+    if o.message != "" && now >= o.until { o.say("", false, now) }
+}
+
+// ---- Moving and resizing it
+
+pub fn Overlay.adjust(mut o: Overlay, on: bool) {
+    if o.adjusting == on { return }
+    o.adjusting = on
+    o.pull = .None
+    o.on_done = false
+    o.x = -1.0
+    o.y = -1.0
+    o.fresh = true
+    if on { o.wanted = true }
+}
+priv fn Overlay.scale(o: Overlay) -> f64 { (o.place.w.to_f64() / OVERLAY_W.to_f64()).min(o.place.h.to_f64() / OVERLAY_H.to_f64()).clamp(0.5, 8.0) }
+priv fn Overlay.done_at(o: Overlay) -> Area {
+    let s = o.scale()
+    area(o.place.w.to_f64() - (70.0 * s).round(), (8.0 * s).round(), (62.0 * s).round(), (22.0 * s).round())
+}
+priv fn Overlay.corner_at(o: Overlay) -> Area { let side = (22.0 * o.scale()).round(); area(o.place.w.to_f64() - side, o.place.h.to_f64() - side, side, side) }
+
+/// The mouse at (x, y) in the window, which is at (dx, dy) on the desktop.
+pub fn Overlay.mouse(mut o: Overlay, x: f64, y: f64, dx: i64, dy: i64, largest: Box) {
+    if !o.adjusting { return }
+    let was = o.done_at().holds(o.x, o.y)
+    o.x = x
+    o.y = y
+    let over = o.done_at().holds(x, y)
+    if over != was { o.fresh = true }
+    let b = o.pressed_place
+    match o.pull {
+        .None => { o.cursor = if over { .Finger } else if o.corner_at().holds(x, y) { .Corner } else { .Move } }
+        .Move => { o.place = box_at(b.x + dx - o.pressed_x, b.y + dy - o.pressed_y, b.w, b.h) }
+        .Size => {
+            let least_w = (OVERLAY_LEAST_W.to_f64() * o.k).round().to_i64()
+            let least_h = (OVERLAY_LEAST_H.to_f64() * o.k).round().to_i64()
+            o.place = box_at(b.x, b.y, std.num.clamp(b.w + dx - o.pressed_x, least_w, std.num.max(least_w, largest.w)), std.num.clamp(b.h + dy - o.pressed_y, least_h, std.num.max(least_h, largest.h)))
+            o.fresh = true
+        }
+    }
+}
+pub fn Overlay.mouse_down(mut o: Overlay, dx: i64, dy: i64) {
+    if !o.adjusting { return }
+    if o.done_at().holds(o.x, o.y) { o.on_done = true; return }
+    o.pull = if o.corner_at().holds(o.x, o.y) { .Size } else { .Move }
+    o.pressed_x = dx
+    o.pressed_y = dy
+    o.pressed_place = o.place
+}
+/// What the release ended: the new place is to be kept, or DONE was pressed.
+@derive(Copy, Eq)
+pub enum Let { Nothing, Placed, Done }
+pub fn Overlay.mouse_up(mut o: Overlay) -> Let {
+    let pulled = o.pull != .None
+    let done = o.on_done && o.done_at().holds(o.x, o.y)
+    o.pull = .None
+    o.on_done = false
+    if pulled { .Placed } else if done { .Done } else { .Nothing }
+}
+
+// ---- What it says
+
+priv struct Told { header: str, body: str, foot: str, foot_problem: bool }
+priv fn Overlay.told(o: Overlay, s: rp.Session) -> Told {
+    let r = s.results
+    let example = s.focus().example
+    let header = if example || r.map_name == "" { "Ring Predictor" } else { "Ring ${r.ring} on ${rp.map_in_words(r.map_name)}" }     // the example ring is nobody's
+    let body = if example { o.idle.clone() } else if r.has_prediction && !r.spots.is_empty() { "" } else if r.warning == "" { "No odds for this ring." } else { r.warning.clone() }
+    let foot = if o.message != "" { o.message.clone() } else if o.adjusting { "Drag to move. Drag the corner to resize." } else { o.note.clone() }
+    Told { header, body, foot, foot_problem: o.message != "" && o.problem }
+}
+
+/// Paints it on its own sheet, clear around the panel.
+pub fn Overlay.paint(mut o: Overlay, session: rp.Session) {
+    o.fresh = false
+    let v = o.told(session)
+    let s = o.scale()
+    let W = o.place.w.to_f64()
+    let H = o.place.h.to_f64()
+    let done = o.done_at()
+    let over_done = done.holds(o.x, o.y)
+    let adjusting = o.adjusting
+    o.p.begin(o.place.w.to_u64(), o.place.h.to_u64(), 1.0)
+
+    let side = 16.0 * s
+    let above = 12.0 * s
+    let gauge = 100.0 * s
+    let x = side + gauge + 16.0 * s
+    let wide = W - x - 14.0 * s
+    let small = body((13.0 * s).max(11.0))          // small print stops shrinking where it stops being readable
+    let round = CARD_ROUND * s
+
+    // the strip takes what its text needs; where that is more than is left, the block above it gets shorter
+    let words = W - 2.0 * side - if v.foot_problem { 11.0 * s } else { 0.0 }
+    let strip = if v.foot == "" { 0.0 } else { (o.p.height(v.foot, small, words) + 12.0 * s).min(H - 2.0 * above - 64.0 * s) }
+    let block = (118.0 * s).min(H - 2.0 * above - strip)
+    let panel = area(0.0, 0.0, W, (block + 2.0 * above + strip).round())
+    if adjusting { o.p.panel(area(0.0, 0.0, W, H), round, .Some(BLACK.with(0.6))) }       // all the room it may take, so that it can be grabbed
+    o.p.panel(panel, round, .Some(BLACK))
+    if strip > 0.0 {
+        let on = area(0.0, (panel.bottom() - strip).round(), W, strip.round())
+        o.p.panel(area(on.x, on.y, W, on.h), round, .Some(RAISED))
+        o.p.fill(area(on.x, on.y, W, (on.h - round).max(0.0).min(round)), RAISED)
+        if v.foot_problem { o.p.panel(area(side, on.y + 8.0 * s, 3.0 * s, on.h - 16.0 * s), 1.5 * s, .Some(RED)) }
+        let _ = o.p.write(W - side - words, on.y + 6.0 * s, words, v.foot, small, if v.foot_problem { WHITE } else { GRAY })
+    }
+    o.p.panel(panel, round, .None, .Some(OUTLINE), s.max(1.0))
+
+    let ring = gauge.min(block).floor()
+    let r = session.results
+    let has = v.body == "" && !r.spots.is_empty()
+    o.p.gauge(area((side + (gauge - ring) / 2.0).round(), (above + (block - ring) / 2.0).round(), ring, ring), if has { r.spots[0].p } else { 0.0 }, if has { r.spots[0].percent } else { "" })
+
+    let y = above
+    o.p.text(area(x, y, wide - if adjusting { W - 14.0 * s - done.x + 8.0 * s } else { 0.0 }, 18.0 * s), v.header, small, GRAY)
+    y += 18.0 * s
+    if !has {
+        let room = above + block - y - 3.0 * s
+        let size = 16.0 * s
+        while size > 9.0 && o.p.height(v.body, body(size), wide) > room { size -= 0.5 }
+        let _ = o.p.write(x, y + 3.0 * s, wide, v.body, body(size), WHITE)
+    } else {
+        // the best spot; a long name is set smaller, and on two lines before it gets too small to be read at a glance
+        let name = r.spots[0].location
+        let size = 22.0 * s
+        while size > 17.0 * s && o.p.wide(name, display(size)) > wide { size -= 0.5 }
+        if o.p.wide(name, display(size)) > wide {
+            while size > 9.0 && o.p.height(name, display(size), wide) > 40.0 * s { size -= 0.5 }
+            let _ = o.p.write(x, y, wide, name, display(size), WHITE)
+            y += 40.0 * s
+        } else {
+            o.p.text(area(x, y, wide, 27.0 * s), name, display(size), WHITE)
+            y += 27.0 * s
+        }
+        o.p.text(area(x, y, wide, 18.0 * s), r.spots[0].offset, small, WHITE)
+        y += 18.0 * s
+        // the next best, as far as there is room for them
+        let row = 20.0 * s
+        let others = std.num.min(r.spots.len() - 1, 2)
+        let shown = std.num.min(others, ((above + block - y + 0.5) / row).max(0.0).to_u64())
+        y = above + block - shown.to_f64() * row - if block < 118.0 * s { 0.0 } else { (others - shown).to_f64() * row }
+        for i in 1..(shown + 1) {
+            let line = r.spots[i].line
+            let letters = 14.0 * s
+            while letters > 9.0 && o.p.wide(line, display(letters)) > wide { letters -= 0.5 }
+            o.p.text(area(x, y, wide, row), line, display(letters), WHITE)
+            let used = o.p.wide(line, display(letters)) + 12.0 * s            // which way from the middle, when there is room for all of it
+            if o.p.wide(r.spots[i].offset, small) <= wide - used { o.p.text(area(x + used, y, wide - used, row), r.spots[i].offset, small, GRAY) }
+            y += row
+        }
+    }
+    if !adjusting { return }
+    o.p.panel(done, CONTROL_ROUND * s, .Some(if over_done { RED_HOVER } else { RED_FILL }))
+    o.p.text(done, "DONE", strong(12.0 * s), WHITE, .Middle)
+    o.p.panel(area(0.0, 0.0, W, H), round, .None, .Some(WHITE), (2.0 * s).round().max(2.0))
+    for i in 1..3 { let d = i.to_f64() * 5.0 * s; o.p.line([(W - 7.0 * s - d, H - 7.0 * s), (W - 7.0 * s, H - 7.0 * s - d)], WHITE, (1.5 * s).max(1.5), true) }
+}

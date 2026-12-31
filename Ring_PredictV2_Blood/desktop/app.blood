@@ -1,0 +1,524 @@
+//! The program behind the windows: what is open, what was asked for, and what comes of it. It knows nothing of Windows;
+//! what only the system can do it asks for, and is told how that went.
+namespace rp.desk
+
+@derive(Copy, Eq)
+pub enum Page { Home, Maps, Place, Settings }
+
+/// What the windows have to do for it.
+@derive(Copy, Eq)
+pub enum Ask { Upload, Import, Export, OpenFolder, SavePictures, Look }
+
+pub struct Notice { text: str = "", problem: bool = false }
+fn notice(text: str, problem: bool = false) -> Notice { Notice { text: text.clone(), problem: problem && text != "" } }
+
+struct Picture { file: str, art: Option<Art> }
+
+/// One capture, from the hotkey to the answer.
+struct Capture {
+    since: i64,
+    looks: Vec<i64>,                        // when to look again
+    others: Vec<Shot> = [],                 // the first look, taken the other way: read when nothing else shows the map
+    any: bool = false,
+    blank: bool = true,                     // so far every picture was a single color
+    best: Option<Answer> = .None,
+}
+
+pub struct App {
+    ui: Ui,
+    s: rp.Session,
+    settings: Settings,
+    settings_file: str,
+    keys: Hotkeys,
+    store: Store,
+    images: Vec<str>,                       // folders with the maps' pictures
+    overlay: Overlay,
+    page: Page = .Home,
+    asks: Vec<Ask> = [],
+    tasks: Vec<Task> = [],                  // for the reader, in this order
+    status: Notice = Notice {},
+    map: MapView = MapView {},
+    active: bool = true,                    // the window is the one in use
+    fresh: bool = true,                     // the window has to be painted anew
+    show_map: bool = false,            // the map is to be scrolled to
+    arts: Vec<Picture> = [],
+    thumbs: Vec<Picture> = [],
+    data_problem: str = "",
+    looked_at: i64 = 0,                // the data files
+    // settings page
+    recording: Option<Action> = .None,
+    refused: str = "",
+    save_notice: Notice = Notice {},
+    opacity_unsaved: bool = false,
+    data_notice: Notice = Notice {},
+    asks_reset: bool = false,
+    // the Maps page and the page of one location
+    open_maps: Vec<str> = [],
+    place_map: str = "",
+    place_poi: str = "",
+    preview: Option<rp.Session> = .None,
+    place_view: MapView = MapView {},
+    // reading a picture
+    settle: Option<i64> = .None,       // the overlay is on its way out of the picture until then
+    aside: bool = false,               // it is out of it
+    capture: Option<Capture> = .None,
+    reading: u64 = 0,                  // jobs that are with the reader
+    names: Vec<str> = [],              // the maps as they were numbered when the first of them went there
+    pending: bool = false,             // a reading waits for CONFIRM or DISCARD
+    before: Option<rp.Snapshot> = .None,
+    read: rp.Reading = rp.Reading {},
+    read_art: Option<Art> = .None,
+    circles: Vec<(f64, f64, f64)> = [],
+    kept: Option<Shot> = .None,        // to be read again as another map
+    rereading: bool = false,
+    wanted: Option<u64> = .None,
+    miss: Vec<Shot> = [],              // a capture without a map
+    miss_art: Vec<Art> = [],
+    miss_blank: bool = false,
+    miss_notice: Notice = Notice {},
+}
+
+/// `fonts` twice, for the window and for the overlay.
+pub fn App.new(move ui: Paper, move over: Paper, move settings: Settings, settings_file: str, move store: Store, images: str) -> App needs { std.sys.Fs, Keys } fails { rp.DataError } {
+    let loaded = store.load()
+    let good = loaded is .Some(_)
+    let data = if move loaded is .Some(d) { d } else { store.built_in_data()? }
+    let s = rp.Session.new(data.clone())
+    for i in 0..s.data.maps.len() { if s.data.maps[i].name.lower() == settings.map.lower() { let _ = s.set_map(i); break } }
+    let _ = s.set_stage(settings.ring)
+    let keys = Hotkeys.new(parse_hotkey(settings.capture), parse_hotkey(settings.overlay))
+    keys.start()
+    let a = App { ui: Ui.new(move ui), s, settings, settings_file: settings_file.clone(), keys, images: [store.folder.clone(), images.clone()], store, overlay: Overlay.new(move over) }
+    a.tasks.push(.Learn(data))
+    if !good { a.report_data(true) }
+    a.hint_overlay()
+    a
+}
+
+pub fn App.busy(a: App) -> bool { a.settle is .Some(_) || a.capture is .Some(_) || a.reading > 0 }
+fn App.ask(mut a: App, what: Ask) { a.asks.push(what) }
+pub fn App.go(mut a: App, page: Page) needs { Keys } {
+    a.stop_recording()
+    if page == .Settings && a.page != .Settings { a.refused = "" }
+    a.page = page
+    a.fresh = true
+}
+pub fn App.say(mut a: App, text: str, problem: bool = false) { a.status = notice(text, problem); a.fresh = true }
+
+// ---- Time
+
+/// To be called several times a second. `in_the_way`: the window can be seen where the overlay is.
+pub fn App.tick(mut a: App, now: i64, in_the_way: bool) needs { std.sys.Fs } {
+    a.ui.now = now
+    a.overlay.look(in_the_way, now)
+    if a.settle is .Some(t) { if now >= t { a.settle = .None; a.first_look() } }
+    let look = false
+    if a.capture is .Some(c) { if !c.looks.is_empty() { look = now - c.since >= c.looks[0] } }
+    if look { a.look() }
+    if now - a.looked_at >= 250 {
+        a.looked_at = now
+        if a.store.changed() {
+            if a.store.load() is .Some(d) {
+                a.take_data(d)
+            } else { a.report_data(false) }
+        }
+    }
+}
+
+// ---- The data files
+
+fn App.take_data(mut a: App, data: rp.DataSet) {
+    if a.pending { a.drop_reading(); a.status = Notice {} }     // it was made with the old maps
+    if a.data_problem != "" && a.status.text == a.data_problem { a.status = Notice {} }
+    a.data_problem = ""
+    if a.data_notice.problem { a.data_notice = Notice {} }
+    a.tasks.push(.Learn(data.clone()))
+    if a.preview is .Some(_) { a.preview = .None }
+    a.s.set_data(data.clone())
+    a.arts.clear()
+    a.thumbs.clear()
+    if a.place_poi != "" { a.show_place(a.place_map.clone(), a.place_poi.clone()) }
+    a.fresh = true
+    a.overlay.fresh = true
+}
+fn App.report_data(mut a: App, at_launch: bool) {
+    a.data_problem = "${a.store.error}. ${if at_launch { "The built-in data is in use until the file is fixed." } else { "The last good data stays in use." }}"
+    a.say(a.data_problem.clone(), true)
+    a.data_notice = notice(a.data_problem, true)
+}
+
+/// Pictures are opened when they are first looked at. The three used last are kept.
+fn App.want_art(mut a: App, map: Option<u64>) needs { std.sys.Fs } {
+    let .Some(i) = map else { return }
+    let file = a.s.data.maps[i].image.clone()
+    let old = std.mem.replace(mut a.arts, [])
+    let have: Option<u64> = .None
+    for n in 0..old.len() { if old[n].file == file { have = .Some(n) } }
+    if have is .Some(n) {
+        if old.try_remove(n) is .Some(x) { a.arts.push(x) }
+    } else {
+        let art: Option<Art> = .None
+        if open_named(a.images, file) is .Some(p) { art = .Some(Art.new(p)) }
+        a.arts.push(Picture { file, art })
+    }
+    old.reverse()
+    while a.arts.len() < 3 { if old.try_pop() is .Some(x) { a.arts.push(x) } else { break } }
+}
+fn App.want_thumb(mut a: App, i: u64) needs { std.sys.Fs } {
+    let file = a.s.data.maps[i].image.clone()
+    for t in a.thumbs { if t.file == file { return } }
+    let art: Option<Art> = .None
+    if open_named(a.images, file) is .Some(p) {
+        let cut = std.num.min(p.w, p.h)
+        let square = p.part((p.w - cut) / 2, (p.h - cut) / 2, cut, cut)
+        let side = std.num.min<u64>(cut, 180)
+        art = .Some(Art.new(square.shrunk(side, side)))
+    }
+    a.thumbs.push(Picture { file, art })
+}
+
+// ---- Settings
+
+fn App.save_settings(mut a: App) needs { std.sys.Fs } {
+    let trouble = a.settings.save(a.settings_file)
+    a.save_notice = if trouble == "" { Notice {} } else { notice("$trouble. They stay as you set them until you close Ring Predictor.", true) }
+    a.fresh = true
+}
+fn App.hotkeys_changed(mut a: App) needs { std.sys.Fs } {
+    a.settings.capture = a.keys.binding(.Capture).text()
+    a.settings.overlay = a.keys.binding(.Overlay).text()
+    a.save_settings()
+    a.hint_overlay()
+}
+fn App.hint_overlay(mut a: App) {
+    a.overlay.set_idle(if a.keys.error(.Capture) == "" { "No ring yet. Press ${a.keys.binding(.Capture).text()} with the map open, or tap the map in Ring Predictor." }
+        else { "No ring yet. Tap the map in Ring Predictor, or upload a screenshot there." })
+}
+/// A hotkey that waits for its keys gives up; both work again.
+pub fn App.stop_recording(mut a: App) needs { Keys } { if a.recording is .Some(_) { a.recording = .None; a.keys.resume(); a.fresh = true } }
+
+pub fn App.show_overlay(mut a: App, on: bool) {
+    if on && !a.settings.overlay_on { return }
+    a.overlay.wanted = on
+    if !on { a.overlay.adjust(false) }
+}
+fn App.set_adjusting(mut a: App, on: bool) {
+    if on && !a.settings.overlay_on { return }
+    a.overlay.adjust(on)
+    if !on { a.overlay.stay(a.ui.now, AFTER_A_CHANGE) }
+    a.fresh = true
+}
+/// The mouse button was let go over the overlay.
+pub fn App.overlay_let_go(mut a: App) needs { std.sys.Fs } {
+    match a.overlay.mouse_up() {
+        .Placed => { a.settings.place = .Some(a.overlay.place); a.save_settings() }
+        .Done => a.set_adjusting(false),
+        .Nothing => {}
+    }
+}
+
+/// One of the two hotkeys was pressed.
+pub fn App.hotkey(mut a: App, id: u64) {
+    let .Some(which) = a.keys.pressed(id) else { return }
+    match which {
+        .Capture => { a.capture_screen(); if !a.active { a.overlay.asked_for() } }
+        .Overlay => { if a.settings.overlay_on { a.show_overlay(!a.overlay.shows()) }; a.overlay.asked_for() }
+    }
+    a.fresh = true
+}
+
+// ---- What the windows were asked for
+
+pub fn App.imported(mut a: App, paths: Vec<str>) needs { std.sys.Fs } {
+    if paths.is_empty() { return }
+    a.fresh = true
+    if !a.store.import_files(paths) { a.data_notice = notice("Nothing was imported. ${a.store.error}.", true); return }
+    if a.store.load() is .Some(d) { a.take_data(d) }
+    let names: Vec<str> = []
+    for p in paths { names.push(name_of_file(p)) }
+    a.data_notice = notice("Imported ${listed(names)}. The app is using the new data.")
+}
+pub fn App.exported(mut a: App, folder: str) needs { std.sys.Fs } {
+    if folder == "" { return }
+    a.fresh = true
+    a.data_notice = if a.store.export_to(folder) { notice("Exported maps.json, zoneStats.json and recordedGames.json to $folder.") } else { notice("Nothing was exported. ${a.store.error}.", true) }
+}
+fn App.reset_data(mut a: App) needs { std.sys.Fs } {
+    a.asks_reset = false
+    if !a.store.reset() { a.data_notice = notice("The data could not be reset. ${a.store.error}.", true); return }
+    if a.store.load() is .Some(d) { a.take_data(d) }
+    a.data_notice = notice("The built-in data is back in use.")
+}
+/// "a", "a and b", "a, b and c"
+pub fn listed(names: Vec<str>) -> str {
+    let out = ""
+    for i in 0..names.len() { out = if i == 0 { names[0].clone() } else if i + 1 == names.len() { "$out and ${names[i]}" } else { "$out, ${names[i]}" } }
+    out
+}
+pub fn name_of_file(path: str) -> str {
+    let from: u64 = 0
+    let b: [u8] = path
+    for i in 0..b.len { if b[i] == 47 || b[i] == 92 { from = i + 1 } }
+    path[from..path.len()].clone()
+}
+/// One file for each screen: the first under the name that was chosen, the others beside it under names nothing has yet.
+pub fn App.save_pictures(mut a: App, path: str) needs { std.sys.Fs } {
+    if path == "" { return }
+    a.fresh = true
+    let base = if path.lower().ends_with(".png") { path[0..(path.len() - 4)].clone() } else { path.clone() }
+    let saved: Vec<str> = []
+    let number: u64 = 2
+    for i in 0..a.miss.len() {
+        let to = "$base.png"
+        if i > 0 { loop { to = "$base $number.png"; number += 1; if !(std.sys.Fs.exists(to) catch { _ => false }) { break } } }
+        if !write_png(a.miss[i], to) { a.miss_notice = notice("$to could not be saved. Pick another folder.", true); return }
+        saved.push(to.clone())
+    }
+    let all = ""
+    for p in saved { all = if all == "" { p.clone() } else { "$all, $p" } }
+    a.miss_notice = notice("Saved: $all")
+}
+priv fn write_png(s: Shot, path: str) -> bool needs { std.sys.Fs } {
+    let n = s.picture.w * s.picture.h
+    let px = Vec.filled<u8>(n * 4, 255)
+    for i in 0..n {
+        for c in 0..3 { px[i * 4 + c] = s.picture.px[i * 3 + c] }
+        if !s.usable.px.is_empty() { if s.usable.px[i] == 0.0 { for c in 0..4 { px[i * 4 + c] = 0 } } }
+    }
+    let .Ok(bytes) = (try image.png_encode(image.Image { w: s.picture.w.to_u32(), h: s.picture.h.to_u32(), pixels: px })) else { return false }
+    (try std.sys.Fs.write_atomic(path, bytes)) is .Ok(_)
+}
+
+// ---- Asking for a reading
+
+pub fn App.capture_screen(mut a: App) {
+    if a.busy() { return }                                      // one at a time
+    // from here to the last look the overlay is out of the picture
+    a.aside = true
+    a.overlay.concealed = true
+    a.settle = .Some(if a.overlay.shows() { a.ui.now + 80 } else { a.ui.now })
+    a.keys.set_busy(.Capture, true)
+    a.fresh = true
+}
+fn App.first_look(mut a: App) {
+    a.capture = .Some(Capture { since: a.ui.now, looks: [300, 800] })
+    a.names = a.map_names()
+    a.close_miss()
+    a.say(rp.Reading { source: .Screen, ..rp.Reading {} }.started())
+    a.ask(.Look)
+}
+fn App.look(mut a: App) {
+    if std.mem.take(mut a.capture) is .Some(c) { let _ = c.looks.try_remove(0); a.capture = .Some(c) }
+    a.ask(.Look)
+}
+/// What the screens show. `others`: the same, taken another way, where that differs.
+pub fn App.looked(mut a: App, move shots: Vec<Shot>, move others: Vec<Shot>) {
+    let .Some(now) = std.mem.take(mut a.capture) else { return }
+    let c = now
+    let last = c.looks.is_empty()
+    if a.miss.is_empty() {
+        for s in shots { a.miss.push(Shot { picture: s.picture.clone(), usable: s.usable.clone() }) }
+        for s in others { a.miss.push(Shot { picture: s.picture.clone(), usable: s.usable.clone() }) }
+        c.others = move others
+    }
+    a.capture = .Some(c)
+    a.send(Job { source: .Screen, shots })
+    if last { a.bring_overlay_back(); a.overlay.say("Reading the map...", false, a.ui.now, 60000) }
+}
+fn App.send(mut a: App, move job: Job) { a.reading += 1; a.tasks.push(.Read(job)); a.fresh = true }
+/// Once for each capture: an overlay that is hidden after that stays hidden.
+fn App.bring_overlay_back(mut a: App) {
+    if !a.aside { return }
+    a.aside = false
+    a.overlay.concealed = false
+    a.show_overlay(true)                                        // the answer is wanted in the game
+}
+fn App.map_names(a: App) -> Vec<str> { let out: Vec<str> = []; for m in a.s.data.maps { out.push(m.name.clone()) }; out }
+
+pub fn App.read_file(mut a: App, path: str) needs { Keys } {
+    if path == "" || a.busy() { return }
+    a.go(.Home)
+    a.start(Job { source: .File, name: name_of_file(path), path: path.clone() })
+}
+pub fn App.read_picture(mut a: App, move shot: Shot, name: str) needs { Keys } {
+    if a.busy() { return }
+    a.go(.Home)
+    a.start(Job { source: .File, name: name.clone(), shots: [shot] })
+}
+pub fn App.nothing_to_paste(mut a: App) needs { Keys } { a.go(.Home); a.say("There is no picture on the clipboard. Copy a screenshot of your map first.", true) }
+fn App.start(mut a: App, move job: Job) {
+    a.close_miss()
+    a.names = a.map_names()
+    a.keys.set_busy(.Capture, true)
+    a.say(rp.Reading { source: .File, name: job.name.clone(), ..rp.Reading {} }.started())
+    a.send(move job)
+}
+
+// ---- What came back
+
+/// The number a map has now that had this one when it was read.
+fn App.now(a: App, map: Option<u64>) -> Option<u64> { if map is .Some(i) { if i < a.names.len() { return a.s.data.map_index(a.names[i]) } }; .None }
+
+pub fn App.answered(mut a: App, move answer: Answer) needs { Keys } {
+    if a.reading > 0 { a.reading -= 1 }
+    a.fresh = true
+    if a.capture is .None { a.finished(move answer); return }
+    let .Some(now) = std.mem.take(mut a.capture) else { return }
+    let c = now
+    if answer.opened { c.blank = c.blank && answer.blank }
+    let good = worth_of(answer)
+    if !c.any { c.best = .Some(answer) } else if c.best is .Some(old) { if good > worth_of(old) { c.best = .Some(answer) } }
+    c.any = true
+    if good < 3 {
+        if a.reading > 0 || !c.looks.is_empty() { a.capture = .Some(c); return }        // there is more to come
+        if !c.others.is_empty() && good < 2 {
+            let shots = std.mem.replace(mut c.others, [])
+            a.capture = .Some(c)
+            a.send(Job { source: .Screen, shots })
+            return
+        }
+    }
+    // a map with a ring settles it; what is still to be read is not needed
+    a.tasks = a.tasks.filter({ t => t is .Learn(_) })
+    a.reading = 0
+    if std.mem.take(mut c.best) is .Some(b) { b.blank = c.blank; a.finished(move b) }
+}
+
+/// How much an answer is worth: a map with a ring beats a map alone, and that beats none.
+priv fn worth_of(r: Answer) -> u64 { if !r.opened { 0 } else if r.map is .None { 1 } else if r.rings.is_empty() { 2 } else { 3 } }
+
+/// The next thing for the reader, which takes one at a time.
+pub fn App.next_task(mut a: App) -> Option<Task> { a.tasks.try_remove(0) }
+
+fn App.finished(mut a: App, move answer: Answer) needs { Keys } {
+    a.keys.set_busy(.Capture, false)
+    let screen = answer.source == .Screen
+    let map = a.now(answer.map)
+    let asked = a.now(answer.asked)
+    let reading = rp.Reading { source: answer.source, name: answer.name.clone(), map, asked, strength: answer.strength, hidden: answer.hidden, rings: if map is .None { [] } else { answer.rings.clone() } }
+
+    if answer.asked is .Some(_) {                               // the same picture, read again as the map the player named
+        a.rereading = false
+        a.kept = std.mem.take(mut answer.kept)
+        if !a.pending { a.kept = .None; return }
+        if a.wanted is .Some(w) { if !(asked is .Some(x) && x == w) { a.reread(w); return } }       // another was picked since
+        a.wanted = .None
+        if asked is .None { return }                            // the map left the data meanwhile: the reading stands
+        a.keep_reading(answer, reading)
+        a.back_to_before()
+        a.apply()
+        a.say(a.read.read_again(a.s.data), a.read.map is .None)
+        return
+    }
+    if screen { a.bring_overlay_back(); a.overlay.say("", false, a.ui.now) }
+    if !answer.opened || map is .None {
+        let problem = if answer.opened { reading.no_map() } else { reading.not_opened() }
+        a.go(.Home)
+        a.say(problem, true)
+        if screen { a.overlay.say(problem, true, a.ui.now) }
+        if screen && answer.opened && !a.pending {              // a reading that waits keeps its card
+            a.miss_blank = answer.blank
+            a.miss_notice = Notice {}
+            a.miss_art = []
+            for m in a.miss { a.miss_art.push(Art.new(m.picture.clone())) }
+            a.ui.scroll_to("home", 0.0)
+        } else { a.close_miss() }
+        return
+    }
+    // A map. A reading that was still waiting stands as it is; this one can be discarded back to it.
+    a.close_miss()
+    a.before = .Some(a.s.snapshot())
+    a.pending = true
+    a.wanted = .None
+    a.kept = std.mem.take(mut answer.kept)
+    a.keep_reading(answer, reading)
+    a.apply()
+    a.go(.Home)
+    a.ui.scroll_to("home", 0.0)
+    let summary = a.read.summary(a.s.data)
+    a.say(summary)
+    if a.read.newest_ring() > 0 {
+        a.overlay.set_note("${rp.match_text(a.read.strength)}${if a.read.part_hidden() { ". Part of the map was hidden" } else { "" }}. Not confirmed yet.")
+    } else {
+        a.overlay.set_note("")
+        if screen { a.overlay.say(summary, true, a.ui.now) }
+    }
+}
+fn App.keep_reading(mut a: App, answer: Answer, reading: rp.Reading) {
+    a.read = reading.clone()
+    a.circles = answer.circles.clone()
+    a.read_art = if answer.panel is .Some(p) { .Some(Art.new(p.clone())) } else { .None }
+}
+fn App.back_to_before(mut a: App) { if a.before is .Some(b) { a.s.restore(b) } }
+/// Puts the reading into the session: the map, and every ring from Ring 2 on, numbered as the player corrected them.
+fn App.apply(mut a: App) {
+    if a.read.map is .Some(m) { let _ = a.s.apply_detected_rings(m, a.read.placed(a.s.data)) }
+    else if a.read.asked is .Some(m) { let _ = a.s.set_map(m) }
+    a.overlay.fresh = true
+}
+fn App.drop_reading(mut a: App) {
+    a.pending = false
+    a.wanted = .None
+    a.kept = .None
+    a.before = .None
+    a.read_art = .None
+    a.overlay.set_note("")
+}
+fn App.close_miss(mut a: App) { a.miss = []; a.miss_art = []; a.miss_notice = Notice {} }
+
+// ---- What the player says about it
+
+fn App.confirm(mut a: App) { a.drop_reading(); a.say(a.read.confirmed(a.s.data)) }
+fn App.discard(mut a: App) { a.back_to_before(); a.drop_reading(); a.overlay.fresh = true; a.say(rp.DISCARDED) }
+fn App.new_game(mut a: App) {
+    let had = a.pending || !a.miss.is_empty()
+    let _ = a.s.new_game()
+    a.overlay.fresh = true
+    if !had { return }                                          // the reading belongs to the game that is over
+    a.close_miss()
+    a.drop_reading()
+    a.status = Notice {}
+}
+/// A map was picked: on the card, or with the page's buttons. While a reading waits, that says which map the picture shows.
+fn App.choose_map(mut a: App, map: u64) {
+    let _ = a.s.set_map(map)
+    a.overlay.fresh = true
+    if !a.pending { return }
+    if a.busy() { a.wanted = .Some(map); return }               // asked for when the one that runs is back
+    if a.read.shown_map() is .Some(m) { if m == map { return } }
+    a.wanted = .Some(map)
+    a.reread(map)
+}
+fn App.reread(mut a: App, map: u64) {
+    let .Some(shot) = std.mem.take(mut a.kept) else { a.wanted = .None; return }
+    a.names = a.map_names()
+    a.rereading = true
+    a.keys.set_busy(.Capture, true)
+    a.say(rp.reading_again_as(a.s.data, map))
+    a.send(Job { source: a.read.source, name: a.read.name.clone(), shots: [shot], only: .Some(map) })
+}
+fn App.choose_ring(mut a: App, ring: i64) {
+    let newest = a.read.newest_ring()
+    if !a.pending || newest == 0 || ring == newest { return }
+    a.read.renumber(ring)
+    a.back_to_before()
+    a.apply()
+    a.say(a.read.renumbered())
+}
+
+/// The page of one location: Ring 2 centered on it, in a game of its own.
+fn App.show_place(mut a: App, map: str, poi: str) {
+    a.place_map = map.clone()
+    a.place_poi = poi.clone()
+    a.place_view = MapView { near: true }
+    let p = if std.mem.take(mut a.preview) is .Some(old) { old } else { rp.Session.new(a.s.data.clone()) }
+    let _ = p.new_game()
+    if p.data.map_index(map) is .Some(i) {
+        let _ = p.set_map(i)
+        let _ = p.new_game()
+        let spot: Option<rp.Point> = .None
+        for z in p.data.maps[i].pois { if z.name == poi && !z.is_placeholder() { spot = .Some(rp.Point { x: z.x, y: z.y }) } }
+        if spot is .Some(q) { let _ = p.place_ring(2, q.x, q.y) }
+    }
+    a.preview = .Some(p)
+}

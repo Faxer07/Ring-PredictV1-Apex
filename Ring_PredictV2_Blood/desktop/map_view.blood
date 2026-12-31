@@ -1,0 +1,466 @@
+//! The map: its picture, the rings, the odds and the names, and how taps, drags and keys move a ring.
+namespace rp.desk
+
+priv const GLIDE: f64 = 380.0               // milliseconds
+priv const TAP_PAUSE: i64 = 450             // a second tap sooner than this is the same tap
+priv const KEY_RUN: i64 = 900               // arrow keys closer together than this are one step for Undo
+
+@derive(Copy, Eq)
+priv struct View { x: f64 = 0.0, y: f64 = 0.0, span: f64 = 1.0 }
+@derive(Copy)
+priv struct Grab { drags: bool, moved: bool, x: f64, y: f64, from_x: f64, from_y: f64, ring: i64 }
+
+pub struct MapView {
+    near: bool = false,                     // close up on the ring
+    priv view: View = View {},
+    priv from: View = View {},
+    priv to: View = View {},
+    priv began: Option<i64> = .None,        // when the view started to glide
+    priv shown: Option<str> = .None,        // the map it was last painted for
+    priv was_example: bool = false,
+    priv grab: Option<Grab> = .None,
+    priv tapped: i64 = -10000,
+    priv nudged: i64 = -10000,
+    priv nudged_to: Option<rp.Point> = .None,
+    priv pulsed: Option<i64> = .None,       // when it was pointed at
+    priv most: svg.PathBuf = svg.PathBuf { cmds: [] },    // the odds' two shapes, in meters
+    priv half: svg.PathBuf = svg.PathBuf { cmds: [] },
+    priv odds_of: Option<(f64, f64, f64, f64)> = .None,
+}
+
+priv fn zoom_width(ring: i64) -> f64 { if ring <= 2 { 2.26 } else if ring == 3 { 2.7 } else { 3.0 } }
+priv fn radius(m: rp.MapInfo, ring: i64) -> f64 { m.ring_radii[(ring - 1).to_u64()] }
+
+/// The outline of the cells at or above a level, rounded off: each corner is a curve between the middles of its sides.
+priv fn smooth(loops: Vec<Vec<rp.Point>>) -> svg.PathBuf {
+    let out = svg.path_buf_new(0)
+    for l in loops {
+        let n = l.len()
+        if n < 3 { continue }
+        out.move_to((l[0].x + l[1].x) / 2.0, (l[0].y + l[1].y) / 2.0)
+        for i in 1..(n + 1) {
+            let a = l[i % n]
+            let b = l[(i + 1) % n]
+            out.quad_to(a.x, a.y, (a.x + b.x) / 2.0, (a.y + b.y) / 2.0)
+        }
+        out.close()
+    }
+    out
+}
+
+priv fn MapView.home(v: MapView, s: rp.Session) -> View {
+    let .Some(i) = s.map else { return View {} }
+    let m = s.data.maps[i]
+    let ring = if v.near { s.adjustable() } else { s.parent() }
+    if ring is .Some(r) { return View { x: r.x, y: r.y, span: (radius(m, r.n) * zoom_width(r.n)).max(1.0) } }
+    View { x: m.view_center.x, y: m.view_center.y, span: m.view_span.max(1.0) }
+}
+priv fn MapView.glide(mut v: MapView, to: View, now: i64, at_once: bool) {
+    if at_once { v.view = to; v.to = to; v.began = .None; return }
+    if to == v.to { return }
+    v.from = v.view
+    v.to = to
+    v.began = .Some(now)
+}
+/// Catches up with the session: another map, another ring, other odds.
+priv fn MapView.follow(mut v: MapView, s: rp.Session, now: i64) {
+    let name = s.map_name()
+    let other = !(v.shown is .Some(old) && old == name)
+    if other { if v.shown is .Some(_) { v.near = false }; v.shown = .Some(name); v.nudged_to = .None }
+    let example = s.focus().example
+    if example && !v.was_example { v.near = false }             // there is no ring of yours left to be close to
+    v.was_example = example
+    if s.adjustable() is .None { v.near = false }
+    let p = s.prediction
+    let mark = (p.x, p.y, p.ring.to_f64() + p.heat.len().to_f64() * 10.0, p.weight)
+    if other || !(v.odds_of is .Some(old) && old == mark) {
+        v.odds_of = .Some(mark)
+        v.most = if p.has_odds() { smooth(rp.contour(p, p.level80)) } else { svg.path_buf_new(0) }
+        v.half = if p.has_odds() { smooth(rp.contour(p, p.level50)) } else { svg.path_buf_new(0) }
+    }
+    let dragging = v.grab is .Some(g) && g.moved
+    v.glide(v.home(s), now, other || dragging)
+    if v.began is .Some(start) {
+        let t = ((now - start).to_f64() / GLIDE).clamp(0.0, 1.0)
+        let e = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
+        let ratio = v.to.span / v.from.span
+        let span = v.from.span * (ratio.ln() * e).exp()
+        // the middle moves in step with the width, so that the ring zoomed in on never swings out of the panel
+        let part = if (ratio - 1.0).abs() < 0.02 { e } else { (v.from.span - span) / (v.from.span - v.to.span) }
+        if t >= 1.0 { v.view = v.to; v.began = .None } else { v.view = View { x: v.from.x + (v.to.x - v.from.x) * part, y: v.from.y + (v.to.y - v.from.y) * part, span } }
+    }
+}
+pub fn MapView.toggle(mut v: MapView, s: rp.Session) { v.near = !v.near && s.adjustable() is .Some(_) }
+pub fn MapView.point_at(mut v: MapView, now: i64) { v.pulsed = .Some(now) }
+
+/// Taps, drags, keys and the wheel. Says whether a ring moved.
+priv fn MapView.take(mut v: MapView, mut u: Ui, a: Area, mut s: rp.Session, wheel: bool) -> bool {
+    let .Some(i) = s.map else { return false }
+    let id = "map"
+    u.stop_at(id, a)
+    let over = u.hovers(id, a)
+    let did = false
+    if over { u.cursor = if v.grab is .Some(g) && g.moved && g.drags { .Grip } else if v.near { .Hand } else { .Cross } }
+    if u.pressed && over {
+        u.held = "map"
+        u.focus = "map"
+        v.glide(v.home(s), u.now, true)                         // a press cuts a running zoom short
+        let here = s.adjustable()
+        let (mx, my) = v.meters(a, u.x, u.y)
+        let on_ring = here is .Some(r) && (mx - r.x).hypot(my - r.y) < radius(s.data.maps[i], r.n)
+        v.grab = .Some(Grab { drags: here is .Some(_) && (v.near || on_ring), moved: false, x: u.x, y: u.y, from_x: if here is .Some(r) { r.x } else { 0.0 }, from_y: if here is .Some(r) { r.y } else { 0.0 }, ring: if here is .Some(r) { r.n } else { s.stage } })
+    }
+    if v.grab is .Some(now) {
+        let g = now
+        if u.held != id { v.grab = .None } else {
+            let dx = u.x - g.x
+            let dy = u.y - g.y
+            if !g.moved && dx.hypot(dy) >= 8.0 { g.moved = true; if g.drags { s.begin_drag() } }
+            if g.moved && g.drags {
+                // zoomed in, the ring stays put and the map slides under it
+                let per = v.view.span / a.w * if v.near { -1.0 } else { 1.0 }
+                did = s.drag_ring(g.ring, g.from_x + dx * per, g.from_y + dy * per)
+            }
+            v.grab = .Some(g)
+            if u.released {
+                v.grab = .None
+                if !g.moved && u.now - v.tapped >= TAP_PAUSE {
+                    v.tapped = u.now
+                    let (mx, my) = v.meters(a, u.x, u.y)
+                    v.near = true                               // a placed ring is shown close up, ready to be adjusted
+                    did = s.place_ring(s.stage, mx, my)
+                }
+            }
+        }
+    }
+    if u.over(a) && u.wheel != 0.0 && wheel && s.adjustable() is .Some(_) && (u.wheel > 0.0) != v.near { v.near = u.wheel > 0.0; u.wheel = 0.0; u.changed = true }
+    if u.focus == id {
+        for (code, x, y) in [(0x25u32, -1.0f64, 0.0f64), (0x27, 1.0, 0.0), (0x26, 0.0, -1.0), (0x28, 0.0, 1.0)] {
+            let far = false
+            for k in u.keys { if k.code == code && k.shift { far = true } }
+            if s.adjustable() is .Some(r) {
+                if !u.took(code) { continue }
+                let run = u.now - v.nudged <= KEY_RUN && v.nudged_to is .Some(p) && p.x == r.x && p.y == r.y
+                if !run { s.begin_drag() }
+                v.nudged = u.now
+                let by = (if r.n <= 2 { 10.0 } else if r.n == 3 { 5.0 } else { 2.0 }) * if far { 5.0 } else { 1.0 }
+                did = s.drag_ring(r.n, r.x + x * by, r.y + y * by)
+                if s.adjustable() is .Some(to) { v.nudged_to = .Some(rp.Point { x: to.x, y: to.y }) }
+            }
+        }
+        if u.took(KEY_ENTER) || u.took(KEY_SPACE) {
+            if s.adjustable() is .Some(_) { v.toggle(s); u.changed = true } else {
+                let h = v.home(s)                               // no ring yet: start it in the middle of what is on show
+                v.near = true
+                did = s.place_ring(s.stage, h.x, h.y)
+            }
+        }
+    }
+    if did { if v.grab is .Some(_) { u.moving = true } else { u.changed = true } }       // a drag is shown again soon enough
+    did
+}
+priv fn MapView.meters(v: MapView, a: Area, x: f64, y: f64) -> (f64, f64) {
+    let k = a.w / v.view.span
+    (v.view.x + (x - a.x - a.w / 2.0) / k, v.view.y + (y - a.y - a.h / 2.0) / k)
+}
+
+// ---- Names
+
+pub fn split_name(name: str) -> Vec<str> {
+    let words: Vec<str> = []
+    for w in name.split(" ") { if w != "" { words.push(w.clone()) } }
+    if name.char_count() < 11 || words.len() < 2 { return [name.clone()] }
+    let best: Vec<str> = []
+    let gap: i64 = 99
+    for cut in 1..words.len() {
+        let one = ""
+        let two = ""
+        for i in 0..words.len() { if i < cut { one = if one == "" { words[i].clone() } else { "$one ${words[i]}" } } else { two = if two == "" { words[i].clone() } else { "$two ${words[i]}" } } }
+        let d = (one.char_count().to_i64() - two.char_count().to_i64()).abs()
+        if d < gap { gap = d; best = [one, two] }
+    }
+    best
+}
+priv fn signed_area(g: Vec<rp.Point>) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0..g.len() { let p = g[i]; let q = g[(i + 1) % g.len()]; sum += (p.x * q.y - q.x * p.y) / 2.0 }
+    sum
+}
+priv fn middle(g: Vec<rp.Point>) -> rp.Point {
+    let s = 6.0 * signed_area(g)
+    if s == 0.0 { return g[0] }
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    for i in 0..g.len() { let p = g[i]; let q = g[(i + 1) % g.len()]; let t = p.x * q.y - q.x * p.y; x += (p.x + q.x) * t; y += (p.y + q.y) * t }
+    rp.Point { x: x / s, y: y / s }
+}
+priv fn inside(g: Vec<rp.Point>, x: f64, y: f64) -> bool {
+    let hit = false
+    let j = g.len() - 1
+    for i in 0..g.len() {
+        let a = g[i]
+        let b = g[j]
+        if (a.y > y) != (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x { hit = !hit }
+        j = i
+    }
+    hit
+}
+/// The part of a location that is in the panel; empty when only a sliver is.
+priv fn visible_part(move g: Vec<rp.Point>, a: Area, zoomed: bool) -> Vec<rp.Point> {
+    for edge in 0..4i64 {
+        let out: Vec<rp.Point> = []
+        for i in 0..g.len() {
+            let p = g[i]
+            let q = g[(i + 1) % g.len()]
+            let d = from_edge(a, edge, p)
+            let e = from_edge(a, edge, q)
+            if d >= 0.0 { out.push(p) }
+            if d * e < 0.0 { let t = d / (d - e); out.push(rp.Point { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t }) }
+        }
+        g = move out
+        if g.len() < 3 { return [] }
+    }
+    if signed_area(g).abs() < (if zoomed { 1800.0 } else { 300.0 }) { [] } else { g }
+}
+priv fn from_edge(a: Area, edge: i64, p: rp.Point) -> f64 {
+    match edge { 0 => p.x - a.x - 8.0, 1 => a.right() - 8.0 - p.x, 2 => p.y - a.y - 8.0, _ => a.bottom() - 8.0 - p.y }
+}
+
+priv struct Name { lines: Vec<str>, wide: f64, at: rp.Point, ground: Vec<rp.Point> }
+
+/// What names have to keep clear of.
+priv struct Free { room: Area, taken: Vec<Area>, x: f64, y: f64, r: f64, size: f64 }
+
+priv fn Free.fits(mut f: Free, mut p: Paper, lines: Vec<str>, wide: f64, x: f64, y: f64, over_line: bool) -> bool {
+    let tall = lines.len().to_f64() * f.size
+    let b = area(x - wide / 2.0 - 2.0, y - tall / 2.0 - 1.0, wide + 4.0, tall + 2.0)
+    if !(b.x > f.room.x + 3.0 && b.y > f.room.y + 3.0 && b.right() < f.room.right() - 3.0 && b.bottom() < f.room.bottom() - 3.0) { return false }
+    for t in f.taken { if b.meets(t) { return false } }
+    let nearest = (b.x - f.x).max(0.0).max(f.x - b.right()).hypot((b.y - f.y).max(0.0).max(f.y - b.bottom()))
+    let farthest = (f.x - b.x).max(b.right() - f.x).hypot((f.y - b.y).max(b.bottom() - f.y))
+    if !over_line && nearest < f.r + 5.0 && farthest > f.r - 5.0 { return false }       // on the ring's line
+    let t = display(f.size.round())
+    for i in 0..lines.len() {
+        let w = p.wide(lines[i], t)
+        // names outside the ring are a shade quieter
+        p.letters(lines[i], t, x - w / 2.0, y - tall / 2.0 + f.size * (i.to_f64() + 0.8), if nearest > f.r { ink_of(0xD8) } else { WHITE }, 3.5)
+    }
+    f.taken.push(area(b.x - f.size * 0.6, b.y, b.w + f.size * 1.2, b.h))                // names side by side must not read as one
+    true
+}
+priv fn ordered(a: f64, b: f64) -> std.Ordering { if a < b { .Less } else if b < a { .Greater } else { .Equal } }
+priv fn ink_of(gray: u8) -> Ink { Ink { r: gray, g: gray, b: gray } }
+
+/// At the location's own point, or at the nearest free place inside it, or up to so far beside it.
+priv fn Free.write(mut f: Free, mut p: Paper, n: Name, over_line: bool, beside: f64, gap: f64) -> bool {
+    if f.fits(mut p, n.lines, n.wide, n.at.x, n.at.y, over_line) { return true }
+    let left: f64 = 1.0e9
+    let top: f64 = 1.0e9
+    let right: f64 = -1.0e9
+    let bottom: f64 = -1.0e9
+    for g in n.ground { left = left.min(g.x); right = right.max(g.x); top = top.min(g.y); bottom = bottom.max(g.y) }
+    let places: Vec<rp.Point> = []
+    let y = top - beside + gap
+    while y < bottom + beside {
+        let x = left - beside + gap
+        while x < right + beside { if beside > 0.0 || inside(n.ground, x, y) { places.push(rp.Point { x, y }) }; x += gap }
+        y += gap
+    }
+    let at = n.at
+    places.sort_by { a, b => ordered((a.x - at.x).hypot(a.y - at.y), (b.x - at.x).hypot(b.y - at.y)) }
+    for q in places { if f.fits(mut p, n.lines, n.wide, q.x, q.y, over_line) { return true } }
+    false
+}
+
+// ---- Painting
+
+/// How the map is shown.
+pub struct Shown { interactive: bool = true, wheel: bool = true, covered: Vec<Area> = [] }
+
+/// The width a scale's bar stands for.
+priv fn scale_unit(span: f64) -> i64 { if span > 1500.0 { 250 } else if span > 500.0 { 100 } else if span > 250.0 { 50 } else { 25 } }
+
+/// Paints the map and takes what was done to it. Says whether a ring moved.
+pub fn Ui.map(mut u: Ui, mut v: MapView, mut s: rp.Session, art: Option<view Art>, a: Area, how: Shown) -> bool {
+    let did = how.interactive && v.take(mut u, a, mut s, how.wheel)
+    v.follow(s, u.now)
+    if v.began is .Some(_) { u.moving = true }
+    let .Some(index) = s.map else { u.p.panel(a, CARD_ROUND, .Some(SURFACE)); return did }
+    let m = s.data.maps[index]
+    let k = a.w / v.view.span
+    let ox = a.x + a.w / 2.0 - v.view.x * k
+    let oy = a.y + a.h / 2.0 - v.view.y * k
+    let f = s.focus()
+    let S = rp.stage_tuning(f.n)
+    let rx = f.x * k + ox
+    let ry = f.y * k + oy
+    let rr = radius(m, f.n) * k
+    u.p.lift(a)
+
+    // the picture, or the locations as flat shapes when there is none
+    u.p.fill(a, ink_named(m.background) ?? ink_of(0x14))
+    let size = m.size_meters
+    if art is .Some(picture) {
+        let x0 = ((a.x - ox) / k).max(0.0)
+        let y0 = ((a.y - oy) / k).max(0.0)
+        let x1 = ((a.right() - ox) / k).min(size)
+        let y1 = ((a.bottom() - oy) / k).min(size)
+        if x1 > x0 && y1 > y0 { u.p.picture(picture, area(x0 * k + ox, y0 * k + oy, (x1 - x0) * k, (y1 - y0) * k), area(x0 / size, y0 / size, (x1 - x0) / size, (y1 - y0) / size)) }
+    } else {
+        for z in m.pois {
+            if z.outline.len() < 3 { continue }
+            let shape = svg.path_buf_new(0)
+            for i in 0..z.outline.len() { if i == 0 { shape.move_to(z.outline[i].x, z.outline[i].y) } else { shape.line_to(z.outline[i].x, z.outline[i].y) } }
+            shape.close()
+            u.p.outline(shape, k, ox, oy, WHITE.with(0.08))
+            u.p.outline(shape, k, ox, oy, WHITE.with(0.28), 1.0)
+        }
+    }
+
+    // the odds, kept to where the ring can still close
+    let p = s.prediction
+    if p.has_odds() {
+        let r = (p.limit + S.tap * 0.8) * k
+        let on = around(a, rx, ry, r)
+        if on.w > 0.0 && on.h > 0.0 {
+            u.p.lift(on)
+            u.p.outline(v.most, k, ox, oy, RED.with(MOST_SHADE))
+            u.p.outline(v.half, k, ox, oy, RED.with(HALF_SHADE))
+            u.p.outline(v.most, k, ox, oy, RED.with(0.85), 1.0)
+            u.p.outline(v.half, k, ox, oy, RED_HOVER, 1.6)
+            u.p.lay(on, .Some((rx, ry, r)))
+        }
+    }
+
+    u.p.dim_outside(a, rx, ry, rr, 0.32)
+
+    // your other rings, thin; a ring still to come is dashed
+    for n in 2..5i64 {
+        if n == f.n { continue }
+        if s.ring(n) is .Some(o) {
+            let r = radius(m, n) * k
+            let dash = if n > f.n { 6.0 } else { 0.0 }
+            u.p.ring(o.x * k + ox, o.y * k + oy, r, BLACK.with(0.6), 3.5, dash, 5.0)
+            u.p.ring(o.x * k + ox, o.y * k + oy, r, WHITE.with(0.75), 1.5, dash, 5.0)
+        }
+    }
+    // the ring the odds come from; the example is dashed
+    u.p.ring(rx, ry, rr, BLACK, 6.5)
+    u.p.ring(rx, ry, rr, WHITE, 3.0, if f.example { 10.0 } else { 0.0 }, 7.0)
+
+    let zoomed = v.view.span < radius(m, f.n) * 4.0
+    let big = if a.w > 520.0 { 1.2 } else { 1.0 }
+    let free = Free { room: a, taken: how.covered.clone(), x: rx, y: ry, r: rr, size: (if zoomed { 14.0 } else { 12.0 }) * if a.w > 520.0 { 1.12 } else { 1.0 } }
+
+    // the pull center, with a dotted line to the ring
+    let cx = m.pull_center.x * k + ox
+    let cy = m.pull_center.y * k + oy
+    let gone = (rx - cx).hypot(ry - cy)
+    let seen = a.holds(cx, cy)
+    if seen && gone > 24.0 {
+        let ax = (rx - cx) / gone
+        let ay = (ry - cy) / gone
+        let t: f64 = 13.0
+        while t < gone - 9.0 { u.p.line([(cx + ax * t, cy + ay * t), (cx + ax * (t + 1.0), cy + ay * (t + 1.0))], WHITE.with(0.69), 2.0); t += 7.0 }
+    }
+    if seen {
+        for (width, c) in [(6.0f64, BLACK), (2.2, WHITE)] { u.p.line([(cx - 9.0, cy), (cx + 9.0, cy)], c, width); u.p.line([(cx, cy - 9.0), (cx, cy + 9.0)], c, width) }
+        free.taken.push(area(cx - 13.0, cy - 13.0, 26.0, 26.0))
+    }
+    // the middle of the ring
+    u.p.dot(rx, ry, 5.5, BLACK)
+    u.p.dot(rx, ry, 3.5, WHITE)
+    free.taken.push(area(rx - 7.0, ry - 7.0, 14.0, 14.0))
+
+    // the three spots: a dashed circle each, and a numbered badge
+    if !p.spots.is_empty() {
+        let on = around(a, rx, ry, rr)
+        if on.w > 0.0 && on.h > 0.0 {
+            u.p.lift(on)
+            for q in p.spots {
+                u.p.ring(q.x * k + ox, q.y * k + oy, S.spot * k, BLACK.with(0.56), 3.4, 5.0, 4.0)
+                u.p.ring(q.x * k + ox, q.y * k + oy, S.spot * k, RED, 1.5, 5.0, 4.0)
+            }
+            u.p.lay(on, .Some((rx, ry, rr)))
+        }
+    }
+    let i = p.spots.len()
+    while i > 0 {
+        i -= 1
+        let q = p.spots[i]
+        let x = q.x * k + ox
+        let y = q.y * k + oy
+        let r = (if i > 0 { 9.0 } else { 12.0 }) * big * if zoomed { 1.15 } else { 1.0 }
+        if zoomed {                                             // close up there is room for the figure too
+            let above = (x - rx).hypot(y + r + 12.0 * big - ry) < (if i > 0 { 24.0 } else { 30.0 }) * big
+            let t = display(((if i > 0 { 18.0 } else { 25.0 }) * big).round())
+            let text = rp.percent(q.p)
+            u.p.letters(text, t, x - u.p.wide(text, t) / 2.0, if above { y - r - 6.0 } else { y + r + (if i > 0 { 18.0 } else { 23.0 }) * big }, WHITE, 5.0)
+        }
+        let side = (2.0 * r).round()
+        let b = area((x - r).round(), (y - r).round(), side, side)
+        u.p.panel(b.inner(-1.5), BADGE_ROUND + 2.0, .Some(BLACK))
+        u.p.badge(b, i + 1)
+        let low = if zoomed { 26.0 * big } else { 0.0 }
+        free.taken.push(area(x - r - 5.0, y - r - 3.0 - low, 2.0 * r + 10.0, 2.0 * r + 6.0 + 2.0 * low))
+    }
+
+    // the scale, inside the corner bracket
+    let unit = scale_unit(v.view.span)
+    let long = unit.to_f64() * k
+    let wide = long + 26.0 + u.p.wide("$unit M", display(13.0))
+    free.taken.push(area(a.x, a.y, wide + 24.0, 48.0))
+    u.p.panel(area(a.x + 18.0, a.y + 18.0, wide, 24.0), BADGE_ROUND, .Some(BLACK.with(0.75)))
+    u.p.line([(a.x + 26.0, a.y + 26.0), (a.x + 26.0, a.y + 32.0), (a.x + 26.0 + long, a.y + 32.0), (a.x + 26.0 + long, a.y + 26.0)], RED, 1.5)
+    u.p.letters("$unit M", display(13.0), a.x + 33.0 + long, a.y + 34.5, WHITE)
+
+    // names, the biggest locations first, wherever one fits
+    let t = display(free.size.round())
+    if seen { let w = u.p.wide("PULL CENTER", t); for off in [23.0f64, -23.0, 34.0] { if free.fits(mut u.p, ["PULL CENTER"], w, cx, cy + off, false) { break } } }
+    let order: Vec<u64> = []
+    for j in 0..m.pois.len() { if !m.pois[j].is_placeholder() { order.push(j) } }
+    order.sort_by { x, y => ordered(m.pois[y].area(), m.pois[x].area()) }
+    let names: Vec<Name> = []
+    for j in order {
+        let z = m.pois[j]
+        let at = rp.Point { x: z.x * k + ox, y: z.y * k + oy }
+        let ground: Vec<rp.Point> = []
+        if z.outline.len() >= 3 { for q in z.outline { ground.push(rp.Point { x: q.x * k + ox, y: q.y * k + oy }) } }
+        else { for n in 0..16 { let turn = n.to_f64() * std.f64.PI / 8.0; ground.push(rp.Point { x: at.x + turn.cos() * rp.BARE_RADIUS * k, y: at.y - turn.sin() * rp.BARE_RADIUS * k }) } }
+        ground = visible_part(move ground, a, zoomed)
+        if ground.is_empty() { continue }
+        if !inside(ground, at.x, at.y) { at = middle(ground) }
+        let lines = split_name(z.name.upper())
+        let w: f64 = 0.0
+        for l in lines { w = w.max(u.p.wide(l, t)) }
+        names.push(Name { lines, wide: w, at, ground })
+    }
+    // the whole map names every location: those left may cross the ring's line, or stand beside their location
+    let gap = if zoomed { 14.0 } else { 8.0 }
+    for (over_line, beside) in [(false, 0.0f64), (true, 0.0), (true, 40.0)] {
+        if zoomed && over_line { break }
+        let left: Vec<Name> = []
+        names.reverse()
+        while names.try_pop() is .Some(n) { if !free.write(mut u.p, n, over_line, beside, gap) { left.push(n) } }
+        names = move left
+    }
+
+    // corner brackets
+    for (x, y, dx, dy) in [(a.x + 10.0, a.y + 10.0, 1.0f64, 1.0f64), (a.right() - 10.0, a.y + 10.0, -1.0, 1.0), (a.x + 10.0, a.bottom() - 10.0, 1.0, -1.0), (a.right() - 10.0, a.bottom() - 10.0, -1.0, -1.0)] {
+        u.p.line([(x + 24.0 * dx, y), (x, y), (x, y + 24.0 * dy)], RED, 1.5)
+    }
+    u.p.lay(a, .None, CARD_ROUND)
+    if v.pulsed is .Some(when) {                                // a red frame that fades: "this is where to tap"
+        let t = (u.now - when).to_f64() / 700.0
+        if t >= 1.0 { v.pulsed = .None } else { u.p.panel(a, CARD_ROUND, .None, .Some(RED.with(1.0 - t * t)), 4.0); u.moving = true }
+    }
+    if how.interactive && u.framed("map") { u.frame(a, CARD_ROUND) }
+    did
+}
+
+/// The part of the panel a circle takes up, on whole units.
+priv fn around(a: Area, x: f64, y: f64, r: f64) -> Area {
+    let left = a.x.max((x - r).floor() - 1.0)
+    let top = a.y.max((y - r).floor() - 1.0)
+    area(left, top, a.right().min((x + r).ceil() + 1.0) - left, a.bottom().min((y + r).ceil() + 1.0) - top)
+}

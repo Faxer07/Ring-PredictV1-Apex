@@ -1,0 +1,439 @@
+//! The Home page: the map, the rings and what the odds say, in one of three arrangements.
+namespace rp.desk
+
+const WIDE_FROM: f64 = 1040.0               // a narrower window is one scrolling column
+const MARGIN: f64 = 24.0
+const GAP: f64 = 16.0
+const BETWEEN: f64 = 28.0                   // from the map to the answer
+const HEADLINE: str = "CALL THE LAST RING BEFORE IT CLOSES"
+const SUBTEXT: str = "UPLOAD A SCREENSHOT OF YOUR MAP, OR TAP THE MIDDLE OF YOUR NEWEST RING."
+
+/// The headline as big as one line of this width allows; where not even the smallest fits it takes two.
+priv fn Ui.headline_for(u: Ui, w: f64) -> f64 {
+    let size: f64 = 44.0
+    while size > 34.0 && u.p.wide(HEADLINE, display(size)) + 2.0 > w { size -= 1.0 }
+    size
+}
+
+pub struct KeyHint { keys: str, does: str }
+priv struct Hint { key: Area, text: Area }
+/// Where the hotkeys and what they do go, and how tall that is.
+priv fn Ui.hint_places(u: Ui, w: f64, lead: str, hints: Vec<KeyHint>) -> (Vec<Hint>, f64) {
+    let out: Vec<Hint> = []
+    if hints.is_empty() { return (out, 0.0) }
+    let x = u.p.wide(lead, body(14.0)).ceil() + 14.0
+    let y: f64 = 0.0
+    for h in hints {
+        let key = u.p.wide(h.keys, display(13.0)).ceil() + 14.0
+        let text = u.p.wide(h.does, body(14.0)).ceil() + 1.0
+        if x > 0.0 && x + key + 8.0 + text > w { x = 0.0; y += 28.0 }
+        out.push(Hint { key: area(x, y + 1.0, key, 22.0), text: area(x + key + 8.0, y, text.min((w - x - key - 8.0).max(1.0)), 24.0) })
+        x += key + 8.0 + text + 22.0
+    }
+    (out, y + 24.0)
+}
+priv fn Ui.hints(mut u: Ui, x: f64, y: f64, w: f64, lead: str, hints: Vec<KeyHint>) -> f64 {
+    let (places, tall) = u.hint_places(w, lead, hints)
+    if hints.is_empty() { return 0.0 }
+    u.p.text(area(x, y, w, 24.0), lead, body(14.0), GRAY)
+    for i in 0..places.len() {
+        let k = places[i].key
+        let t = places[i].text
+        u.p.panel(area(x + k.x, y + k.y, k.w, k.h), BADGE_ROUND, .Some(RAISED), .Some(OUTLINE))
+        u.p.text(area(x + k.x, y + k.y, k.w, k.h), hints[i].keys, display(13.0), WHITE, .Middle)
+        u.p.text(area(x + t.x, y + t.y, t.w + 1.0, t.h), hints[i].does, body(14.0), GRAY)
+    }
+    tall
+}
+
+/// The hotkeys that work, and what to say about one that Windows refused.
+fn App.key_hints(a: App) -> (Vec<KeyHint>, str) {
+    let hints: Vec<KeyHint> = []
+    let refused: Vec<str> = []
+    let capture = a.keys.binding(.Capture).text()
+    let overlay = a.keys.binding(.Overlay).text()
+    if a.keys.error(.Capture) == "" { hints.push(KeyHint { keys: capture, does: "Read the map off your screen" }) } else { refused.push(capture) }
+    if a.settings.overlay_on { if a.keys.error(.Overlay) == "" { hints.push(KeyHint { keys: overlay, does: "Show or hide the overlay" }) } else { refused.push(overlay) } }
+    let trouble = if refused.is_empty() { "" } else if refused.len() == 2 { "${refused[0]} and ${refused[1]} could not be registered. Pick other hotkeys in Settings." }
+        else { "${refused[0]} could not be registered. Pick another hotkey in Settings." }
+    (hints, trouble)
+}
+
+/// One of the three cards that say which ring is being placed.
+priv fn Ui.ring_card(mut u: Ui, a: Area, ring: i64, caption: str, chosen: bool, placed: bool, on: bool) -> bool {
+    let id = "ring $ring"
+    let done = u.press(id, a, on)
+    let hover = on && u.hovers(id, a)
+    let down = hover && u.down
+    let fill = if chosen { if hover { RED_HOVER } else { RED_FILL } } else if down { RAISED_HOVER } else if hover { RAISED } else { SURFACE }
+    let edge: Option<Ink> = if chosen { .None } else { .Some(OUTLINE) }
+    u.p.panel(a, CARD_ROUND, .Some(fill), edge)
+    // four circles, one inside the other; this card's ring is the strong one
+    let x = a.x + 31.0
+    let y = (a.y + a.h / 2.0).round()
+    let radii: [f64; 4] = [16.5, 12.5, 8.5, 4.5]
+    let own = if chosen { WHITE } else { RED }
+    for n in 0..4 { if n.to_i64() + 1 != ring { u.p.ring(x, y, radii[n], if chosen { WHITE.over(0.6, fill) } else { OUTLINE }, 1.0) } }
+    u.p.ring(x, y, radii[(ring - 1).to_u64()], own, 3.0)
+    if placed { u.p.dot(x, y, 2.0, own) }                       // its middle is known: it is on the map
+    let left = a.x + 61.0
+    let wide = a.right() - 13.0 - left
+    let tall = u.p.height(caption, body(13.0), wide)
+    let top = a.y + (a.h - 21.0 - if caption == "" { 0.0 } else { 2.0 + tall }) / 2.0
+    u.p.text(area(left, top, wide, 21.0), "RING $ring", display(19.0), WHITE)
+    let _ = u.p.write(left, (top + 23.0).round(), wide, caption, body(13.0), if chosen { WHITE } else { GRAY })
+    if u.framed(id) { u.frame(a, CARD_ROUND) }
+    done
+}
+fn App.ring_cards(mut a: App, x: f64, y: f64, w: f64, least: f64) -> f64 {
+    let each = (w - 24.0) / 3.0
+    let tall = least
+    for n in 2..5i64 { tall = tall.max(20.0 + (23.0 + a.ui.p.height(a.s.ring_caption(n), body(13.0), each - 74.0)).max(36.0)) }
+    for n in 2..5i64 {
+        let at = area(x + (n - 2).to_f64() * (each + 12.0), y, each, tall)
+        if a.ui.ring_card(at, n, a.s.ring_caption(n), a.s.stage == n, a.s.ring(n) is .Some(_), a.s.map is .Some(_)) { let _ = a.s.set_stage(n); a.overlay.fresh = true }
+    }
+    tall
+}
+
+/// Three and two for the five maps; with more than eight there are more rows.
+priv fn in_a_row(maps: u64) -> u64 { std.num.clamp((maps + 1) / 2, 3, 4) }
+priv fn rows_tall(maps: u64) -> f64 { if maps == 0 { 0.0 } else { let rows = (maps + in_a_row(maps) - 1) / in_a_row(maps); rows.to_f64() * 42.0 - 8.0 } }
+fn App.map_buttons(mut a: App, x: f64, y: f64, w: f64) -> f64 {
+    let count = a.s.data.maps.len()
+    let across = in_a_row(count)
+    let picked: Option<u64> = .None
+    for i in 0..count {
+        let here = std.num.min(across, count - i / across * across).to_f64()
+        let each = (w - (here - 1.0) * 8.0) / here
+        let at = area(x + (i % across).to_f64() * (each + 8.0), y + (i / across).to_f64() * 42.0, each, 34.0)
+        let name = a.s.data.maps[i].name.upper()
+        let chosen = a.s.map is .Some(m) && m == i
+        if a.ui.button("map $i", at, name, if chosen { .Chosen } else { .Choice }, true) { picked = .Some(i) }
+    }
+    if picked is .Some(i) { a.choose_map(i) }
+    rows_tall(count)
+}
+
+/// The map with its buttons over it.
+fn App.the_map(mut a: App, at: Area, wheel: bool) {
+    let zoom_w = a.ui.button_width("ZOOM OUT", true)
+    let undo_w = a.ui.button_width("UNDO", true)
+    let zoom = area(at.x + 16.0, at.bottom() - 50.0, zoom_w, 34.0)
+    let undo = area(at.right() - 16.0 - undo_w, at.bottom() - 50.0, undo_w, 34.0)
+    let can_zoom = a.s.adjustable() is .Some(_)
+    let can_undo = a.s.can_undo()
+    let covered: Vec<Area> = []
+    if can_zoom { covered.push(zoom.inner(-6.0)) }
+    if can_undo { covered.push(undo.inner(-6.0)) }
+    // the buttons lie on the map, so the map does not hear of the mouse over them
+    let on_button = (can_zoom && zoom.holds(a.ui.x, a.ui.y)) || (can_undo && undo.holds(a.ui.x, a.ui.y))
+    let x = a.ui.x
+    if on_button && a.ui.held != "map" { a.ui.x = -1.0e6 }
+    let moved = false
+    let art: Option<view Art> = .None
+    if !a.arts.is_empty() { if a.arts[0].art is .Some(p) { art = .Some(p) } }
+    if a.ui.map(mut a.map, mut a.s, art, at, Shown { wheel, covered }) { moved = true }
+    if on_button { a.ui.x = x }
+    if moved { a.overlay.fresh = true }
+    if can_zoom { if a.ui.button("zoom", zoom, if a.map.near { "ZOOM OUT" } else { "ZOOM IN" }, .Quiet, true) { a.map.toggle(a.s) } }
+    if can_undo { if a.ui.button("undo", undo, "UNDO", .Quiet, true) { let _ = a.s.undo(); a.overlay.fresh = true } }
+}
+
+/// What to do next, and NEW GAME.
+fn App.instruction(mut a: App, x: f64, y: f64, w: f64) -> f64 {
+    let button = a.ui.button_width("NEW GAME", true)
+    let text = a.s.instruction(a.map.near)
+    let room = w - button - 16.0
+    let tall = a.ui.p.height(text, display(15.0), room)
+    let h = tall.max(34.0)
+    let _ = a.ui.heading(x, y + ((h - tall) / 2.0).round(), room, text, 15.0)
+    if a.ui.button("new game", area(x + w - button, y + ((h - 34.0) / 2.0).round(), button, 34.0), "NEW GAME", .Quiet, true, a.s.has_placed_rings()) { a.new_game() }
+    h
+}
+
+/// Headline, buttons and hotkeys: side by side, or one under the other.
+fn App.hero(mut a: App, x: f64, y: f64, w: f64, across: bool) -> f64 {
+    let (hints, _) = a.key_hints()
+    let upload_w = a.ui.button_width("UPLOAD SCREENSHOT", false)
+    let tap_w = a.ui.button_width("TAP THE MAP", false)
+    let buttons = upload_w + 12.0 + tap_w
+    let lead = "In a match"
+    let (all, _) = a.ui.hint_places(1.0e5, lead, hints)
+    let hints_w = if all.is_empty() { 0.0 } else { all[all.len() - 1].text.right() }
+    let side = buttons.max(hints_w).ceil()
+    a.ui.keep("hero side", side)
+    let words = if across { w - 40.0 - side } else { w }
+    let size = a.ui.headline_for(words)
+    let h = a.ui.heading(x, y, words, HEADLINE, size)
+    h += 4.0 + a.ui.heading(x, y + h + 4.0, words, SUBTEXT, 15.0, GRAY)
+    let bx = if across { x + w - buttons } else { x }
+    let by = if across { y } else { y + h + 18.0 }
+    if a.ui.button("upload", area(bx, by, upload_w, 44.0), "UPLOAD SCREENSHOT", .Filled, false, !a.busy()) { a.ask(.Upload) }
+    if a.ui.button("tap", area(bx + upload_w + 12.0, by, tap_w, 44.0), "TAP THE MAP", .Outlined) {
+        a.map.point_at(a.ui.now)
+        a.ui.focus = "map"
+        a.show_map = true
+    }
+    let tall = 44.0
+    if !hints.is_empty() { tall += 10.0 + a.ui.hints(if across { x + w - hints_w } else { x }, by + 54.0, if across { hints_w + 1.0 } else { w }, lead, hints) }
+    if across { h.max(tall) } else { by + tall - y }
+}
+
+/// The best spot: a ring that has closed as far as its odds, its name, the two next best, and why.
+priv fn Ui.answer(mut u: Ui, r: rp.Results, x: f64, y: f64, w: f64) -> f64 {
+    let odds = r.has_prediction && !r.spots.is_empty()
+    if !odds && r.explanation == "" { return 0.0 }
+    let at = u.card("answer", x, y, w, "")
+    let in = x + 18.0
+    let wide = w - 36.0
+    if odds {
+        let left = in + 188.0
+        let room = wide - 188.0
+        let words = u.tall("answer words")
+        let top = at + ((164.0 - words) / 2.0).max(0.0).round()
+        u.p.gauge(area(in, at, 164.0, 164.0), r.spots[0].p, r.spots[0].percent)
+        let line = top
+        let name = u.p.height(r.spots[0].location, display(30.0), room - 42.0)
+        u.p.badge(area(left, line + ((name.max(30.0) - 30.0) / 2.0).round(), 30.0, 30.0), 1)
+        line += u.heading(left + 42.0, line, room - 42.0, r.spots[0].location, 30.0).max(30.0) + 2.0
+        line += u.heading(left, line, room, r.spots[0].offset, 16.0, GRAY)
+        if r.spots.len() > 1 {
+            line += 14.0
+            u.p.fill(area(left, line, room, 1.0), HAIRLINE)
+            line += 15.0
+            let many = std.num.min(r.spots.len() - 1, 2)
+            let across: u64 = if many == 2 && room >= 360.0 { 2 } else { 1 }
+            let each = (room - (across - 1).to_f64() * 20.0) / across.to_f64()
+            let tall: f64 = 0.0
+            for i in 0..many {
+                if across == 1 && i == 1 { line += tall + 12.0; tall = 0.0 }
+                let cx = left + if across == 2 { i.to_f64() * (each + 20.0) } else { 0.0 }
+                u.p.badge(area(cx, line, 22.0, 22.0), i + 2)
+                let h = u.heading(cx + 32.0, line, each - 32.0, r.spots[i + 1].line, 17.0)
+                h += 1.0 + u.heading(cx + 32.0, line + h + 1.0, each - 32.0, r.spots[i + 1].offset, 13.0, GRAY)
+                tall = tall.max(h.max(22.0))
+            }
+            line += tall
+        }
+        u.keep("answer words", line - top)
+        at += (line - top).max(164.0)
+    }
+    if r.explanation != "" { at += (if odds { 16.0 } else { 0.0 }); at += u.say(in, at, wide, r.explanation, 15.0, WHITE) }
+    if r.basis != "" { at += 8.0 + u.heading(in, at + 8.0, wide, r.basis, 13.0, GRAY) }
+    u.card_end("answer", y, at)
+}
+
+/// The odds by location, and beside them how far the predictor can be trusted.
+priv fn Ui.figures(mut u: Ui, r: rp.Results, x: f64, y: f64, w: f64) -> f64 {
+    let odds = r.has_prediction && !r.histogram.is_empty()
+    let pair = odds && w >= 616.0
+    let each = if pair { (w - GAP) / 2.0 } else { w }
+    let least = if pair { u.tall("odds").max(u.tall("accuracy")) } else { 0.0 }
+    let h: f64 = 0.0
+    if odds {
+        let at = u.card("odds", x, y, each, "ODDS BY LOCATION", false, least)
+        h = u.card_end("odds", y, at + u.bars(x + 18.0, at, each - 36.0, r.histogram))
+    }
+    let ax = if pair { x + each + GAP } else { x }
+    let ay = if odds && !pair { y + h + GAP } else { y }
+    let at = u.card("accuracy", ax, ay, each, r.accuracy_heading, false, least)
+    if !r.accuracy.is_empty() { at += u.meters(ax + 18.0, at, each - 36.0, r.accuracy) + 14.0 }
+    at += u.say(ax + 18.0, at, each - 36.0, r.accuracy_note, 13.0)
+    let second = u.card_end("accuracy", ay, at)
+    if pair { h.max(second) } else { ay + second - y }
+}
+
+/// What the page has to say about itself, above everything else.
+fn App.notices(mut a: App, x: f64, y: f64, w: f64) -> f64 {
+    let (_, trouble) = a.key_hints()
+    let at = y
+    if trouble != "" { at += a.ui.notice(x, at, w, trouble, true) + GAP }
+    if a.status.text != "" { at += a.ui.notice(x, at, w, a.status.text, a.status.problem) + GAP }
+    at
+}
+
+/// The side of the largest map that, with its buttons and what is under it, ends inside a window of this height.
+fn App.map_under(a: App, top: f64, most: f64, height: f64) -> f64 {
+    let around = rows_tall(a.s.data.maps.len()) + a.ui.tall("legend") + a.ui.tall("instruction") + 3.0 * GAP + MARGIN
+    most.min(height - top - around).floor()
+}
+
+fn App.home_page(mut a: App, room: Area) needs { std.sys.Fs } {
+    let w = room.w
+    let fits = w >= WIDE_FROM
+    let most = (w * 0.56).floor().min(w - 2.0 * MARGIN - BETWEEN - 452.0)
+    // the header: the headline on one line, and the buttons and hotkeys beside it on theirs
+    let head = (w - 2.0 * MARGIN).min(most + BETWEEN + 860.0)
+    let header = MARGIN + a.ui.tall("hero") + 18.0
+    let side = a.map_under(header, most, room.h)
+    let across = fits && a.ui.p.wide(HEADLINE, display(34.0)) + 2.0 <= head - 40.0 - a.ui.tall("hero side") && side >= 480.0
+    if !across { side = a.map_under(MARGIN, most, room.h) }
+    if !across && (!fits || side < 340.0) { a.home_column(room); return }
+
+    // on a very wide window all of it stands in the middle
+    let content = (w - 2.0 * MARGIN).min(side + BETWEEN + 860.0)
+    let x = room.x + ((w - content) / 2.0).floor()
+    let top = room.y
+    if across {
+        let h = a.hero(x, room.y + MARGIN, content, true)
+        a.ui.keep("hero", h)
+        top += MARGIN + h + 18.0
+    } else { top += MARGIN }
+    let y = top
+    let buttons = a.map_buttons(x, y, side)
+    y += buttons + GAP
+    a.the_map(area(x, y, side, side), true)
+    y += side + GAP
+    if a.s.map is .Some(_) { let h = a.ui.legend(x, y, side); a.ui.keep("legend", h); y += h + GAP }
+    a.ui.keep("instruction", a.instruction(x, y, side))
+
+    let left = x + side + BETWEEN
+    let view = area(left - 4.0, if across { top } else { room.y }, room.right() - left + 4.0, room.bottom() - if across { top } else { room.y })
+    let wide = content - side - BETWEEN - 12.0
+    a.ui.scroll_begin("home", view)
+    let at = if across { view.y } else { view.y + MARGIN }
+    if !across { at += a.hero(left, at, wide, false) + GAP }
+    at = a.notices(left, at, wide)
+    at += a.ring_cards(left, at, wide, buttons) + GAP
+    at = a.reading_card(left, at, wide)
+    if a.s.results.warning != "" { at += a.ui.warning(left, at, wide, a.s.results.warning) + GAP }
+    at = a.results(left, at, wide)
+    a.ui.scroll_end(at + MARGIN - GAP)
+}
+fn App.results(mut a: App, x: f64, y: f64, w: f64) -> f64 {
+    let at = y
+    let h = a.ui.answer(a.s.results, x, at, w)
+    if h > 0.0 { at += h + GAP }
+    if a.s.map is .Some(_) { at += a.ui.figures(a.s.results, x, at, w) + GAP }
+    at
+}
+
+/// One column, in reading order.
+fn App.home_column(mut a: App, room: Area) needs { std.sys.Fs } {
+    let w = (room.w - 48.0).min(760.0)
+    let x = room.x + ((room.w - w) / 2.0).floor()
+    a.ui.scroll_begin("home", room)
+    let at = room.y + 20.0
+    at += a.hero(x, at, w, false) + 20.0
+    at = a.notices(x, at, w)
+    at += a.ring_cards(x, at, w, 0.0) + 20.0
+    at = a.reading_card(x, at, w)
+    at += a.map_buttons(x, at, w) + GAP
+    if a.show_map { a.ui.bring(area(x, at, w, w)); a.show_map = false }
+    a.the_map(area(x, at, w, w), false)                         // here the wheel scrolls the page
+    at += w + GAP
+    if a.s.map is .Some(_) { at += a.ui.legend(x, at, w) + 20.0 }
+    if a.s.results.warning != "" { at += a.ui.warning(x, at, w, a.s.results.warning) + 20.0 }
+    at += a.instruction(x, at, w) + 20.0
+    at = a.results(x, at, w)
+    a.ui.scroll_end(at + 28.0 - GAP)
+}
+
+// ---- What was read, or what was seen when nothing could be
+
+fn App.reading_card(mut a: App, x: f64, y: f64, w: f64) -> f64 {
+    if a.pending { return y + a.confirm_card(x, y, w) + GAP }
+    if !a.miss_art.is_empty() { return y + a.miss_card(x, y, w) + GAP }
+    y
+}
+
+fn App.confirm_card(mut a: App, x: f64, y: f64, w: f64) -> f64 {
+    let on = !a.rereading
+    let at = a.ui.card("reading", x, y, w, a.read.title(), true)
+    let shot = area(x + 18.0, at, 168.0, 168.0)
+    if a.read_art is .Some(art) {
+        let p = art.sizes[0]
+        let by = (168.0 / p.w.to_f64()).min(168.0 / p.h.to_f64())
+        let on_card = area(shot.x + ((168.0 - p.w.to_f64() * by) / 2.0).floor(), shot.y + ((168.0 - p.h.to_f64() * by) / 2.0).floor(), (p.w.to_f64() * by).round().max(1.0), (p.h.to_f64() * by).round().max(1.0))
+        a.ui.p.lift(on_card)
+        a.ui.p.picture(art, on_card)
+        for i in 0..a.circles.len() {                           // the newest in red, the others white
+            let (u, v, r) = a.circles[i]
+            a.ui.p.ring(on_card.x + u * on_card.w, on_card.y + v * on_card.h, r * on_card.w, BLACK.with(0.7), 4.0)
+            a.ui.p.ring(on_card.x + u * on_card.w, on_card.y + v * on_card.h, r * on_card.w, if i + 1 == a.circles.len() { RED } else { WHITE }, 2.0)
+        }
+        a.ui.p.lay(on_card, .None, CONTROL_ROUND)
+    } else { a.ui.p.text(shot, "No picture", body(13.0), GRAY, .Middle) }
+
+    let left = shot.right() + 18.0
+    let room = x + w - 18.0 - left
+    let fields = room.min(460.0)
+    let two = fields >= 316.0
+    let each = if two { (fields - GAP) / 2.0 } else { fields }
+    let maps = a.map_names()
+    let map_h = 24.0 + 38.0 + 4.0 + a.ui.p.height(a.read.map_note(a.s.data), body(13.0), each)
+    let shown = a.read.shown_map()
+    if a.wanted is .Some(m) { shown = .Some(m) }
+    a.ui.p.text(area(left, at, each, 20.0), "Map", body(13.0), GRAY)
+    let map = a.ui.choice("read map", area(left, at + 24.0, each, 38.0), maps, shown, on)
+    let _ = a.ui.say(left, at + 66.0, each, a.read.map_note(a.s.data), 13.0, WHITE)
+    let rx = if two { left + each + GAP } else { left }
+    let ry = if two { at } else { at + map_h + 10.0 }
+    let newest = a.read.newest_ring()
+    a.ui.p.text(area(rx, ry, each, 20.0), "Ring", body(13.0), GRAY)
+    let ring = if newest > 0 { a.ui.choice("read ring", area(rx, ry + 24.0, each, 38.0), ["RING 2", "RING 3", "RING 4"], .Some((newest - 2).to_u64()), on) }
+        else { a.ui.choice("read ring", area(rx, ry + 24.0, each, 38.0), ["None"], .Some(0), false) }
+    let line = ry + 66.0 + a.ui.say(rx, ry + 66.0, each, a.read.ring_note(), 13.0, WHITE)
+    if two { line = line.max(at + map_h) }
+    line += 12.0
+    let yes = a.ui.button_width("CONFIRM", true)
+    let no = a.ui.button_width("DISCARD", true)
+    let confirm = a.ui.button("confirm", area(left, line, yes, 34.0), "CONFIRM", .Filled, true, on)
+    let discard = a.ui.button("discard", area(left + yes + 8.0, line, no, 34.0), "DISCARD", .Outlined, true, on)
+    line += 46.0
+    line += a.ui.say(left, line, room, "If the map or the ring is wrong, change it here. If the circle is off, drag it on the map.", 13.0)
+    let h = a.ui.card_end("reading", y, line.max(shot.bottom()))
+    if map is .Some(m) { a.choose_map(m) }
+    if ring is .Some(n) { a.choose_ring(n.to_i64() + 2) }
+    if confirm { a.confirm() }
+    if discard { a.discard() }
+    h
+}
+
+fn App.miss_card(mut a: App, x: f64, y: f64, w: f64) -> f64 {
+    let one = a.miss_art.len() == 1
+    let at = a.ui.card("miss", x, y, w, if a.miss_blank { "Your screen came out black" } else { "What Ring Predictor saw" })
+    let in = x + 18.0
+    let wide = w - 36.0
+    let most_w = if one { 360.0 } else { 240.0 }
+    let most_h = if one { 203.0 } else { 135.0 }
+    let cx = in
+    let bottom = at
+    let row = at
+    for art in a.miss_art {
+        let p = art.sizes[0]
+        let by = (most_w / p.w.to_f64()).min(most_h / p.h.to_f64())
+        let pw = (p.w.to_f64() * by).round().max(1.0)
+        let ph = (p.h.to_f64() * by).round().max(1.0)
+        if cx > in && cx + pw > in + wide { cx = in; row = bottom + 12.0 }
+        let on = area(cx, row, pw, ph)
+        a.ui.p.lift(on)
+        a.ui.p.picture(art, on)
+        a.ui.p.lay(on, .None, CONTROL_ROUND)
+        cx += pw + 12.0
+        bottom = bottom.max(row + ph)
+    }
+    let beside = one && wide >= 738.0
+    let left = if beside { in + 378.0 } else { in }
+    let room = if beside { wide - 378.0 } else { wide }
+    let line = if beside { at } else { bottom + 12.0 }
+    let hidden = false
+    for m in a.miss { if m.hidden_share() >= 0.1 { hidden = true } }
+    let advice = if a.miss_blank { "Set Display Mode to Borderless Window in the game's video settings, then press the capture hotkey again." } else {
+        let what = if one { "Is your map in this picture? If not, open it in the game and press the capture hotkey while it is up. If it is, save the picture and send it with a problem report." }
+            else { "Is your map in one of these pictures? If not, open it in the game and press the capture hotkey while it is up. If it is, save the pictures and send them with a problem report." }
+        if hidden { "$what If Ring Predictor's own window is in front of your map, move the window away and try again." } else { what }
+    }
+    line += a.ui.say(left, line, room, advice, 14.0, WHITE) + 12.0
+    let save = if one { "SAVE PICTURE" } else { "SAVE PICTURES" }
+    let save_w = a.ui.button_width(save, true)
+    let saves = a.ui.button("save pictures", area(left, line, save_w, 34.0), save, .Quiet, true)
+    let closes = a.ui.button("close pictures", area(left + save_w + 8.0, line, a.ui.button_width("CLOSE", true), 34.0), "CLOSE", .Quiet, true)
+    line += 34.0
+    if a.miss_notice.text != "" { line += 12.0 + a.ui.notice(left, line + 12.0, room, a.miss_notice.text, a.miss_notice.problem) }
+    let h = a.ui.card_end("miss", y, line.max(bottom))
+    if saves { a.ask(.SavePictures) }
+    if closes { a.close_miss() }
+    h
+}

@@ -1,0 +1,422 @@
+//! The bar along the top, the Maps page, the page of one location, and Settings.
+namespace rp.desk
+
+pub const BAR: f64 = 56.0
+priv const GAMES: str = "of the games"
+
+/// The app's icon: a small black square on a red tile.
+pub fn Paper.logo(mut p: Paper, x: f64, y: f64, side: f64) {
+    p.panel(area(x, y, side, side), side * 7.0 / 32.0, .Some(RED))
+    let hole = (side * 0.385).round()
+    p.fill(area(x + ((side - hole) / 2.0).round(), y + ((side - hole) / 2.0).round(), hole, hole), BLACK)
+}
+
+fn App.bar(mut a: App, w: f64) needs { Keys } {
+    a.ui.p.fill(area(0.0, BAR - 1.0, w, 1.0), HAIRLINE)
+    a.ui.p.logo(24.0, 15.0, 26.0)
+    let x = 61.0
+    let title = a.ui.p.wide("RING PREDICTOR", display(19.0)).ceil()
+    a.ui.p.text(area(x, 0.0, title + 2.0, BAR), "RING PREDICTOR", display(19.0), WHITE)
+    x += title + 32.0
+    for (name, page) in [("Home", Page.Home), ("Maps", .Maps), ("Settings", .Settings)] {
+        let wide = a.ui.button_width(name, true)
+        let here = a.page == page || (page == .Maps && a.page == .Place)
+        if a.ui.button("go $name", area(x, 0.0, wide, BAR), name, if here { .NavHere } else { .Nav }, true) { a.go(page) }
+        x += wide + 4.0
+    }
+    let up = a.ui.button_width("UPLOAD", true)
+    if a.ui.button("bar upload", area(w - 24.0 - up, 11.0, up, 34.0), "UPLOAD", .Quiet, true, !a.busy()) { a.ask(.Upload) }
+}
+
+/// Paints the window and takes what the mouse and the keyboard did since the last time.
+pub fn App.paint(mut a: App, width: u64, height: u64, k: f64) needs { std.sys.Fs, Keys } {
+    a.fresh = false
+    let rounds: u64 = 0
+    loop {
+        a.ui.begin(width, height, k)
+        a.take_recording()
+        let w = width.to_f64() / k
+        let room = area(0.0, BAR, w, height.to_f64() / k - BAR)
+        a.want_art(if a.page == .Place { a.s.data.map_index(a.place_map) } else { a.s.map })
+        a.bar(w)
+        match a.page { .Home => a.home_page(room), .Maps => a.maps_page(room), .Place => a.place_page(room), .Settings => a.settings_page(room) }
+        for key in a.ui.keys {
+            if key.code == 0x5A && key.ctrl && !key.alt && a.page == .Home { if a.s.undo() { a.ui.changed = true; a.overlay.fresh = true } }
+        }
+        if a.ui.took(KEY_ESC) && a.page == .Place { a.go(.Maps); a.ui.changed = true }
+        a.ui.end()
+        rounds += 1
+        if !a.ui.changed || rounds >= 6 { break }
+    }
+    a.fresh = a.ui.changed || a.ui.moving
+}
+
+/// A page in one column with its title over it. Gives back where the rest of it starts, and how wide that is.
+priv fn Ui.start_page(mut u: Ui, id: str, room: Area, title: str, says: str) -> Area {
+    let w = (room.w - 48.0).min(1400.0)
+    let x = room.x + ((room.w - w) / 2.0).floor()
+    u.scroll_begin(id, room)
+    let y = room.y + 24.0
+    y += u.heading(x, y, w, title, 34.0) + 2.0
+    y += u.say(x, y, w, says, 16.0) + 20.0
+    area(x, y, w, 0.0)
+}
+
+// ---- Maps
+
+fn App.maps_page(mut a: App, room: Area) needs { std.sys.Fs, Keys } {
+    let c = a.ui.start_page("maps", room, "MAPS", "Open a map for its locations. Pick a location to see where games end around it.")
+    let y = c.y
+    if a.s.data.maps.is_empty() { y += a.ui.say(c.x, y, c.w, "There are no maps in the data files. \"Reset Data to Defaults\" on the Settings page puts the five maps back.", 16.0, WHITE) + 12.0 }
+    let chosen: Option<(str, str)> = .None
+    for i in 0..a.s.data.maps.len() {
+        a.want_thumb(i)
+        let name = a.s.data.maps[i].name.clone()
+        let open = false
+        for o in a.open_maps { if o == name { open = true } }
+        let id = "card $i"
+        let _ = a.ui.card(id, c.x, y, c.w, "")
+        let head = area(c.x, y, c.w, 88.0)
+        let pressed = a.ui.press(id, head)
+        let hover = a.ui.hovers(id, head)
+        if hover { a.ui.p.panel(area(c.x + 1.0, y + 1.0, c.w - 2.0, if open { 87.0 } else { 86.0 }), CARD_ROUND - 1.0, .Some(RAISED)) }
+        let thumb = area(c.x + 16.0, y + 14.0, 60.0, 60.0)
+        a.ui.p.panel(thumb, CONTROL_ROUND, .Some(RAISED_HOVER))
+        for t in a.thumbs { if t.file == a.s.data.maps[i].image { if t.art is .Some(p) { a.ui.p.lift(thumb); a.ui.p.fill(thumb, BLACK); a.ui.p.picture(p, thumb); a.ui.p.lay(thumb, .None, CONTROL_ROUND) } } }
+        let words = c.w - 92.0 - 46.0
+        a.ui.p.text(area(c.x + 92.0, y + 17.0, words, 30.0), name, display(23.0), WHITE)
+        a.ui.p.text(area(c.x + 92.0, y + 48.0, words, 20.0), rp.map_summary(a.s.data, i), body(15.0), GRAY)
+        a.ui.chevron(c.x + c.w - 23.0, y + 44.0, 14.0, open, if hover { WHITE } else { GRAY })
+        if a.ui.framed(id) { a.ui.frame(head, CARD_ROUND) }
+        if pressed { if open { a.open_maps = a.open_maps.filter({ o => o != name }) } else { a.open_maps.push(name.clone()) } }
+        let h: f64 = 88.0
+        if open {
+            a.ui.p.fill(area(c.x + 16.0, y + 88.0, c.w - 32.0, 1.0), HAIRLINE)
+            let lines = rp.map_lines(a.s.data, i)
+            let at = y + 102.0
+            let says = if lines.is_empty() { "This map has no locations yet. Add them under \"pois\" in maps.json in the data folder; data/README.md says how." } else { "How often recorded games ended on each location:" }
+            at += a.ui.say(c.x + 16.0, at, c.w - 32.0, says, 15.0) + 6.0
+            // the lines run down each column, and a column holds its longest line
+            let least: f64 = 250.0
+            for l in lines { least = least.max((a.ui.p.wide(l.name, body(16.0)) + 38.0 + a.ui.p.wide(l.figure, display(15.0))).ceil().min(420.0)) }
+            let inner = c.w - 8.0
+            let columns = std.num.clamp(((inner + 12.0) / (least + 12.0)).floor().to_i64(), 1, std.num.max(lines.len().to_i64(), 1)).to_u64()
+            let rows = (lines.len() + columns - 1) / columns
+            let wide = ((inner - (columns - 1).to_f64() * 12.0) / columns.to_f64()).floor()
+            for n in 0..lines.len() {
+                let row = area(c.x + 4.0 + (n / rows).to_f64() * (wide + 12.0), at + (n % rows).to_f64() * 50.0, wide, 48.0)
+                if a.ui.place_row("line $i $n", row, lines[n]) { chosen = .Some((name.clone(), lines[n].name.clone())) }
+            }
+            h = at + rows.to_f64() * 50.0 + 10.0 - y
+        }
+        a.ui.keep(id, h)
+        y += h + 12.0
+    }
+    a.ui.scroll_end(y + 20.0)
+    if chosen is .Some(it) {
+        let (map, poi) = it
+        a.show_place(map, poi)
+        a.ui.scroll_to("place", 0.0)
+        a.go(.Place)
+    }
+}
+priv fn Ui.place_row(mut u: Ui, id: str, a: Area, l: rp.MapLine) -> bool {
+    let done = u.press(id, a)
+    if u.hovers(id, a) { u.p.panel(a, CONTROL_ROUND, .Some(RAISED)) }
+    let missing = l.fill < 0.0
+    let figure = u.p.wide(l.figure, display(15.0))
+    let words = area(a.x + 12.0, a.y + 6.0, a.w - 24.0, 26.0)
+    u.p.text(words, l.figure, display(15.0), if missing { GRAY } else { WHITE }, .Right)
+    u.p.text(area(words.x, words.y, words.w - figure - 14.0, words.h), l.name, body(16.0), WHITE)
+    let track = area(words.x, a.bottom() - 13.0, words.w, 4.0)
+    u.p.bar(track, if missing { RAISED_HOVER } else { MAROON.over(0.6, BLACK) })
+    if !missing { u.p.bar(area(track.x, track.y, (track.w * l.fill.min(1.0)).max(2.0), 4.0), RED) }
+    if u.framed(id) { u.frame(a, CONTROL_ROUND) }
+    done
+}
+
+// ---- One location
+
+priv fn Ui.missing(mut u: Ui, x: f64, y: f64, w: f64, why: str) -> f64 { let h = u.heading(x, y, w, rp.NO_FIGURE, 22.0) + 10.0; y + h + u.say(x, y + h, w, why, 14.0) }
+priv fn Ui.figure(mut u: Ui, x: f64, y: f64, w: f64, f: rp.Figure) -> f64 {
+    if f.placeholder {
+        let why = f.caption.clone()
+        for l in f.lines { why = "$why $l" }
+        return u.missing(x, y, w, why)
+    }
+    let at = y + u.heading(x, y, w, f.figure, 32.0) + 10.0
+    at += u.say(x, at, w, f.caption, 15.0, WHITE)
+    for l in f.lines { at += 10.0 + u.say(x, at + 10.0, w, l, 14.0) }
+    at
+}
+
+fn App.place_page(mut a: App, room: Area) needs { std.sys.Fs, Keys } {
+    let .Some(p) = std.mem.take(mut a.preview) else { a.go(.Maps); a.ui.changed = true; return }
+    let s = p
+    let map = s.data.map_index(a.place_map)
+    let page: Option<rp.PlacePage> = .None
+    if map is .Some(m) { for i in 0..s.data.maps[m].pois.len() { if s.data.maps[m].pois[i].name == a.place_poi { page = rp.place_page(s.data, m, i, "maps.json in the data folder") } } }
+    let title = if page is .Some(g) { g.title.clone() } else { "${a.place_poi} (on ${a.place_map})" }
+    let pictured = s.ring(2) is .Some(_)
+
+    // how big the picture can be beside the figures, all of it on screen with its legend
+    let inner = room.w - 48.0
+    let back = a.ui.button_width("BACK TO MAPS", true)
+    let head = 24.0 + a.ui.p.height(title, display(34.0), inner - back - 20.0).max(40.0) + 18.0
+    let most = (room.w * 0.42).floor()
+    let side = if pictured && room.w >= WIDE_FROM { most.min(room.h - head - MARGIN - a.ui.tall("place under")).floor() } else { 0.0 }
+    let wide = side >= 340.0
+    let gone = false
+    if wide {
+        let content = inner.min(side + BETWEEN + 900.0)
+        let x = room.x + ((room.w - content) / 2.0).floor()
+        let h = a.ui.p.height(title, display(34.0), content - back - 20.0)
+        let row = h.max(40.0)
+        gone = a.ui.button("back", area(x, room.y + 24.0 + ((row - 34.0) / 2.0).round(), back, 34.0), "BACK TO MAPS", .Quiet, true)
+        let _ = a.ui.heading(x + back + 20.0, room.y + 24.0 + ((row - h) / 2.0).round(), content - back - 20.0, title, 34.0)
+        let top = room.y + 24.0 + row + 18.0
+        let under = a.place_picture(mut s, x, top, side)
+        a.ui.keep("place under", under - top - side)
+        let left = x + side + BETWEEN
+        let view = area(left - 4.0, top, room.right() - left + 4.0, room.bottom() - top)
+        a.ui.scroll_begin("place", view)
+        let end = a.place_cards(s, page, left, top, content - side - BETWEEN - 12.0)
+        a.ui.scroll_end(end + MARGIN - GAP)
+    } else {
+        let w = inner.min(760.0)
+        let x = room.x + ((room.w - w) / 2.0).floor()
+        a.ui.scroll_begin("place", room)
+        let at = room.y + 20.0
+        gone = a.ui.button("back", area(x, at, back, 34.0), "BACK TO MAPS", .Quiet, true)
+        at += 46.0
+        at += a.ui.heading(x, at, w, title, 34.0) + 20.0
+        if pictured { at = a.place_picture(mut s, x, at, w.min(520.0)) + 20.0 }
+        at = a.place_cards(s, page, x, at, w)
+        a.ui.scroll_end(at + 28.0 - GAP)
+    }
+    a.preview = .Some(s)
+    if gone { a.go(.Maps) }
+}
+/// The map around the location. Gives back where what is under it ends.
+fn App.place_picture(mut a: App, mut s: rp.Session, x: f64, y: f64, side: f64) -> f64 {
+    let art: Option<view Art> = .None
+    if !a.arts.is_empty() { if a.arts[0].art is .Some(p) { art = .Some(p) } }
+    let _ = a.ui.map(mut a.place_view, mut s, art, area(x, y, side, side), Shown { interactive: false })
+    let at = y + side
+    let odds = s.results.has_prediction
+    if odds { at += GAP + a.ui.legend(x, at + GAP, side) }
+    at + GAP + a.ui.say(x, at + GAP, side, "The white circle is Ring 2, centered on ${a.place_poi}.${if odds { " The numbers mark the likeliest spots." } else { "" }}", 14.0)
+}
+fn App.place_cards(mut a: App, s: rp.Session, page: Option<rp.PlacePage>, x: f64, y: f64, w: f64) -> f64 {
+    let .Some(g) = page else { return y + a.ui.say(x, y, w, "${a.place_poi} is not in the data files any more. Go back to Maps for the locations that are.", 16.0, WHITE) }
+    let r = s.results
+    let in = x + 18.0
+    let room = w - 36.0
+    let two = room >= 628.0                                     // the halves of a card stand side by side
+    let half = if two { (room - 28.0) / 2.0 } else { room }
+
+    let top = y
+    let at = a.ui.card("zones", x, top, w, "COMMON ENDING ZONES")
+    if g.zones_missing != "" { at = a.ui.missing(in, at, room, g.zones_missing) }
+    else if r.has_prediction {
+        at += a.ui.say(in, at, room, g.zones_lead, 15.0, WHITE) + 14.0
+        let spots = at
+        for i in 0..r.spots.len() {
+            a.ui.p.badge(area(in, spots, 26.0, 26.0), i + 1)
+            let h = a.ui.heading(in + 38.0, spots, half - 38.0, r.spots[i].line, 19.0)
+            h += 1.0 + a.ui.heading(in + 38.0, spots + h + 1.0, half - 38.0, r.spots[i].offset, 14.0, GRAY)
+            spots += h.max(26.0) + 12.0
+        }
+        spots -= 12.0
+        let bars = if two { at } else { spots + 18.0 }
+        at = spots.max(bars + a.ui.bars(if two { in + half + 28.0 } else { in }, bars, half, r.histogram, .None, "of the odds")) + 14.0
+        at += a.ui.heading(in, at, room, r.basis, 13.0, GRAY)
+        if r.warning != "" { at += 10.0 + a.ui.say(in, at + 10.0, room, "A Ring 2 hardly ever lands centered here, so these odds rest on few games.", 14.0) }
+    } else if s.prediction.games_on_map == 0 { at = a.ui.missing(in, at, room, r.warning) }
+    else { at += a.ui.say(in, at, room, "No recorded game on ${rp.map_in_words(a.place_map)} ended where a Ring 2 centered on ${a.place_poi} can still close, so there are no odds to show.", 15.0, WHITE) }
+    top += a.ui.card_end("zones", top, at) + GAP
+
+    let pair = w >= 616.0
+    let each = if pair { (w - GAP) / 2.0 } else { w }
+    let least = if pair { a.ui.tall("frequency").max(a.ui.tall("pull")) } else { 0.0 }
+    at = a.ui.card("frequency", x, top, each, "APPEARANCE FREQUENCY", false, least)
+    at = a.ui.figure(in, at, each - 36.0, g.frequency)
+    if !g.frequency_bars.is_empty() { at += 14.0; at += a.ui.bars(in, at, each - 36.0, g.frequency_bars, if g.frequency_bars.len() > 1 { .Some(1) } else { .None }, GAMES) }
+    let first = a.ui.card_end("frequency", top, at)
+    let px = if pair { x + each + GAP } else { x }
+    if !pair { top += first + GAP }
+    at = a.ui.card("pull", px, top, each, "PULL CENTER RELATION", false, least)
+    let second = a.ui.card_end("pull", top, a.ui.figure(px + 18.0, at, each - 36.0, g.pull))
+    top += (if pair { first.max(second) } else { second }) + GAP
+
+    at = a.ui.card("steps", x, top, w, "RING TRANSITIONS")
+    if g.steps_missing != "" { at = a.ui.missing(in, at, room, g.steps_missing) } else {
+        let bottom = at
+        for i in 0..g.steps.len() {
+            let step = g.steps[i]
+            let sx = if two { in + (i % 2).to_f64() * (half + 28.0) } else { in }
+            let line = if two && i % 2 == 1 { at } else if i == 0 { at } else { bottom + 22.0 }
+            if !(two && i % 2 == 1) { at = line }
+            line += a.ui.p.write(sx, line, half, step.heading, strong(15.0), WHITE) + 8.0
+            line += a.ui.say(sx, line, half, step.lead, 14.0)
+            if !step.bars.is_empty() { line += 8.0; line += a.ui.bars(sx, line, half, step.bars, .None, GAMES) }
+            if step.note != "" { line += 8.0; line += a.ui.say(sx, line, half, step.note, 14.0) }
+            bottom = bottom.max(line)
+        }
+        at = bottom
+    }
+    top + a.ui.card_end("steps", top, at) + GAP
+}
+
+// ---- Settings
+
+/// While a hotkey field waits, all keys are its own.
+fn App.take_recording(mut a: App) needs { std.sys.Fs, Keys } {
+    let .Some(which) = a.recording else { return }
+    if a.page != .Settings || a.ui.pressed { return }           // a click ends it, on the field or beside it
+    for k in std.mem.replace(mut a.ui.keys, []) {
+        if k.again { continue }
+        a.ui.changed = true
+        if k.code == KEY_ESC && !k.ctrl && !k.alt && !k.shift && !k.win { a.stop_recording(); return }
+        if k.code >= 0x10 && k.code <= 0x12 || k.code >= 0x5B && k.code <= 0x5C || k.code >= 0xA0 && k.code <= 0xA5 { continue }   // a modifier on its own: keep waiting
+        a.stop_recording()
+        a.refused = a.keys.rebind(which, Hotkey { ctrl: k.ctrl, alt: k.alt, shift: k.shift, win: k.win, key: key_name(k.code) })
+        if a.refused == "" { a.hotkeys_changed() }
+        return
+    }
+}
+fn App.hotkey_field(mut a: App, which: Action, x: f64, y: f64) needs { Keys } {
+    let id = "field ${which.id()}"
+    let at = area(x, y, 230.0, 38.0)
+    let waits = a.recording is .Some(r) && r == which
+    let pressed = a.ui.press(id, at)
+    let hover = a.ui.hovers(id, at)
+    let m = a.ui.mods
+    let held = Hotkey { ctrl: m.ctrl, alt: m.alt, shift: m.shift, win: m.win, key: "..." }.text()
+    let prompt = waits && held == "..."
+    a.ui.p.panel(at, CONTROL_ROUND, .Some(if hover && !waits { RAISED_HOVER } else { RAISED }), .Some(if waits { RED } else { OUTLINE }), if waits { 2.0 } else { 1.0 })
+    let text = if !waits { a.keys.binding(which).text() } else if prompt { "Press a key combination..." } else { held }
+    a.ui.p.text(area(x + 14.0, y, 202.0, 38.0), text, if prompt { body(15.0) } else { display(17.0) }, if prompt { GRAY } else { WHITE })
+    if a.ui.framed(id) && !waits { a.ui.frame(at, CONTROL_ROUND) }
+    if a.ui.pressed && waits && !a.ui.over(at) { a.stop_recording(); a.ui.changed = true }
+    if !pressed { return }
+    if waits { a.stop_recording(); return }
+    a.stop_recording()
+    a.refused = ""
+    a.recording = .Some(which)
+    a.keys.suspend()                                            // so that the two hotkeys' keys reach the field
+}
+/// A setting: its name, what it does under it, and room for its control at the right edge. Gives back how tall it is.
+priv fn Ui.setting(mut u: Ui, x: f64, y: f64, w: f64, name: str, does: str, control: f64, control_tall: f64) -> f64 {
+    let room = w - if control > 0.0 { control + 20.0 } else { 0.0 }
+    let tall = (if name == "" { 0.0 } else { u.p.height(name, body(16.0), room) }) + (if name != "" && does != "" { 2.0 } else { 0.0 }) + (if does == "" { 0.0 } else { u.p.height(does, body(14.0), room) })
+    let h = tall.max(control_tall)
+    let at = y + ((h - tall) / 2.0).floor()
+    if name != "" { at += u.say(x, at, room, name, 16.0, WHITE) + 2.0 }
+    if does != "" { let _ = u.say(x, at, room, does, 14.0) }
+    h
+}
+priv fn Ui.rule(mut u: Ui, x: f64, y: f64, w: f64) -> f64 { u.p.fill(area(x, y + 14.0, w, 1.0), HAIRLINE); 29.0 }
+
+fn App.settings_page(mut a: App, room: Area) needs { std.sys.Fs, Keys } {
+    let c = a.ui.start_page("settings", room, "SETTINGS", "Changes are saved as you make them.")
+    let y = c.y
+    if a.save_notice.text != "" { y += a.ui.notice(c.x, y, c.w, a.save_notice.text, true) + 20.0 }
+    let pair = c.w >= 976.0
+    let each = if pair { (c.w - GAP) / 2.0 } else { c.w }
+    let least = if pair { a.ui.tall("hotkeys").max(a.ui.tall("overlay")) } else { 0.0 }
+    let first = a.hotkeys_card(c.x, y, each, least)
+    if !pair { y += first + GAP }
+    let second = a.overlay_card(if pair { c.x + each + GAP } else { c.x }, y, each, least)
+    y += (if pair { first.max(second) } else { second }) + GAP
+    y += a.data_card(c.x, y, c.w)
+    a.ui.scroll_end(y + 32.0)
+}
+fn App.hotkeys_card(mut a: App, x: f64, y: f64, w: f64, least: f64) -> f64 needs { std.sys.Fs, Keys } {
+    let at = a.ui.card("hotkeys", x, y, w, "HOTKEYS", false, least)
+    let in = x + 18.0
+    let room = w - 36.0
+    for (which, name, does) in [(Action.Capture, "Capture Hotkey:", "Reads the map off your screen while you play."), (.Overlay, "Overlay Hotkey:", "Shows or hides the overlay.")] {
+        let h = a.ui.setting(in, at, room, name, does, 230.0, 38.0)
+        a.hotkey_field(which, in + room - 230.0, at + ((h - 38.0) / 2.0).round())
+        at += h
+        at += a.ui.rule(in, at, room)
+    }
+    let wrong = a.refused.clone()
+    if wrong == "" { wrong = a.keys.error(.Capture); let o = a.keys.error(.Overlay); wrong = if wrong == "" { o } else if o == "" { wrong } else { "$wrong $o" } }
+    if wrong != "" { at += a.ui.notice(in, at, room, wrong, true) + 14.0 }
+    let reset = a.ui.button_width("Reset to Defaults", true)
+    let h = a.ui.setting(in, at, room, "", "Click a field, then press the new combination. Esc keeps the old one. The defaults are ALT+Z and ALT+Y.", reset, 34.0)
+    if a.ui.button("reset hotkeys", area(in + room - reset, at + ((h - 34.0) / 2.0).round(), reset, 34.0), "Reset to Defaults", .Quiet, true) {
+        a.stop_recording()
+        a.refused = ""
+        a.keys.reset()
+        a.hotkeys_changed()
+    }
+    a.ui.card_end("hotkeys", y, at + h)
+}
+fn App.overlay_card(mut a: App, x: f64, y: f64, w: f64, least: f64) -> f64 needs { std.sys.Fs } {
+    let at = a.ui.card("overlay", x, y, w, "OVERLAY", false, least)
+    let in = x + 18.0
+    let room = w - 36.0
+    let on = a.settings.overlay_on
+    if a.ui.check_box("overlay on", in, at, "Enable Overlay", on) {
+        a.settings.overlay_on = !on
+        a.save_settings()
+        a.hint_overlay()
+        if on { a.show_overlay(false) } else { a.overlay.stay(a.ui.now, AFTER_A_CHANGE); a.show_overlay(true) }
+    }
+    at += 30.0
+    at += a.ui.say(in, at, room, "Shows the odds on top of the game. Clicks and keys go straight through it to the game.", 14.0)
+    at += a.ui.rule(in, at, room)
+
+    let now = a.settings.opacity
+    let figure = a.ui.p.wide("100%", display(17.0)).ceil() + 2.0
+    let slider = (room * 0.5).min(260.0)
+    let control = slider + 12.0 + figure
+    let h = a.ui.setting(in, at, room, "Overlay Opacity", if now <= 10 { "At 10% or less the overlay is hard to see. At 0% it cannot be seen at all." } else { "" }, control, 34.0)
+    let middle = at + ((h - 34.0) / 2.0).round()
+    let next = a.ui.slider("opacity", area(in + room - control, middle, slider, 34.0), now)
+    a.ui.p.text(area(in + room - figure, middle, figure, 34.0), "$next%", display(17.0), WHITE, .Right)
+    if next != now { a.settings.opacity = next; a.overlay.introducing = false; a.overlay.stay(a.ui.now, AFTER_A_CHANGE); a.opacity_unsaved = true }
+    if a.opacity_unsaved && !a.ui.down { a.opacity_unsaved = false; a.save_settings() }
+    at += h
+    at += a.ui.rule(in, at, room)
+
+    let move_w = a.ui.button_width("Move or Resize Overlay", true).max(a.ui.button_width("Done Moving Overlay", true))
+    let h = a.ui.setting(in, at, room, "Position and size", "Drag the overlay or its corner, then press Done on it.", move_w, 34.0)
+    if a.ui.button("move overlay", area(in + room - move_w, at + ((h - 34.0) / 2.0).round(), move_w, 34.0), if a.overlay.adjusting { "Done Moving Overlay" } else { "Move or Resize Overlay" }, .Quiet, true, a.settings.overlay_on) { a.set_adjusting(!a.overlay.adjusting) }
+    at += h
+    at += a.ui.rule(in, at, room)
+    at += a.ui.say(in, at, room, "The game has to run in Borderless Window or Windowed mode: nothing can be drawn over exclusive full screen.", 14.0)
+    a.ui.card_end("overlay", y, at)
+}
+fn App.data_card(mut a: App, x: f64, y: f64, w: f64) -> f64 needs { std.sys.Fs } {
+    let at = a.ui.card("data", x, y, w, "DATA")
+    let in = x + 18.0
+    let room = w - 36.0
+    at += a.ui.say(in, at, room, "The maps, their shares and the recorded games are three text files: maps.json, zoneStats.json and recordedGames.json. Save an edit and the app reloads the file; README.md in the data folder explains every field and where real numbers go in place of placeholders.", 14.0) + 14.0
+    let bx = in
+    for (text, what) in [("Import Data...", 0u64), ("Export Data...", 1), ("Reset Data to Defaults", 2), ("Open Data Folder", 3)] {
+        let bw = a.ui.button_width(text, true)
+        if bx > in && bx + bw > in + room { bx = in; at += 42.0 }
+        if a.ui.button("data $what", area(bx, at, bw, 34.0), text, .Quiet, true) {
+            a.asks_reset = what == 2
+            if what == 0 { a.ask(.Import) } else if what == 1 { a.ask(.Export) } else if what == 3 { a.ask(.OpenFolder) }
+        }
+        bx += bw + 12.0
+    }
+    at += 34.0
+    if a.asks_reset {
+        at += 14.0
+        at += a.ui.say(in, at, room, "This replaces maps.json, zoneStats.json and recordedGames.json with the built-in data, and your edits to them are lost.", 15.0, WHITE) + 10.0
+        let yes = a.ui.button_width("Yes, Reset", true)
+        if a.ui.button("reset yes", area(in, at, yes, 34.0), "Yes, Reset", .Filled, true) { a.reset_data() }
+        if a.ui.button("reset no", area(in + yes + 12.0, at, a.ui.button_width("Keep My Data", true), 34.0), "Keep My Data", .Quiet, true) { a.asks_reset = false }
+        at += 34.0
+    }
+    if a.data_notice.text != "" { at += 14.0; at += a.ui.notice(in, at, room, a.data_notice.text, a.data_notice.problem) }
+    at += a.ui.rule(in, at, room)
+    at += a.ui.say(in, at, room, "Data folder: ${a.store.folder}\nSettings file: ${a.settings_file}", 14.0)
+    a.ui.card_end("data", y, at)
+}

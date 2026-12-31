@@ -1,0 +1,540 @@
+/// Drawing: letters, rounded panels, circles, bars and pictures, painted by the program itself into a sheet of pixels.
+/// Lengths are in units of an ordinary screen; a sheet knows how many pixels one unit is.
+namespace rp.desk
+
+/// A color, and how much of it covers what is under it.
+@derive(Copy, Eq)
+pub struct Ink { r: u8, g: u8, b: u8, a: f64 = 1.0 }
+
+priv fn ink(rgb: u32) -> Ink { Ink { r: ((rgb >> 16) & 255).to_u8(), g: ((rgb >> 8) & 255).to_u8(), b: (rgb & 255).to_u8() } }
+
+pub const BLACK: Ink = ink(0x000000)
+pub const SURFACE: Ink = ink(0x121212)
+pub const RAISED: Ink = ink(0x1F1F1F)
+pub const RAISED_HOVER: Ink = ink(0x2E2E2E)
+pub const HAIRLINE: Ink = ink(0x2A2A2A)
+pub const OUTLINE: Ink = ink(0x616161)
+pub const RED: Ink = ink(0xFF0000)
+pub const RED_FILL: Ink = ink(0xEB0000)
+pub const RED_HOVER: Ink = ink(0xC80000)
+pub const MAROON: Ink = ink(0x800000)
+pub const WHITE: Ink = ink(0xFFFFFF)
+pub const GRAY: Ink = ink(0xA8A8A8)
+
+pub const CARD_ROUND: f64 = 10.0
+pub const CONTROL_ROUND: f64 = 6.0
+pub const BADGE_ROUND: f64 = 4.0
+
+pub fn Ink.with(c: Ink, a: f64) -> Ink { Ink { a, ..c } }
+/// This color laid over another that is solid.
+pub fn Ink.over(c: Ink, a: f64, under: Ink) -> Ink {
+    Ink { r: mix(c.r, under.r, a), g: mix(c.g, under.g, a), b: mix(c.b, under.b, a) }
+}
+priv fn mix(x: u8, y: u8, a: f64) -> u8 { (x.to_f64() * a + y.to_f64() * (1.0 - a)).round().to_i64().to_u8() }
+priv fn Ink.packed(c: Ink) -> u32 { svg.pack_premul(svg.rgba(c.r, c.g, c.b, 255), c.a) }
+/// "#14213D" as a color.
+pub fn ink_named(text: str) -> Option<Ink> {
+    let b: [u8] = text
+    if b.len != 7 || b[0] != 35 { return .None }
+    let v: u32 = 0
+    for i in 1..7 {
+        let c = b[i]
+        let digit: u8 = if c >= 48 && c <= 57 { c - 48 } else if c >= 97 && c <= 102 { c - 87 } else if c >= 65 && c <= 70 { c - 55 } else { return .None }
+        v = v * 16 + digit.to_u32()
+    }
+    .Some(ink(v))
+}
+
+@derive(Copy, Eq)
+pub struct Area { x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, h: f64 = 0.0 }
+pub fn area(x: f64, y: f64, w: f64, h: f64) -> Area { Area { x, y, w, h } }
+pub fn Area.right(a: Area) -> f64 { a.x + a.w }
+pub fn Area.bottom(a: Area) -> f64 { a.y + a.h }
+pub fn Area.inner(a: Area, by: f64) -> Area { Area { x: a.x + by, y: a.y + by, w: a.w - 2.0 * by, h: a.h - 2.0 * by } }
+pub fn Area.holds(a: Area, x: f64, y: f64) -> bool { x >= a.x && y >= a.y && x < a.right() && y < a.bottom() }
+pub fn Area.meets(a: Area, b: Area) -> bool { a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom() }
+
+/// One way text is set.
+@derive(Copy, Eq)
+pub struct Type { face: u64, size: f64, spread: f64 = 1.0 }
+/// Sentences. Below 15 a little heavier, as thin light strokes fade on black.
+pub fn body(size: f64) -> Type { Type { face: if size.round() < 15.0 { 1 } else { 0 }, size } }
+pub fn strong(size: f64) -> Type { Type { face: 2, size } }
+/// Capitals, buttons, headlines and figures. Small ones are set a little apart.
+pub fn display(size: f64) -> Type { if size >= 24.0 { Type { face: 4, size } } else { Type { face: 3, size, spread: 1.025 } } }
+
+pub const FONT_FILES: [str; 5] = ["Barlow-Regular.ttf", "Barlow-Medium.ttf", "Barlow-SemiBold.ttf", "BarlowSemiCondensed-SemiBold.ttf", "BarlowSemiCondensed-Bold.ttf"]
+
+priv struct Glyph { wide: f64, shape: Vec<svg.PathCmd> }
+priv struct Letters { up: f64, down: f64, capital: f64, known: Map<u32, u64>, glyphs: Vec<Glyph> }
+
+priv struct Outline { to: svg.PathBuf, k: f64 }
+impl text.font.OutlineSink for Outline {
+    fn move_to(mut sink: Outline, x: f32, y: f32) { sink.to.move_to(x.to_f64() * sink.k, -(y.to_f64() * sink.k)) }
+    fn line_to(mut sink: Outline, x: f32, y: f32) { sink.to.line_to(x.to_f64() * sink.k, -(y.to_f64() * sink.k)) }
+    fn quad_to(mut sink: Outline, cx: f32, cy: f32, x: f32, y: f32) { sink.to.quad_to(cx.to_f64() * sink.k, -(cy.to_f64() * sink.k), x.to_f64() * sink.k, -(y.to_f64() * sink.k)) }
+    fn cubic_to(mut sink: Outline, a: f32, b: f32, c: f32, d: f32, x: f32, y: f32) { sink.to.cubic_to(a.to_f64() * sink.k, -(b.to_f64() * sink.k), c.to_f64() * sink.k, -(d.to_f64() * sink.k), x.to_f64() * sink.k, -(y.to_f64() * sink.k)) }
+    fn close(mut sink: Outline) { sink.to.close() }
+}
+
+/// The letters of one font file that the program can need: Latin with its accents, and the usual marks.
+priv fn letters_of(file: [u8]) -> Letters fails { text.font.Error } {
+    let face = text.font.Face.from_bytes(file)?
+    let m = face.metrics()
+    let k = 1.0 / m.units_per_em.to_f64()
+    let out = Letters { up: m.ascent.to_f64() * k, down: m.descent.to_f64().abs() * k, capital: m.cap_height.to_f64() * k, known: Map.new(), glyphs: [] }
+    let scratch = text.font.Scratch.new()
+    let take = Vec<u32>.new()
+    for c in 32..0x250 { take.push(c.to_u32()) }
+    for c in 0x2010..0x2040 { take.push(c.to_u32()) }
+    take.push(0xFFFD)
+    for c in take {
+        if face.glyph_id(c) is .Some(id) {
+            let sink = Outline { to: svg.path_buf_new(0), k }
+            face.outline_into(id, mut scratch, mut sink)?
+            out.known.insert(c, out.glyphs.len())
+            out.glyphs.push(Glyph { wide: face.advance_width(id).to_f64() * k, shape: move sink.to.cmds })
+        }
+    }
+    out
+}
+
+/// A picture to be drawn, with smaller copies of itself.
+pub struct Art { sizes: Vec<rp.vision.Picture> }
+pub fn Art.new(move p: rp.vision.Picture) -> Art {
+    let sizes: Vec<rp.vision.Picture> = []
+    sizes.push(move p)
+    while sizes[sizes.len() - 1].w >= 512 && sizes[sizes.len() - 1].h >= 512 {
+        let last = sizes[sizes.len() - 1]
+        let half = last.shrunk(last.w / 2, last.h / 2)
+        sizes.push(move half)
+    }
+    Art { sizes }
+}
+
+priv struct Kept { sheet: svg.Canvas, x: f64, y: f64 }
+
+/// The sheet that is painted on, and what painting needs.
+pub struct Paper {
+    faces: Vec<Letters>,
+    k: f64 = 1.0,                   // pixels to a unit
+    sheet: svg.Canvas,
+    ox: f64 = 0.0,                  // where a unit 0,0 lies on the sheet, in pixels
+    oy: f64 = 0.0,
+    under: Vec<Kept> = [],
+    raster: svg.RasterScratch,
+    stroker: svg.StrokeScratch,
+    path: svg.PathBuf,
+    wide: svg.PathBuf,
+}
+
+priv fn side(v: f64) -> u64 { v.round().clamp(1.0, 16000.0).to_u64() }
+priv fn sheet_of(w: f64, h: f64) -> svg.Canvas {
+    svg.Canvas { width: side(w), height: side(h), pixels: Vec.filled<u8>(side(w) * side(h) * 4, 0) }
+}
+
+pub fn Paper.new(fonts: Vec<Vec<u8>>) -> Paper fails { text.font.Error } {
+    let faces: Vec<Letters> = []
+    for f in fonts { faces.push(letters_of(f.view_of())?) }
+    Paper { faces, sheet: sheet_of(1.0, 1.0), raster: svg.raster_scratch_new(64, 64), stroker: svg.stroke_scratch_new(), path: svg.path_buf_new(256), wide: svg.path_buf_new(256) }
+}
+
+/// A fresh, clear sheet of so many pixels.
+pub fn Paper.begin(mut p: Paper, width: u64, height: u64, k: f64) {
+    p.k = k
+    p.ox = 0.0
+    p.oy = 0.0
+    p.under.clear()
+    if p.sheet.width == width && p.sheet.height == height { svg.canvas_clear(mut p.sheet, 0) } else { p.sheet = sheet_of(width.to_f64(), height.to_f64()) }
+}
+
+/// From here on painting goes to a sheet of its own that covers `a`, with everything moved up by `scrolled`.
+pub fn Paper.lift(mut p: Paper, a: Area, scrolled: f64 = 0.0) {
+    let x = (a.x * p.k + p.ox).round()
+    let y = (a.y * p.k + p.oy).round()
+    let fresh = sheet_of(a.w * p.k, a.h * p.k)
+    let old = std.mem.replace(mut p.sheet, move fresh)
+    p.under.push(Kept { sheet: move old, x: p.ox, y: p.oy })
+    p.ox -= x
+    p.oy -= y + (scrolled * p.k).round()
+}
+
+/// The height of the whole page.
+pub fn Paper.under_height(p: Paper) -> f64 { (if p.under.is_empty() { p.sheet.height } else { p.under[0].sheet.height }).to_f64() / p.k }
+
+/// Lays a sheet without a clear spot back as it is.
+pub fn Paper.lay_flat(mut p: Paper, a: Area) {
+    let .Some(kept) = p.under.try_pop() else { return }
+    let Kept { sheet, x, y } = move kept
+    let top = std.mem.replace(mut p.sheet, move sheet)
+    let left = (a.x * p.k + x).round().to_i64()
+    let above = (a.y * p.k + y).round().to_i64()
+    p.ox = x
+    p.oy = y
+    let from = std.num.max(-left, 0)
+    let to = std.num.min(top.width.to_i64(), p.sheet.width.to_i64() - left)
+    if to <= from { return }
+    for j in 0..top.height.to_i64() {
+        if above + j < 0 || above + j >= p.sheet.height.to_i64() { continue }
+        let at = (((above + j) * p.sheet.width.to_i64() + left + from) * 4).to_u64()
+        let off = ((j * top.width.to_i64() + from) * 4).to_u64()
+        let n = ((to - from) * 4).to_u64()
+        let row: [u8] = p.sheet.pixels.slice_mut(at, at + n)
+        row.copy_from(top.pixels.view_of()[off..(off + n)])
+    }
+}
+
+/// Lays that sheet back onto the one before it; with a circle, only what is inside the circle.
+pub fn Paper.lay(mut p: Paper, a: Area, circle: Option<(f64, f64, f64)> = .None, round: f64 = 0.0) {
+    let .Some(kept) = p.under.try_pop() else { return }
+    let Kept { sheet, x, y } = move kept
+    let top = std.mem.replace(mut p.sheet, move sheet)
+    let left = (a.x * p.k + x).round().to_i64()
+    let above = (a.y * p.k + y).round().to_i64()
+    p.ox = x
+    p.oy = y
+    let r = round * p.k
+    let w = top.width.to_f64()
+    let h = top.height.to_f64()
+    for j in 0..top.height {
+        let ty = above + j.to_i64()
+        if ty < 0 || ty >= p.sheet.height.to_i64() { continue }
+        let dy = if round > 0.0 { (r - j.to_f64() - 0.5).max(j.to_f64() + 0.5 - (h - r)).max(0.0) } else { 0.0 }
+        for i in 0..top.width {
+            if top.pixels[(j * top.width + i) * 4 + 3] == 0 { continue }
+            let tx = left + i.to_i64()
+            if tx < 0 || tx >= p.sheet.width.to_i64() { continue }
+            let cover = 1.0
+            if circle is .Some(c) {
+                let (cx, cy, cr) = c
+                let ex = tx.to_f64() + 0.5 - (cx * p.k + p.ox)
+                let ey = ty.to_f64() + 0.5 - (cy * p.k + p.oy)
+                cover = (cr * p.k - (ex * ex + ey * ey).sqrt() + 0.5).clamp(0.0, 1.0)
+            }
+            if dy > 0.0 {
+                let dx = (r - i.to_f64() - 0.5).max(i.to_f64() + 0.5 - (w - r)).max(0.0)
+                if dx > 0.0 { cover = cover * (r - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0) }
+            }
+            blend(mut p.sheet, (ty.to_u64() * p.sheet.width + tx.to_u64()) * 4, top.pixels, (j * top.width + i) * 4, (cover * 256.0).to_u32())
+        }
+    }
+}
+
+@inline
+priv fn blend(mut c: svg.Canvas, at: u64, from: Vec<u8>, off: u64, cover: u32) {
+    if cover == 0 || from[off + 3] == 0 { return }
+    let rest = 65280 - from[off + 3].to_u32() * cover
+    for i in 0..4 { c.pixels[at + i] = std.num.min((from[off + i].to_u32() * cover * 255 + c.pixels[at + i].to_u32() * rest + 32640) / 65280, 255).to_u8() }
+}
+
+// ---- Shapes
+
+priv const BEND: f64 = 0.5522847498                 // how far a curve's handles reach to make a quarter of a circle
+priv fn box(mut to: svg.PathBuf, x: f64, y: f64, w: f64, h: f64, r: f64) {
+    let c = r * (1.0 - BEND)
+    let e = x + w
+    let d = y + h
+    to.move_to(x + r, y)
+    to.line_to(e - r, y)
+    if r > 0.0 { to.cubic_to(e - c, y, e, y + c, e, y + r) }
+    to.line_to(e, d - r)
+    if r > 0.0 { to.cubic_to(e, d - c, e - c, d, e - r, d) }
+    to.line_to(x + r, d)
+    if r > 0.0 { to.cubic_to(x + c, d, x, d - c, x, d - r) }
+    to.line_to(x, y + r)
+    if r > 0.0 { to.cubic_to(x, y + c, x + c, y, x + r, y) }
+    to.close()
+}
+priv fn circle(mut to: svg.PathBuf, x: f64, y: f64, r: f64) { box(mut to, x - r, y - r, 2.0 * r, 2.0 * r, r) }
+
+priv fn Paper.place(p: Paper) -> svg.Transform { svg.tf_mul(svg.tf_translate(p.ox, p.oy), svg.tf_scale(p.k, p.k)) }
+priv fn Paper.fill_path(mut p: Paper, c: Ink, even_odd: bool = false) {
+    let tf = p.place()
+    svg.raster_fill_solid(mut p.sheet, p.path, tf, if even_odd { .EvenOdd } else { .NonZero }, c.packed(), mut p.raster)
+}
+priv fn Paper.stroke_path(mut p: Paper, c: Ink, width: f64, round: bool = false) {
+    p.wide.clear()
+    svg.expand_stroke(p.path, svg.StrokeStyle { width, cap: if round { .Round } else { .Butt }, join: .Round, miter_limit: 4.0 }, 0.05 / p.k, mut p.stroker, mut p.wide)
+    let tf = p.place()
+    svg.raster_fill_solid(mut p.sheet, p.wide, tf, .NonZero, c.packed(), mut p.raster)
+}
+
+/// A plain box, its edges on whole pixels.
+pub fn Paper.fill(mut p: Paper, a: Area, c: Ink) {
+    let x0 = (a.x * p.k + p.ox).round() - p.ox
+    let y0 = (a.y * p.k + p.oy).round() - p.oy
+    let x1 = (a.right() * p.k + p.ox).round() - p.ox
+    let y1 = (a.bottom() * p.k + p.oy).round() - p.oy
+    p.path.clear()
+    box(mut p.path, x0 / p.k, y0 / p.k, (x1 - x0) / p.k, (y1 - y0) / p.k, 0.0)
+    p.fill_path(c)
+}
+
+/// A box with round corners, filled, or with a line around it inside its edge, or both.
+pub fn Paper.panel(mut p: Paper, a: Area, round: f64, fill: Option<Ink>, edge: Option<Ink> = .None, line: f64 = 1.0) {
+    let r = round.max(0.0).min(a.w / 2.0).min(a.h / 2.0)
+    if fill is .Some(c) {
+        p.path.clear()
+        box(mut p.path, a.x, a.y, a.w, a.h, r)
+        p.fill_path(c)
+    }
+    if edge is .Some(c) {
+        p.path.clear()
+        box(mut p.path, a.x, a.y, a.w, a.h, r)
+        let i = a.inner(line)
+        if i.w > 0.0 && i.h > 0.0 { box(mut p.path, i.x, i.y, i.w, i.h, (r - line).max(0.0)) }
+        p.fill_path(c, true)
+    }
+}
+
+/// Black outside the round corners of a box.
+pub fn Paper.corners(mut p: Paper, a: Area, round: f64, c: Ink) {
+    p.path.clear()
+    box(mut p.path, a.x, a.y, a.w, a.h, 0.0)
+    box(mut p.path, a.x, a.y, a.w, a.h, round)
+    p.fill_path(c, true)
+}
+
+pub fn Paper.dot(mut p: Paper, x: f64, y: f64, r: f64, c: Ink) {
+    p.path.clear()
+    circle(mut p.path, x, y, r)
+    p.fill_path(c)
+}
+/// Part of a circle, from the top clockwise, in shares of a full turn.
+priv fn Paper.arc(mut p: Paper, x: f64, y: f64, r: f64, from: f64, to: f64) {
+    let steps = std.num.max(((to - from).abs() * 32.0).ceil().to_i64(), 1)
+    let turn = 2.0 * std.f64.PI
+    let each = (to - from) * turn / steps.to_f64()
+    let pull = 4.0 / 3.0 * (each / 4.0).tan() * r
+    let sx = (from * turn).sin()
+    let sy = -(from * turn).cos()
+    p.path.move_to(x + sx * r, y + sy * r)
+    for i in 0..steps {
+        let a = from * turn + each * i.to_f64()
+        let ax = a.sin()
+        let ay = -a.cos()
+        let bx = (a + each).sin()
+        let by = -(a + each).cos()
+        p.path.cubic_to(x + ax * r - ay * pull, y + ay * r + ax * pull, x + bx * r + by * pull, y + by * r - bx * pull, x + bx * r, y + by * r)
+    }
+}
+/// A circle's line; with dashes, so many units drawn and so many left out.
+pub fn Paper.ring(mut p: Paper, x: f64, y: f64, r: f64, c: Ink, width: f64, dash: f64 = 0.0, gap: f64 = 0.0) {
+    if r <= 0.0 { return }
+    p.path.clear()
+    if dash <= 0.0 {
+        circle(mut p.path, x, y, r + width / 2.0)
+        if r > width / 2.0 { circle(mut p.path, x, y, r - width / 2.0) }
+        p.fill_path(c, true)
+        return
+    }
+    let around = 2.0 * std.f64.PI * r
+    let count = std.num.clamp((around / (dash + gap)).round().to_i64(), 3, 2000)
+    for i in 0..count { let at = i.to_f64() / count.to_f64(); p.arc(x, y, r, at, at + dash / (dash + gap) / count.to_f64()) }
+    p.stroke_path(c, width)
+}
+pub fn Paper.line(mut p: Paper, points: [(f64, f64)], c: Ink, width: f64, round: bool = false) {
+    p.path.clear()
+    for i in 0..points.len { let (x, y) = points[i]; if i == 0 { p.path.move_to(x, y) } else { p.path.line_to(x, y) } }
+    p.stroke_path(c, width, round)
+}
+pub fn Paper.shape(mut p: Paper, points: [(f64, f64)], c: Ink) {
+    p.path.clear()
+    for i in 0..points.len { let (x, y) = points[i]; if i == 0 { p.path.move_to(x, y) } else { p.path.line_to(x, y) } }
+    p.path.close()
+    p.fill_path(c)
+}
+/// Outlines in units of the caller's own, put on the sheet by `x' = x * by + dx`: filled, or their line.
+pub fn Paper.outline(mut p: Paper, shape: svg.PathBuf, by: f64, dx: f64, dy: f64, c: Ink, width: f64 = 0.0) {
+    p.path.clear()
+    for cmd in shape.cmds {
+        match cmd {
+            .Move { x, y } => p.path.move_to(x * by + dx, y * by + dy)
+            .Line { x, y } => p.path.line_to(x * by + dx, y * by + dy)
+            .Quad { cx, cy, x, y } => p.path.quad_to(cx * by + dx, cy * by + dy, x * by + dx, y * by + dy)
+            .Cubic { c1x, c1y, c2x, c2y, x, y } => p.path.cubic_to(c1x * by + dx, c1y * by + dy, c2x * by + dx, c2y * by + dy, x * by + dx, y * by + dy)
+            .Close => p.path.close()
+        }
+    }
+    if width > 0.0 { p.stroke_path(c, width) } else { p.fill_path(c) }
+}
+
+/// Everything on the sheet outside a circle gets darker.
+pub fn Paper.dim_outside(mut p: Paper, a: Area, x: f64, y: f64, r: f64, by: f64) {
+    p.path.clear()
+    box(mut p.path, a.x, a.y, a.w, a.h, 0.0)
+    circle(mut p.path, x, y, r)
+    p.fill_path(BLACK.with(by), true)
+}
+
+/// A bar: square where it starts, round where its value is read.
+pub fn Paper.bar(mut p: Paper, a: Area, c: Ink) {
+    let r = (a.h / 2.0).min(4.0).min(a.w)
+    if a.w <= 0.0 { return }
+    p.path.clear()
+    box(mut p.path, a.x, a.y, a.w, a.h, r)
+    box(mut p.path, a.x, a.y, a.w - r, a.h, 0.0)
+    p.fill_path(c)
+}
+
+/// A ring that has closed as far as its share, with the figure inside.
+pub fn Paper.gauge(mut p: Paper, a: Area, share: f64, figure: str) {
+    let side = a.w.min(a.h)
+    let line = (side * 0.075).round().max(4.0)
+    let r = (side - line) / 2.0
+    let x = a.x + a.w / 2.0
+    let y = a.y + a.h / 2.0
+    p.ring(x, y, r, MAROON.over(0.6, BLACK), line)
+    let turn = share.clamp(0.0, 1.0)
+    let tip = line / 2.0 / r / (2.0 * std.f64.PI)
+    if turn >= 1.0 { p.ring(x, y, r, RED, line) } else if turn > 2.0 * tip {
+        p.path.clear()
+        p.arc(x, y, r, 0.0, turn - tip)
+        p.stroke_path(RED, line)
+        let at = (turn - tip) * 2.0 * std.f64.PI
+        p.dot(x + at.sin() * r, y - at.cos() * r, line / 2.0, RED)
+    }
+    p.text(a, figure, display((side * 0.36).floor()), WHITE, .Middle)
+}
+
+pub fn Paper.badge(mut p: Paper, a: Area, number: u64) {
+    p.panel(a, (a.h * 0.2).clamp(3.0, CONTROL_ROUND), .Some(RED_FILL))
+    p.text(a, "$number", display((a.h * 0.66).max(9.0)), WHITE, .Middle)
+}
+
+// ---- Letters
+
+pub enum Side { Left, Middle, Right }
+
+priv fn Letters.glyph(l: Letters, c: u32) -> Option<u64> {
+    if l.known.lookup(c) is .Some(i) { return .Some(i) }
+    if l.known.lookup(0xFFFD) is .Some(i) { return .Some(i) }
+    l.known.lookup(63)
+}
+/// How wide a line of text is.
+pub fn Paper.wide(p: Paper, text: str, t: Type) -> f64 {
+    let l = p.faces[t.face]
+    let w = 0.0
+    for c in text.chars() { if l.glyph(c) is .Some(i) { w += l.glyphs[i].wide * t.spread } }
+    w * t.size
+}
+pub fn Paper.tall(p: Paper, t: Type) -> f64 { ((p.faces[t.face].up + p.faces[t.face].down) * t.size).round() }
+
+priv fn Paper.spell(mut p: Paper, text: str, t: Type, x: f64, y: f64) {
+    p.path.clear()
+    let pen = x
+    for c in text.chars() {
+        let code: u32 = c
+        let .Some(i) = p.faces[t.face].glyph(code) else { continue }
+        for cmd in p.faces[t.face].glyphs[i].shape {
+            match cmd {
+                .Move { x, y: v } => p.path.move_to(pen + x * t.size, y + v * t.size)
+                .Line { x, y: v } => p.path.line_to(pen + x * t.size, y + v * t.size)
+                .Quad { cx, cy, x, y: v } => p.path.quad_to(pen + cx * t.size, y + cy * t.size, pen + x * t.size, y + v * t.size)
+                .Cubic { c1x, c1y, c2x, c2y, x, y: v } => p.path.cubic_to(pen + c1x * t.size, y + c1y * t.size, pen + c2x * t.size, y + c2y * t.size, pen + x * t.size, y + v * t.size)
+                .Close => p.path.close()
+            }
+        }
+        pen += p.faces[t.face].glyphs[i].wide * t.spread * t.size
+    }
+}
+/// A line of text on its baseline; with an edge, dark around the letters so that they can be read on a picture.
+pub fn Paper.letters(mut p: Paper, text: str, t: Type, x: f64, y: f64, c: Ink, edge: f64 = 0.0) {
+    p.spell(text, t, x, ((y * p.k + p.oy).round() - p.oy) / p.k)
+    if edge > 0.0 { p.stroke_path(BLACK.with(0.88), edge, true) }
+    p.fill_path(c)
+}
+/// The text, cut short with "…" where the room ends.
+pub fn Paper.cut(p: Paper, text: str, t: Type, room: f64) -> str {
+    if p.wide(text, t) <= room + 1.0 { return text.clone() }
+    let out = ""
+    let left = room - p.wide("…", t)
+    for c in text.chars() {
+        let next = out.clone()
+        next.push_char(c)
+        if p.wide(next, t) > left { break }
+        out = next
+    }
+    "${out.trim()}…"
+}
+/// One line in the middle of a box's height.
+pub fn Paper.text(mut p: Paper, a: Area, text: str, t: Type, c: Ink, side: Side = .Left) {
+    let shown = p.cut(text, t, a.w)
+    let w = p.wide(shown, t)
+    let x = match side { .Left => a.x, .Middle => a.x + (a.w - w) / 2.0, .Right => a.right() - w }
+    let capital = p.faces[t.face].capital * t.size
+    p.letters(shown, t, x, a.y + a.h / 2.0 + capital / 2.0, c)
+}
+/// The lines a text falls into when it may be so wide.
+pub fn Paper.lines(p: Paper, text: str, t: Type, room: f64) -> Vec<str> {
+    let out: Vec<str> = []
+    if text.is_empty() { return out }
+    for part in text.split("\n") {
+        let line = ""
+        for word in part.split(" ") {
+            let longer = if line.is_empty() { word.clone() } else { "$line $word" }
+            if p.wide(longer, t) <= room + 0.5 { line = longer; continue }
+            if !line.is_empty() { out.push(line.clone()); line = "" }
+            for c in word.chars() {                       // a word wider than the room is broken
+                let more = line.clone()
+                more.push_char(c)
+                if p.wide(more, t) > room && !line.is_empty() { out.push(line.clone()); line = ""; line.push_char(c) } else { line = more }
+            }
+        }
+        out.push(line)
+    }
+    out
+}
+pub fn Paper.height(p: Paper, text: str, t: Type, room: f64) -> f64 { p.lines(text, t, room).len().to_f64() * p.tall(t) }
+/// A text on as many lines as it needs. Gives back how tall it became.
+pub fn Paper.write(mut p: Paper, x: f64, y: f64, room: f64, text: str, t: Type, c: Ink) -> f64 {
+    let lines = p.lines(text, t, room)
+    let tall = p.tall(t)
+    let up = p.faces[t.face].up * t.size
+    let at = y
+    for l in lines { p.letters(l, t, x, at + up, c); at += tall }
+    at - y
+}
+
+// ---- Pictures
+
+/// Part of a picture, given in shares of its width and height, stretched over a box.
+pub fn Paper.picture(mut p: Paper, art: Art, a: Area, from: Area = Area { w: 1.0, h: 1.0 }) {
+    if art.sizes[0].is_empty() || a.w <= 0.0 || a.h <= 0.0 { return }
+    // the smallest copy that still has a pixel for every pixel of the sheet
+    let across = a.w * p.k / from.w
+    let level: u64 = 0
+    while level + 1 < art.sizes.len() && art.sizes[level + 1].w.to_f64() >= across { level += 1 }
+    let s = art.sizes[level]
+    let x0 = a.x * p.k + p.ox
+    let y0 = a.y * p.k + p.oy
+    let dx = from.w * s.w.to_f64() / (a.w * p.k)
+    let dy = from.h * s.h.to_f64() / (a.h * p.k)
+    let left = std.num.clamp(x0.round().to_i64(), 0, p.sheet.width.to_i64()).to_u64()
+    let right = std.num.clamp((x0 + a.w * p.k).round().to_i64(), 0, p.sheet.width.to_i64()).to_u64()
+    let top = std.num.clamp(y0.round().to_i64(), 0, p.sheet.height.to_i64()).to_u64()
+    let bottom = std.num.clamp((y0 + a.h * p.k).round().to_i64(), 0, p.sheet.height.to_i64()).to_u64()
+    // where each column falls between two of the picture's, in 256ths
+    let columns: Vec<(u64, u64, u32)> = []
+    for i in left..right { columns.push(between(from.x * s.w.to_f64() + (i.to_f64() + 0.5 - x0) * dx, s.w)) }
+    for j in top..bottom {
+        let (u, d, fy) = between(from.y * s.h.to_f64() + (j.to_f64() + 0.5 - y0) * dy, s.h)
+        let up = s.px.view_of()[(u * s.w * 3)..((u + 1) * s.w * 3)]
+        let down = s.px.view_of()[(d * s.w * 3)..((d + 1) * s.w * 3)]
+        let at = (j * p.sheet.width + left) * 4
+        for (l, r, fx) in columns {
+            for n in 0..3 {
+                let a0 = up[l * 3 + n].to_u32() * (256 - fx) + up[r * 3 + n].to_u32() * fx
+                let a1 = down[l * 3 + n].to_u32() * (256 - fx) + down[r * 3 + n].to_u32() * fx
+                p.sheet.pixels[at + n] = ((a0 * (256 - fy) + a1 * fy + 32768) >> 16).to_u8()
+            }
+            p.sheet.pixels[at + 3] = 255
+            at += 4
+        }
+    }
+}
+priv fn between(x: f64, n: u64) -> (u64, u64, u32) {
+    let v = (x - 0.5).clamp(0.0, (n - 1).to_f64())
+    let i = v.floor()
+    (i.to_u64(), std.num.min(i.to_u64() + 1, n - 1), ((v - i) * 256.0).to_u32())
+}

@@ -1,0 +1,429 @@
+//! Controls. A page is a function that paints itself and takes what the mouse and keyboard did in the same go; when that
+//! changed something, it is run once more to show the outcome.
+namespace rp.desk
+
+@derive(Copy, Eq)
+pub enum Cursor { Arrow, Finger, Cross, Hand, Grip, Move, Corner }
+
+/// A key that went down, by Windows' number for it.
+@derive(Copy)
+pub struct Press { code: u32, ctrl: bool = false, shift: bool = false, alt: bool = false, win: bool = false, again: bool = false }
+
+pub const KEY_TAB: u32 = 0x09
+pub const KEY_ENTER: u32 = 0x0D
+pub const KEY_ESC: u32 = 0x1B
+pub const KEY_SPACE: u32 = 0x20
+
+priv struct Scrolled { id: str, at: f64, tall: f64 = 0.0 }
+priv struct Region { id: str, room: Area, clip: Area, mouse_y: f64 }
+
+pub struct Ui {
+    p: Paper,
+    now: i64 = 0,                           // milliseconds
+    x: f64 = -1.0,                          // the mouse, in units of what is being painted
+    y: f64 = -1.0,
+    pressed: bool = false,                  // in this round
+    released: bool = false,
+    down: bool = false,
+    wheel: f64 = 0.0,                       // notches, away from the hand is more than 0
+    keys: Vec<Press> = [],
+    held: str = "",                         // the control the mouse button went down on
+    focus: str = "",                        // the control with the keyboard
+    keyed: bool = false,                    // it got there with the keyboard, so it is framed
+    cursor: Cursor = .Arrow,
+    tip: str = "",
+    mods: Press = Press { code: 0 },        // the modifiers that are down right now
+    changed: bool = false,                  // something happened: run the page again
+    moving: bool = false,                   // something is on its way: run the page again soon
+    priv order: Vec<str> = [],
+    priv clip: Area = Area { w: 1.0e6, h: 1.0e6 },
+    priv scrolls: Vec<Scrolled> = [],
+    priv regions: Vec<Region> = [],
+    priv show: Option<Area> = .None,        // to be scrolled to
+    priv reveal: bool = false,
+    priv slid: f64 = 0.0,                   // how far what is being painted has been scrolled
+    priv heights: Vec<Scrolled> = [],       // of the cards, from the round before
+    priv list: str = "",                    // the choice whose list is open
+    priv list_at: Area = Area {},           // where the list is, on the sheet
+    priv list_items: Vec<str> = [],
+    priv list_lit: u64 = 0,
+    priv picked: Option<u64> = .None,       // in this round
+    priv mouse_x: f64 = -1.0,               // where the mouse is while the list has it
+    priv mouse_y: f64 = -1.0,
+    priv told: str = "",                    // the tip, and since when it is asked for
+    priv told_at: i64 = 0,
+}
+
+pub fn Ui.new(move p: Paper) -> Ui { Ui { p } }
+
+/// Starts a round on a sheet of so many pixels, `k` to a unit.
+pub fn Ui.begin(mut u: Ui, width: u64, height: u64, k: f64) {
+    u.p.begin(width, height, k)
+    u.p.fill(area(0.0, 0.0, width.to_f64() / k, height.to_f64() / k), BLACK)
+    u.cursor = .Arrow
+    u.tip = ""
+    u.changed = false
+    u.moving = false
+    u.order.clear()
+    u.regions.clear()
+    u.clip = area(0.0, 0.0, width.to_f64() / k, height.to_f64() / k)
+    if u.pressed { u.held = ""; u.keyed = false }
+    u.slid = 0.0
+    u.picked = .None
+    if u.list == "" { return }
+    // an open list has the mouse and the keys to itself
+    u.mouse_x = u.x
+    u.mouse_y = u.y
+    let count = u.list_items.len()
+    if u.list_at.holds(u.x, u.y) {
+        u.list_lit = std.num.min(((u.y - u.list_at.y - 5.0).max(0.0) / LIST_ROW).to_u64(), count - 1)
+        if u.released { u.picked = .Some(u.list_lit) }
+    } else if u.pressed { u.shut_list() }
+    if u.took(0x26) && u.list_lit > 0 { u.list_lit -= 1 }
+    if u.took(0x28) && u.list_lit + 1 < count { u.list_lit += 1 }
+    if u.took(KEY_ENTER) || u.took(KEY_SPACE) { u.picked = .Some(u.list_lit) }
+    if u.took(KEY_ESC) || u.took(KEY_TAB) { u.shut_list() }
+    u.keys.clear()
+    u.pressed = false
+    u.released = false
+    u.wheel = 0.0
+    u.x = -1.0
+    u.y = -1.0
+}
+priv const LIST_ROW: f64 = 32.0
+priv fn Ui.shut_list(mut u: Ui) { u.list = "" }
+
+/// Ends it: the open list and the tip go on top, the keyboard moves on with Tab, and what the mouse and keys did is used up.
+pub fn Ui.end(mut u: Ui) {
+    if u.picked is .Some(_) { u.shut_list(); u.changed = true }
+    if u.mouse_x >= 0.0 || u.mouse_y >= 0.0 { u.x = u.mouse_x; u.y = u.mouse_y; u.mouse_x = -1.0; u.mouse_y = -1.0 }
+    if u.list != "" {
+        let a = u.list_at
+        u.p.panel(a, CONTROL_ROUND, .Some(RAISED), .Some(OUTLINE))
+        for i in 0..u.list_items.len() {
+            let row = area(a.x + 5.0, a.y + 5.0 + i.to_f64() * LIST_ROW, a.w - 10.0, LIST_ROW)
+            if i == u.list_lit { u.p.panel(row, BADGE_ROUND, .Some(RED_FILL)) }
+            u.p.text(area(row.x + 9.0, row.y, row.w - 18.0, row.h), u.list_items[i], body(15.0), WHITE)
+        }
+        if a.holds(u.x, u.y) { u.cursor = .Finger }
+    }
+    if u.tip != u.told { u.told = u.tip.clone(); u.told_at = u.now }
+    if u.told != "" {
+        if u.now - u.told_at < 600 { u.moving = true } else {
+            let w = u.p.wide(u.told, body(14.0)).ceil() + 20.0
+            let edge = u.p.sheet.width.to_f64() / u.p.k
+            let a = area((u.x + 14.0).min(edge - w - 4.0).round(), (u.y + 20.0).round(), w, 28.0)
+            u.p.panel(a, BADGE_ROUND, .Some(RAISED_HOVER), .Some(OUTLINE))
+            u.p.text(area(a.x + 10.0, a.y, a.w, a.h), u.told, body(14.0), WHITE)
+        }
+    }
+    for k in u.keys {
+        if k.code != KEY_TAB || k.ctrl || k.alt || u.order.is_empty() { continue }
+        let n = u.order.len()
+        let at = n
+        for i in 0..n { if u.order[i] == u.focus { at = i } }
+        let next = if at == n { if k.shift { n - 1 } else { 0 } } else if k.shift { (at + n - 1) % n } else { (at + 1) % n }
+        u.focus = u.order[next].clone()
+        u.keyed = true
+        u.reveal = true
+        u.changed = true
+    }
+    if u.released { u.held = "" }
+    u.pressed = false
+    u.released = false
+    u.wheel = 0.0
+    u.keys.clear()
+}
+
+/// Takes a key out of what was pressed. Says whether it was there.
+pub fn Ui.took(mut u: Ui, code: u32) -> bool {
+    for i in 0..u.keys.len() { if u.keys[i].code == code && !u.keys[i].ctrl && !u.keys[i].alt { let _ = u.keys.try_remove(i); return true } }
+    false
+}
+pub fn Ui.over(u: Ui, a: Area) -> bool { a.holds(u.x, u.y) && u.clip.holds(u.x, u.y) }
+/// The mouse is over it, and not busy with something else.
+pub fn Ui.hovers(u: Ui, id: str, a: Area) -> bool { u.over(a) && (u.held == id || (!u.down && u.held == "")) }
+pub fn Ui.framed(u: Ui, id: str) -> bool { u.keyed && u.focus == id }
+
+/// A place that can have the keyboard. Every control is one.
+pub fn Ui.stop_at(mut u: Ui, id: str, a: Area) {
+    u.order.push(id.clone())
+    if u.focus == id && u.reveal { u.show = .Some(a) }
+}
+
+/// Whether a control was clicked, or pressed with Enter or Space.
+pub fn Ui.press(mut u: Ui, id: str, a: Area, on: bool = true) -> bool {
+    if !on { return false }
+    u.stop_at(id, a)
+    if u.hovers(id, a) { u.cursor = .Finger }
+    if u.pressed && u.over(a) { u.held = id.clone(); u.focus = id.clone() }
+    let done = u.released && u.held == id && u.over(a)
+    if u.focus == id && (u.took(KEY_ENTER) || u.took(KEY_SPACE)) { done = true }
+    if done { u.changed = true }
+    done
+}
+
+pub fn Ui.frame(mut u: Ui, a: Area, round: f64) {
+    u.p.panel(a.inner(2.0), round - 2.0, .None, .Some(BLACK))
+    u.p.panel(a, round, .None, .Some(WHITE), 2.0)
+}
+
+// ---- Buttons
+
+@derive(Copy, Eq)
+pub enum Look { Filled, Outlined, Quiet, Choice, Chosen, Nav, NavHere }
+
+pub fn Ui.button_width(u: Ui, text: str, compact: bool) -> f64 { (u.p.wide(text, display(if compact { 15.0 } else { 17.0 })) + if compact { 28.0 } else { 44.0 }).ceil() }
+
+pub fn Ui.button(mut u: Ui, id: str, a: Area, text: str, look: Look, compact: bool = false, on: bool = true) -> bool {
+    let done = u.press(id, a, on)
+    let hover = on && u.hovers(id, a)
+    let down = hover && u.held == id && u.down
+    let ink = if on { WHITE } else { GRAY }
+    let clear: Option<Ink> = .None
+    let fill = clear
+    let edge = clear
+    match look {
+        .Filled | .Chosen => { fill = .Some(if !on { MAROON } else if hover { RED_HOVER } else { RED_FILL }); ink = WHITE }
+        .Outlined => { if down { fill = .Some(RAISED_HOVER) } else if hover { fill = .Some(RAISED) }; edge = .Some(if on { RED } else { MAROON }) }
+        .Choice => { if down { fill = .Some(RAISED_HOVER) } else if hover { fill = .Some(RAISED) }; edge = .Some(if on { OUTLINE } else { HAIRLINE }) }
+        .Quiet => { fill = .Some(if hover { RAISED_HOVER } else { RAISED }); edge = .Some(if on { OUTLINE } else { HAIRLINE }) }
+        .Nav => { if !hover { ink = GRAY } }
+        .NavHere => {}
+    }
+    if fill is .Some(_) || edge is .Some(_) { u.p.panel(a, CONTROL_ROUND, fill, edge) }
+    u.p.text(area(a.x + 8.0, a.y, a.w - 16.0, a.h), text, display(if compact { 15.0 } else { 17.0 }), ink, .Middle)
+    if look == .NavHere { u.p.fill(area(a.x + 14.0, a.bottom() - 3.0, a.w - 28.0, 3.0), RED) }
+    if u.framed(id) { u.frame(if look == .Nav || look == .NavHere { area(a.x, a.y + 9.0, a.w, a.h - 18.0) } else { a }, CONTROL_ROUND) }
+    done
+}
+
+pub fn Ui.check_box(mut u: Ui, id: str, x: f64, y: f64, text: str, ticked: bool) -> bool {
+    let a = area(x, y, 40.0 + u.p.wide(text, body(16.0)).ceil(), 28.0)
+    let done = u.press(id, a)
+    let hover = u.hovers(id, a)
+    let mark = area(x, y + 4.0, 20.0, 20.0)
+    if ticked {
+        u.p.panel(mark, BADGE_ROUND, .Some(if hover { RED_HOVER } else { RED_FILL }))
+        u.p.line([(mark.x + 5.0, mark.y + 10.5), (mark.x + 8.6, mark.y + 14.0), (mark.x + 15.0, mark.y + 6.4)], WHITE, 2.4, true)
+    } else { u.p.panel(mark, BADGE_ROUND, .Some(if hover { RAISED_HOVER } else { RAISED }), .Some(GRAY)) }
+    u.p.text(area(x + 32.0, y, a.w - 32.0, a.h), text, body(16.0), WHITE)
+    if u.framed(id) { u.frame(area(x + 24.0, y, a.w - 24.0, a.h), CONTROL_ROUND) }
+    done
+}
+
+/// Gives back the value, which the mouse or the arrow keys may have changed.
+pub fn Ui.slider(mut u: Ui, id: str, a: Area, value: i64, on: bool = true) -> i64 {
+    let out = value
+    let span = a.w - 18.0
+    if on {
+        let _ = u.press(id, a)
+        if u.held == id && u.down { out = std.num.clamp(((u.x - a.x - 9.0) / span * 100.0).round().to_i64(), 0, 100) }
+        if u.focus == id {
+            for (code, by) in [(0x25u32, -1i64), (0x28, -1), (0x27, 1), (0x26, 1), (0x22, -10), (0x21, 10), (0x24, -100), (0x23, 100)] { while u.took(code) { out = std.num.clamp(out + by, 0, 100) } }
+        }
+        if out != value { u.changed = true }
+    }
+    let at = span * out.to_f64() / 100.0
+    let y = a.y + a.h / 2.0
+    u.p.panel(area(a.x, y - 2.0, a.w, 4.0), 2.0, .Some(if on { OUTLINE } else { HAIRLINE }))
+    if at > 0.0 { u.p.panel(area(a.x, y - 2.0, at + 9.0, 4.0), 2.0, .Some(if on { RED } else { MAROON })) }
+    u.p.dot(a.x + at + 9.0, y, 9.0, if on { WHITE } else { GRAY })
+    if u.framed(id) { u.frame(a, CONTROL_ROUND) }
+    out
+}
+
+/// A choice out of a list that opens under it. Gives back the one that was picked just now.
+pub fn Ui.choice(mut u: Ui, id: str, a: Area, items: Vec<str>, chosen: Option<u64>, on: bool = true) -> Option<u64> {
+    let picked: Option<u64> = .None
+    if u.list == id { if u.picked is .Some(i) { picked = .Some(i) } }
+    if u.press(id, a, on) && !items.is_empty() { u.list = id.clone(); u.list_lit = chosen ?? 0 }
+    if u.list == id {
+        let tall = items.len().to_f64() * LIST_ROW + 10.0
+        let y = a.bottom() + 4.0 - u.slid
+        let sheet = u.p.under_height()
+        if y + tall > sheet { y = (a.y - u.slid - 4.0 - tall).max(0.0) }
+        u.list_at = area(a.x, y, a.w, tall)
+        u.list_items = items.clone()
+    }
+    let hover = on && u.hovers(id, a)
+    u.p.panel(a, CONTROL_ROUND, .Some(if hover { RAISED_HOVER } else { RAISED }), .Some(if on { OUTLINE } else { HAIRLINE }))
+    let ink = if on { WHITE } else { GRAY }
+    if chosen is .Some(i) { if i < items.len() { u.p.text(area(a.x + 14.0, a.y, a.w - 50.0, a.h), items[i], body(15.0), ink) } }
+    u.chevron(a.right() - 19.5, a.y + a.h / 2.0, 10.0, false, ink)
+    if u.framed(id) { u.frame(a, CONTROL_ROUND) }
+    picked
+}
+
+// ---- Scrolling
+
+priv fn Ui.scroll_index(mut u: Ui, id: str) -> u64 {
+    for i in 0..u.scrolls.len() { if u.scrolls[i].id == id { return i } }
+    u.scrolls.push(Scrolled { id: id.clone(), at: 0.0 })
+    u.scrolls.len() - 1
+}
+pub fn Ui.scroll_to(mut u: Ui, id: str, y: f64) { let i = u.scroll_index(id); u.scrolls[i].at = y.max(0.0); u.changed = true }
+/// Brings a part of the area that is being painted into view.
+pub fn Ui.bring(mut u: Ui, a: Area) { u.show = .Some(a) }
+
+/// What is painted from here on lies on a strip that slides behind `room`.
+pub fn Ui.scroll_begin(mut u: Ui, id: str, room: Area) {
+    let i = u.scroll_index(id)
+    let most = (u.scrolls[i].tall - room.h).max(0.0)
+    let bar = "$id bar"
+    let over = u.over(room)
+    if most > 0.0 {
+        let long = (room.h * room.h / u.scrolls[i].tall).max(36.0)
+        let track = area(room.right() - 12.0, room.y, 12.0, room.h)
+        if u.pressed && u.over(track) { u.held = bar.clone() }
+        if u.held == bar && u.down { u.scrolls[i].at = (u.y - room.y - long / 2.0) / (room.h - long) * most }
+    }
+    if over && u.wheel != 0.0 && most > 0.0 { u.scrolls[i].at -= u.wheel * 90.0; u.wheel = 0.0 }
+    u.scrolls[i].at = u.scrolls[i].at.clamp(0.0, most)
+    let at = (u.scrolls[i].at * u.p.k).round() / u.p.k
+    u.regions.push(Region { id: id.clone(), room, clip: u.clip, mouse_y: u.y })
+    u.p.lift(room, at)
+    u.p.fill(area(room.x, room.y + at, room.w, room.h), BLACK)
+    u.clip = if over || u.held != "" { area(room.x, room.y + at, room.w, room.h) } else { Area {} }
+    u.y += at
+    u.slid += at
+}
+/// `bottom` is where what was painted ended, in the strip.
+pub fn Ui.scroll_end(mut u: Ui, bottom: f64) {
+    let .Some(r) = u.regions.try_pop() else { return }
+    let i = u.scroll_index(r.id)
+    let at = (u.scrolls[i].at * u.p.k).round() / u.p.k
+    let tall = bottom - r.room.y
+    let first = u.scrolls[i].tall == 0.0
+    u.scrolls[i].tall = tall
+    let most = (tall - r.room.h).max(0.0)
+    if u.show is .Some(a) {
+        let top = a.y - r.room.y - 24.0
+        let low = a.bottom() - r.room.y + 24.0 - r.room.h
+        if u.scrolls[i].at > top { u.scrolls[i].at = top.clamp(0.0, most); u.changed = true } else if u.scrolls[i].at < low { u.scrolls[i].at = low.clamp(0.0, most); u.changed = true }
+        u.show = .None
+        u.reveal = false
+    }
+    if most == 0.0 && u.scrolls[i].at > 0.0 { u.scrolls[i].at = 0.0; u.changed = true }
+    if first && most > 0.0 { u.changed = true }
+    u.p.lay_flat(r.room)
+    u.clip = r.clip
+    u.y = r.mouse_y
+    u.slid -= at
+    if most > 0.0 {
+        let long = (r.room.h * r.room.h / tall).max(36.0)
+        let hot = u.held == "${r.id} bar" || u.over(area(r.room.right() - 12.0, r.room.y, 12.0, r.room.h))
+        u.p.panel(area(r.room.right() - 8.0, r.room.y + at / most * (r.room.h - long), 6.0, long), 3.0, .Some(if hot { OUTLINE } else { RAISED_HOVER }))
+    }
+}
+
+// ---- Pieces of a page. Each gives back how tall it is.
+
+pub fn Ui.heading(mut u: Ui, x: f64, y: f64, w: f64, text: str, size: f64, c: Ink = WHITE) -> f64 { u.p.write(x, y, w, text, display(size), c) }
+pub fn Ui.say(mut u: Ui, x: f64, y: f64, w: f64, text: str, size: f64, c: Ink = GRAY) -> f64 { u.p.write(x, y, w, text, body(size), c) }
+
+/// How tall something was in the round before. What is taller now makes the page be painted again.
+pub fn Ui.tall(u: Ui, id: str) -> f64 { for h in u.heights { if h.id == id { return h.at } }; 0.0 }
+pub fn Ui.keep(mut u: Ui, id: str, tall: f64) {
+    for i in 0..u.heights.len() { if u.heights[i].id == id { if (u.heights[i].at - tall).abs() > 0.01 { u.heights[i].at = tall; u.changed = true }; return } }
+    u.heights.push(Scrolled { id: id.clone(), at: tall })
+    u.changed = true
+}
+
+/// The box of a card, and its heading. Gives back where its inside starts. `least` is for cards side by side.
+pub fn Ui.card(mut u: Ui, id: str, x: f64, y: f64, w: f64, heading: str, asking: bool = false, least: f64 = 0.0) -> f64 {
+    let a = area(x, y, w, u.tall(id).max(least))
+    u.p.panel(a, CARD_ROUND, .Some(SURFACE), .Some(if asking { RED } else { HAIRLINE }))
+    if heading == "" { return a.y + 16.0 }
+    a.y + 16.0 + u.heading(a.x + 18.0, a.y + 16.0, a.w - 36.0, heading, 16.0) + 12.0
+}
+
+/// The inside of a card ended at `bottom`. Gives back how tall the card is.
+pub fn Ui.card_end(mut u: Ui, id: str, y: f64, bottom: f64) -> f64 { let h = (bottom + 18.0 - y).ceil(); u.keep(id, h); h }
+
+pub const BAR_ROW: f64 = 28.0
+/// Bars with their names and figures; the one numbered `quiet` is there to compare with. `unit` follows the figure in the tip.
+pub fn Ui.bars(mut u: Ui, x: f64, y: f64, w: f64, bars: Vec<rp.Bar>, quiet: Option<u64> = .None, unit: str = "") -> f64 {
+    let label: f64 = 0.0
+    let value: f64 = 0.0
+    let most: f64 = 0.0
+    for b in bars { label = label.max(u.p.wide(b.label, body(14.0))); value = value.max(u.p.wide(b.percent, strong(14.0))); most = most.max(b.share) }
+    label = label.min(w * 0.46).ceil() + 14.0
+    let track = (w - label - value - 10.0).max(10.0)
+    for i in 0..bars.len() {
+        let b = bars[i]
+        let row = area(x, y + i.to_f64() * BAR_ROW, w, BAR_ROW)
+        if u.over(row) && !u.down { u.p.panel(row, BADGE_ROUND, .Some(RAISED)); u.tip = "${b.label}: ${b.percent}${if unit == "" { "" } else { " $unit" }}" }
+        let compared = quiet is .Some(q) && q == i
+        let rest = b.label == "Elsewhere"
+        let ink = if compared || rest { GRAY } else { WHITE }
+        u.p.text(area(x, row.y, label - 14.0, BAR_ROW), b.label, body(14.0), ink)
+        let long = if most > 0.0 { (track * b.share / most).round().max(2.0) } else { 2.0 }
+        u.p.bar(area(x + label, row.y + 9.0, long, 10.0), if compared { GRAY } else if rest { MAROON } else { RED })
+        u.p.text(area(x + label + long + 8.0, row.y, value + 4.0, BAR_ROW), b.percent, strong(14.0), ink)
+    }
+    bars.len().to_f64() * BAR_ROW
+}
+
+/// Shares of the whole, each on a track; the last of three is the one to beat.
+pub fn Ui.meters(mut u: Ui, x: f64, y: f64, w: f64, bars: Vec<rp.Bar>) -> f64 {
+    let at = y
+    for i in 0..bars.len() {
+        let b = bars[i]
+        let quiet = i == 2
+        let ink = if quiet { GRAY } else { WHITE }
+        let figure = u.p.wide(b.percent, display(22.0)).ceil()
+        let label = u.p.write(x, at + 5.0, w - figure - 18.0, b.label, body(14.0), ink)
+        u.p.text(area(x + w - figure - 2.0, at, figure + 2.0, 24.0), b.percent, display(22.0), ink, .Right)
+        at += (label + 5.0).max(24.0) + 7.0
+        u.p.bar(area(x, at, w, 6.0), if quiet { RAISED_HOVER } else { MAROON.over(0.6, BLACK) })
+        u.p.bar(area(x, at, w * b.share.clamp(0.0, 1.0), 6.0), if quiet { GRAY } else { RED })
+        at += 6.0 + 16.0
+    }
+    if bars.is_empty() { 0.0 } else { at - 16.0 - y }
+}
+
+pub fn Ui.warning(mut u: Ui, x: f64, y: f64, w: f64, text: str) -> f64 {
+    let h = u.p.height(text, display(15.0), w - 66.0) + 24.0
+    u.p.panel(area(x, y, w, h), CARD_ROUND, .Some(RED.over(0.16, BLACK)), .Some(RED))
+    let m = y + h / 2.0
+    u.p.shape([(x + 29.0, m - 10.4), (x + 40.4, m + 9.2), (x + 17.6, m + 9.2)], RED)
+    u.p.line([(x + 29.0, m - 3.4), (x + 29.0, m + 1.6)], WHITE, 2.4, true)
+    u.p.dot(x + 29.0, m + 5.6, 1.3, WHITE)
+    let _ = u.heading(x + 50.0, y + 12.0, w - 66.0, text, 15.0)
+    h
+}
+
+/// A line that says how something went. A problem has a red mark at its side.
+pub fn Ui.notice(mut u: Ui, x: f64, y: f64, w: f64, text: str, problem: bool) -> f64 {
+    if text == "" { return 0.0 }
+    let in = if problem { 15.0 } else { 0.0 }
+    let h = u.say(x + in, y, w - in, text, 15.0, WHITE)
+    if problem { u.p.panel(area(x, y, 3.0, h), 1.5, .Some(RED)) }
+    h
+}
+
+pub fn Ui.chevron(mut u: Ui, x: f64, y: f64, w: f64, up: bool, c: Ink) {
+    let rise = if up { -w / 4.0 } else { w / 4.0 }
+    u.p.line([(x - w / 2.0, y - rise), (x, y + rise), (x + w / 2.0, y - rise)], c, 2.0, true)
+}
+
+/// What the colors on the map mean.
+pub fn Ui.legend(mut u: Ui, x: f64, y: f64, w: f64) -> f64 {
+    let at = x
+    let line = y
+    let entries: [(str, u64); 3] = [("WHERE IT SHOULD END", 0), ("HALF OF GAMES END HERE", 1), ("8 IN 10 END IN HERE", 2)]
+    for e in entries {
+        let (text, kind) = e
+        let wide = u.p.wide(text, display(14.0)).ceil() + if kind == 0 { 1.0 } else { 27.0 }
+        if at > x && at + wide > x + w { at = x; line += 24.0 }
+        let most = RED.over(MOST_SHADE, BLACK)
+        if kind == 1 { u.p.panel(area(at, line, 18.0, 18.0), BADGE_ROUND, .Some(RED.over(HALF_SHADE, most)), .Some(RED), 2.0) }
+        if kind == 2 { u.p.panel(area(at, line, 18.0, 18.0), BADGE_ROUND, .Some(most), .Some(RED.over(0.85, BLACK))) }
+        u.p.text(area(at + if kind == 0 { 0.0 } else { 26.0 }, line, wide, 18.0), text, display(14.0), if kind == 0 { WHITE } else { GRAY })
+        at += wide + 18.0
+    }
+    line + 18.0 - y
+}
+pub const MOST_SHADE: f64 = 0.30
+pub const HALF_SHADE: f64 = 0.52
