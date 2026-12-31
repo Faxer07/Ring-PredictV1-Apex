@@ -11,5 +11,6 @@ Package {
         ]
         windows: Link { libs: ["user32", "gdi32", "kernel32", "shell32", "comdlg32", "ole32", "dwmapi"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
+    windows: Windows { icon: "desktop/app.ico", product: "Ring Predictor V2", description: "Ring Predictor V2" }
     deps: [Dep { name: "image", source: .Blood }, Dep { name: "text.font", source: .Blood }, Dep { name: "svg", source: .Blood }]
 }

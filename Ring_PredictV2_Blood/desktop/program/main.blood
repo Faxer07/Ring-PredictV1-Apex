@@ -35,6 +35,9 @@ struct Shell {
     looked_at: i64 = 0,
     folder: str = "",                       // where the last picture came from
     closed: bool = false,
+    log_file: str = "",                     // what the program said, for a problem report
+    log: str = "",
+    said: str = "",
     cursors: Vec<u64> = [],
     // what the overlay's window shows now
     over_shown: bool = false,
@@ -369,6 +372,11 @@ fn Shell.round(mut s: Shell, tasks: std.sync.Channel<rp.desk.Task>, answers: std
     s.sync_overlay()                        // before a look at the screens: the overlay is not to be in the picture
     s.do_asks()
     while s.app.next_task() is .Some(work) { let _ = tasks.try_send(move work) }
+    if s.log_file != "" && s.app.status.text != s.said {
+        s.said = s.app.status.text.clone()
+        s.log.push("${t} ${s.said}\n")
+        if !((try std.sys.Fs.write_atomic(s.log_file, s.log)) is .Ok(_)) { s.log_file = "" }
+    }
     if s.app.fresh && rp.win.Win.iconic(s.window) == 0 { s.paint() }
     s.sync_overlay()
     s.set_beat()
@@ -449,7 +457,7 @@ fn run(home: str, args: Vec<str>) needs { rp.win.Win, rp.win.Graphics, std.sys.F
         let face = rp.desk.join(home, "fonts")
         let app = rp.desk.App.new(rp.desk.Paper.new(fonts(face)?)?, rp.desk.Paper.new(fonts(face)?)?, rp.desk.load_settings(settings_file), settings_file, rp.desk.Store.new(data, rp.desk.join(home, "data")), images)?
         let cursors: Vec<u64> = [arrow, rp.win.Win.cursor(0, 32649), rp.win.Win.cursor(0, 32515), rp.win.Win.cursor(0, 32646), rp.win.Win.cursor(0, 32642)]
-        let s = Shell { app, window, box, over, over_box, grabber: rp.win.Duplication.new(), k, cursors }
+        let s = Shell { app, window, box, over, over_box, grabber: rp.win.Duplication.new(), k, cursors, log_file: option(args, "--log") }
         s.app.overlay.k = if areas.is_empty() { 1.0 } else { k }
         s.app.overlay.place = s.overlay_place()
         s.set_least()
