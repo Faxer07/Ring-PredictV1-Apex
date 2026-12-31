@@ -261,6 +261,13 @@ priv fn direction(y: f32, x: f32) -> f32 {
     a
 }
 
+/// The line of the grid at or before a place from -1 to 4, counted from 0.
+@inline
+pub fn grid_line(place: f32) -> u64 {
+    // One more makes it positive, and then cutting off is rounding down. A place just below 4 becomes 5 by that, though.
+    std.num.min((place + 1.0).to_u64(), 4)
+}
+
 priv fn describe_one(pyramid: Pyramid, s: Spot, turn: f64, mut hist: [f32], mut falling: [f32], mut looks: Vec<i16>) {
     let img = pyramid.octaves[s.octave.to_u64()][s.layer.to_u64()]
     let scale = 2.0f32 / (1u64 << s.octave.to_u64()).to_f32()
@@ -303,9 +310,8 @@ priv fn describe_one(pyramid: Pyramid, s: Spot, turn: f64, mut hist: [f32], mut 
                 let ob = (direction(dy, dx) - ori) * (8.0 / 360.0)
                 if ob < 0.0 { ob += 8.0 }
                 if ob >= 8.0 { ob -= 8.0 }
-                // rb and cb are above -1: one more makes them positive, and then cutting off is rounding down
-                let r0 = (rb + 1.0).to_u64()
-                let c0 = (cb + 1.0).to_u64()
+                let r0 = grid_line(rb)
+                let c0 = grid_line(cb)
                 let o0 = std.num.min(ob.to_u64(), 7)
                 let fr = rb + 1.0 - r0.to_f32()
                 let fc = cb + 1.0 - c0.to_f32()

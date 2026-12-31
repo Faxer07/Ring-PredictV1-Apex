@@ -229,3 +229,12 @@ test "a smaller picture keeps its brightness, and blurring an even plane changes
     for v in even.blurred(3.0, .Mirrored).px { assert (v - 4.0).abs() < 0.0001 }
     for v in even.enlarged(20, 9).px { assert (v - 4.0).abs() < 0.0001 }
 }
+
+test "a place at the very edge of a description's grid stays in it" {
+    // one more than 3.9999998 is 5 in numbers this short, a line that the grid does not have
+    assert rp.vision.grid_line(3.9999998) == 4
+    assert rp.vision.grid_line(-0.99999994) == 0
+    assert rp.vision.grid_line(-0.5) == 0
+    assert rp.vision.grid_line(0.0) == 1
+    assert rp.vision.grid_line(2.999) == 3
+}

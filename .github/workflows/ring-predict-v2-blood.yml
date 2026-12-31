@@ -51,9 +51,10 @@ jobs:
         run: |
           cp "$GITHUB_WORKSPACE/Ring_PredictV2/web/package-lock.json" .
           npm ci
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps chromium firefox
           npm test
           npm run test:browser
+          RP_BROWSER=firefox npm run test:browser
       - uses: actions/upload-artifact@v4
         with:
           name: Ring_PredictV2-Blood-web
