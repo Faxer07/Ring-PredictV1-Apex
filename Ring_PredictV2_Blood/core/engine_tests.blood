@@ -1,0 +1,195 @@
+namespace rp.engine_tests
+
+fn share_of(h: Vec<rp.LocationShare>, name: str) -> f64 {
+    for s in h {
+        if s.name == name { return s.share }
+    }
+    0.0
+}
+
+fn item(list: std.json.Value, i: u64) -> f64 { if list.at_view(i) is .Some(v) { v.as_f64() ?? -1.0 } else { -1.0 } }
+
+/// The prediction from E-District's example ring with one location's probability for one ring raised.
+fn with_raised(data: rp.DataSet, poi: str, ring: i64) -> rp.Prediction {
+    let edited = data.clone()
+    for s in mut edited.stats {
+        if s.map == "E-DISTRICT" && s.ring == ring && s.poi == poi { s.probability *= 6.0 }
+    }
+    let engine = rp.Engine.new(edited)
+    engine.predict(0, 2, data.maps[0].example_ring.x, data.maps[0].example_ring.y)
+}
+
+/// Compares every reference case with what the engine says. `tight` is for the engine run exactly
+/// as V1 ran.
+fn compare_with_v1(tight: bool) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, rp.DataError, std.json.Bad } {
+    let data = rp.kit.shipped()?
+    let engine = rp.Engine.new(data)
+    engine.use_zone_stats = !tight
+    let cases = std.json.Value.parse(rp.kit.read("tests/fixtures/engine_reference.json")?)?
+    assert cases.len() >= 45
+    let p_tol = if tight { 0.002 } else { 0.012 }
+    let rel_tol = if tight { 0.004 } else { 0.03 }
+    for k in 0..cases.len() {
+        let .Some(c) = cases.at_view(k) else { continue }
+        let .Some(map) = data.map_index(rp.kit.word(c, "map")) else {
+            assert false
+            continue
+        }
+        let p = engine.predict(map, rp.kit.num(c, "ring").to_i64(), rp.kit.num(c, "x"), rp.kit.num(c, "y"))
+        assert p.n.to_f64() == rp.kit.num(c, "n") && p.half.to_f64() == rp.kit.num(c, "half") && p.cell == rp.kit.num(c, "cell")
+        assert (p.limit - rp.kit.num(c, "limit")).abs() < 0.000000001
+        assert p.games.to_f64() == rp.kit.num(c, "games")
+        let has_odds = if c.get_view("hasOdds") is .Some(v) { v.as_bool() ?? false } else { false }
+        assert p.has_odds() == has_odds
+        if !has_odds {
+            assert p.spots.is_empty()
+            continue
+        }
+        assert (p.weight - rp.kit.num(c, "weight")).abs() <= rel_tol * rp.kit.num(c, "weight") + 0.000000001
+        assert (p.out - rp.kit.num(c, "out")).abs() < p_tol
+        assert (p.level50 - rp.kit.num(c, "level50")).abs() <= rel_tol * 2.0 * rp.kit.num(c, "level50")
+        assert (p.level80 - rp.kit.num(c, "level80")).abs() <= rel_tol * 2.0 * rp.kit.num(c, "level80")
+        if c.get_view("spots") is .Some(spots) {
+            assert p.spots.len() == spots.len()
+            for i in 0..spots.len() {
+                let .Some(s) = spots.at_view(i) else { continue }
+                let off = (p.spots[i].x - rp.kit.num(s, "x")).hypot(p.spots[i].y - rp.kit.num(s, "y"))
+                assert off <= (if tight { 0.01 } else { 1.5 * p.cell })
+                assert (p.spots[i].p - rp.kit.num(s, "p")).abs() < p_tol
+            }
+        }
+        if c.get_view("heatAt") is .Some(list) {
+            for i in 0..list.len() {
+                let .Some(h) = list.at_view(i) else { continue }
+                let got = p.heat[item(h, 1).to_u64() * p.n + item(h, 0).to_u64()].to_f64()
+                assert (got - item(h, 2)).abs() <= rel_tol * item(h, 2) + 0.0000001
+            }
+        }
+    }
+}
+
+test "answers what V1 answered when run the same way" {
+    provide { std.sys.Host } { compare_with_v1(true)? }
+}
+
+test "the shipped statistics leave the odds where V1 had them" {
+    provide { std.sys.Host } { compare_with_v1(false)? }
+}
+
+test "odds sum to one, spots come best first, locations are named" {
+    provide { std.sys.Host } {
+        let data = rp.kit.shipped()?
+        let engine = rp.Engine.new(data)
+        let at = data.maps[0].example_ring
+        let p = engine.predict(0, 2, at.x, at.y)
+        assert p.has_odds() && p.spots.len() == 3 && p.games_on_map == 4022
+        let sum: f64 = 0.0
+        for v in p.heat { sum += v.to_f64() }
+        assert (sum - 1.0).abs() < 0.001
+        assert p.spots[0].p >= p.spots[1].p && p.spots[1].p >= p.spots[2].p
+        for s in p.spots { assert (s.x - p.x).hypot(s.y - p.y) <= p.reach + p.cell }
+
+        let h = rp.histogram(data.maps[0], p)
+        assert h.len() >= 2
+        let shares: f64 = 0.0
+        for i in 0..h.len() {
+            shares += h[i].share
+            if i > 0 { assert h[i - 1].share >= h[i].share }
+        }
+        assert (shares - 1.0).abs() < 0.001
+        let .Some(top) = rp.assign_poi(data.maps[0], p.spots[0].x, p.spots[0].y) else { return }
+        assert share_of(h, data.maps[0].pois[top].name) > 0.15
+    }
+}
+
+test "contours close around the likeliest ground" {
+    provide { std.sys.Host } {
+        let data = rp.kit.shipped()?
+        let engine = rp.Engine.new(data)
+        let at = data.maps[0].example_ring
+        let p = engine.predict(0, 2, at.x, at.y)
+        let best: u64 = 0
+        for k in 0..p.heat.len() {
+            if p.heat[k] > p.heat[best] { best = k }
+        }
+        let holds_best = false
+        let loops = rp.contour(p, p.level50)
+        assert !loops.is_empty() && !rp.contour(p, p.level80).is_empty()
+        for line in loops {
+            assert line.len() >= 6
+            for q in line { assert (q.x - p.x).hypot(q.y - p.y) <= p.reach + 2.0 * p.cell }
+            if rp.inside_polygon(line, p.cell_x(best % p.n), p.cell_y(best / p.n)) { holds_best = true }
+        }
+        assert holds_best
+    }
+}
+
+test "no odds where no game ended, and none for arguments that make no sense" {
+    provide { std.sys.Host } {
+        let data = rp.kit.shipped()?
+        let engine = rp.Engine.new(data)
+        let p = engine.predict(0, 2, 30.0, 30.0)
+        assert !p.has_odds() && p.spots.is_empty() && p.games == 0
+        assert rp.histogram(data.maps[0], p).is_empty() && rp.contour(p, 0.001).is_empty()
+        assert !engine.predict(99, 2, 100.0, 100.0).has_odds()
+        assert !engine.predict(0, 1, 100.0, 100.0).has_odds()
+        assert !engine.predict(0, 5, 100.0, 100.0).has_odds()
+        assert !engine.predict(0, 2, std.f64.NAN, 100.0).has_odds()
+    }
+}
+
+test "raising a location's probability moves odds toward it, for the ring it was raised for" {
+    provide { std.sys.Host } {
+        let data = rp.kit.shipped()?
+        let at = data.maps[0].example_ring
+        let before = rp.Engine.new(data)
+        let p0 = before.predict(0, 2, at.x, at.y)
+        let h0 = rp.histogram(data.maps[0], p0)
+        let third = h0[2].name.clone()
+        assert share_of(rp.histogram(data.maps[0], with_raised(data, third, 2)), third) > share_of(h0, third) * 1.5
+        assert with_raised(data, third, 3).spots[0].p == p0.spots[0].p
+    }
+}
+
+test "a map with statistics but no recorded games still gets odds" {
+    let data = rp.parse_data(r#"[{"name": "NEW MAP", "sizeMeters": 2000, "ringRadiiMeters": [673.1, 330.2, 203.2, 101.6, 50.8],
+        "pullCenter": {"x": 1000, "y": 1000}, "pois": [
+        {"name": "North Yard", "x": 1000, "y": 800}, {"name": "South Yard", "x": 1000, "y": 1200}, {"name": "Far Camp", "x": 300, "y": 300}]}]"#, r#"[
+        {"map": "NEW MAP", "ring": 2, "poi": "North Yard", "probability": 0.7, "sampleSize": 200},
+        {"map": "NEW MAP", "ring": 2, "poi": "South Yard", "probability": 0.2, "sampleSize": 200},
+        {"map": "NEW MAP", "ring": 2, "poi": "Far Camp", "probability": 0.1, "sampleSize": 200}]"#, "")?
+    let engine = rp.Engine.new(data)
+    let p = engine.predict(0, 2, 1000.0, 1000.0)
+    assert p.has_odds() && !p.spots.is_empty()
+    let h = rp.histogram(data.maps[0], p)
+    assert h[0].name == "North Yard"
+    assert share_of(h, "North Yard") > 2.0 * share_of(h, "South Yard")
+    // 70% + 20% of 200 games ended where this ring can still close
+    assert p.games_on_map == 200 && p.games == 180
+}
+
+test "a map with only placeholder statistics has no odds" {
+    let data = rp.parse_data(r#"[{"name": "BLANK", "pois": [{"name": "A", "x": 900, "y": 900}, {"name": "B", "x": 0, "y": 0}]}]"#,
+        r#"[{"map": "BLANK", "ring": 2, "poi": "A", "probability": 0.00, "sampleSize": 0}]"#, "")?
+    let engine = rp.Engine.new(data)
+    let p = engine.predict(0, 2, 900.0, 900.0)
+    assert !p.has_odds() && p.games_on_map == 0
+}
+
+test "predicting a game left out is right about as often as V1 measured" {
+    provide { std.sys.Host } {
+        let data = rp.kit.shipped()?
+        let engine = rp.Engine.new(data)
+        let right: u64 = 0
+        let tested: u64 = 0
+        // every 16th game: about 250 of them. V1 measured 51% on all 4,022.
+        for i in 0..data.games[0].games.len() / 16 {
+            let g = data.games[0].games[i * 16]
+            let p = engine.predict_without(0, 3, g.end_x + g.ring3_dx, g.end_y + g.ring3_dy, .Some(i * 16))
+            tested += 1
+            if !p.spots.is_empty() && (p.spots[0].x - g.end_x).hypot(p.spots[0].y - g.end_y) <= rp.stage_tuning(3).spot { right += 1 }
+        }
+        let share = right.to_f64() / tested.to_f64()
+        assert share > 0.40 && share < 0.62
+    }
+}

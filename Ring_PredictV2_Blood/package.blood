@@ -1,0 +1,5 @@
+/// Ring_PredictV2 in Blood: guesses where the last ring of a game closes from one placed ring.
+Package {
+    name: "rp"
+    version: "2.0.0"
+}

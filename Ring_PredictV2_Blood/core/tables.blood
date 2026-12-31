@@ -1,0 +1,254 @@
+/// The game's ring rules played backwards. The arithmetic follows Ring Predictor V1 step by step,
+/// including where it stores 32-bit floats, so both give the same numbers.
+namespace rp
+
+// the wide blur
+const WIDE: f64 = 100.0
+// simulated games per table
+const GAMES: u64 = 3000
+// tables: distances from the pull center, and half the grid width
+const BINS: u64 = 28
+const HALF: u64 = 48
+const TABLE_W: u64 = 96
+
+/// Per ring: how fine the grid is, how forgiving of a misplaced ring, and how big a spot is.
+@derive(Copy)
+pub struct StageTuning {
+    /// Grid size.
+    pub cell: f64
+    /// Blur that forgives a slightly misplaced ring.
+    pub tap: f64
+    /// Blur around a recorded ending.
+    pub spread: f64
+    /// How close an ending must be for its ring path to count.
+    pub near: f64
+    /// How many past games the plain rules weigh, and the same for the wide blur that fills gaps.
+    pub rules: f64
+    pub gaps: f64
+    /// Radius of a numbered spot, and the least distance between two.
+    pub spot: f64
+    pub apart: f64
+}
+
+pub fn stage_tuning(ring: i64) -> StageTuning {
+    if ring <= 2 {
+        StageTuning { cell: 8.0, tap: 30.0, spread: 14.0, near: 25.0, rules: 3.0, gaps: 15.0, spot: 100.0, apart: 150.0 }
+    } else if ring == 3 {
+        StageTuning { cell: 4.0, tap: 16.0, spread: 10.0, near: 25.0, rules: 3.0, gaps: 35.0, spot: 50.0, apart: 75.0 }
+    } else {
+        StageTuning { cell: 1.5, tap: 13.0, spread: 6.0, near: 25.0, rules: 3.0, gaps: 10.0, spot: 20.0, apart: 30.0 }
+    }
+}
+
+/// Low-discrepancy sequence, so a few thousand simulated games cover every case evenly.
+fn halton(n: u64, base: u64) -> f64 {
+    let i = n
+    let f: f64 = 1.0
+    let r: f64 = 0.0
+    while i > 0 {
+        f /= base.to_f64()
+        r += f * (i % base).to_f64()
+        i /= base
+    }
+    r
+}
+
+/// Gaussian blur of a w*h grid, reflected at row 0 (the tables hold one half of a symmetric
+/// picture).
+fn blur_half(src: Vec<f32>, w: u64, h: u64, sigma: f64) -> Vec<f32> {
+    let n = (sigma * 3.0).ceil().to_u64()
+    let k = Vec.filled<f32>(n + 1, 0.0)
+    let sum: f64 = 0.0
+    for i in 0..n + 1 {
+        let d = i.to_f64()
+        k[i] = (-(d * d) / (2.0 * sigma * sigma)).exp().to_f32()
+        sum += if i > 0 { 2.0 * k[i].to_f64() } else { k[i].to_f64() }
+    }
+    for i in 0..n + 1 { k[i] = (k[i].to_f64() / sum).to_f32() }
+    let mid = Vec.filled<f32>(w * h, 0.0)
+    let out = Vec.filled<f32>(w * h, 0.0)
+    for y in 0..h {
+        for x in 0..w {
+            let v = src[y * w + x].to_f64()
+            if v == 0.0 { continue }
+            let from = if x > n { x - n } else { 0 }
+            let to = std.num.min(x + n, w - 1)
+            for t in from..to + 1 {
+                let d = if t > x { t - x } else { x - t }
+                mid[y * w + t] = (mid[y * w + t].to_f64() + v * k[d].to_f64()).to_f32()
+            }
+        }
+    }
+    let reach = n.to_i64()
+    for x in 0..w {
+        for y in 0..h {
+            let v = mid[y * w + x].to_f64()
+            if v == 0.0 { continue }
+            for i in -reach..reach + 1 {
+                let at = y.to_i64() + i
+                let t = (if at < 0 { -1 - at } else { at }).to_u64()
+                if t < h { out[t * w + x] = (out[t * w + x].to_f64() + v * k[i.abs().to_u64()].to_f64()).to_f32() }
+            }
+        }
+    }
+    out
+}
+
+/// Since Season 24 the game favors paths whose Ring 3 lands far from the straight line between the
+/// ending and the pull center. This curve was measured on past games: u is how far off the line a
+/// path is, ranked from 0 to 1.
+fn favor(u: f64) -> f64 { 0.511 + 1.077 * u.pow(2.065) + 3.504 * u.pow(24.54) }
+
+/// How a map pulls its rings.
+@derive(Copy)
+struct Pull {
+    /// Ring radii.
+    r: [f64; 5]
+    inner: f64
+    outer: f64
+    angle: f64
+    cx: f64
+    cy: f64
+}
+
+fn Pull.radius(p: Pull, ring: u64) -> f64 { p.r[ring - 1] }
+
+/// 0 = free, 1 = fully pulled.
+fn Pull.strength(p: Pull, d: f64, r: f64) -> f64 { ((d + r - p.inner) / (p.outer - p.inner)).max(0.0).min(1.0) }
+
+/// How likely the bigger ring's center is to land (along, across) meters from the smaller one,
+/// measured toward the pull center, for BINS distances between the smaller ring and the pull
+/// center.
+struct Tables {
+    list: Vec<Vec<f32>>
+    near: f64
+    step: f64
+    cell: f64
+}
+
+@derive(Copy)
+struct Landing {
+    x: f64
+    y: f64
+    off: f64
+}
+
+fn all_draws() -> Vec<[f64; 6]> {
+    let bases: [u64; 6] = [2, 3, 5, 7, 11, 13]
+    let draws = Vec.with_capacity<[f64; 6]>(GAMES)
+    for s in 1..GAMES + 1 {
+        let u: [f64; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        for b in 0..6u64 { u[b] = halton(s + 20, bases[b]) }
+        draws.push(u)
+    }
+    draws
+}
+
+/// Plays the rules backwards, thousands of times: from Ring `from` out to Ring `to`. The result
+/// only depends on how far the start is from the pull center, so one table per distance is enough.
+fn build_tables(p: Pull, from: u64, to: u64) -> Tables {
+    let tuning = stage_tuning(to.to_i64())
+    let cell = tuning.cell
+    let w = TABLE_W
+    let h = HALF
+    let last = if from == 5 { std.num.min<u64>(to, 3) } else { to }
+    let near = (p.inner - p.radius(last) - (p.radius(last + 1) - p.radius(from))).max(0.0)
+    let step = (p.outer - p.radius(from - 1) - near) / (BINS - 1).to_f64()
+    let draws = all_draws()
+    let list = Vec.with_capacity<Vec<f32>>(BINS)
+    for b in 0..BINS {
+        let d0 = near + b.to_f64() * step
+        if d0 == 0.0 { d0 = 0.001 }
+        let line = (p.radius(3) - p.radius(5)) * p.strength(d0, p.radius(3))
+        let at = Vec.with_capacity<Landing>(GAMES)
+        for u in draws {
+            // start at the origin, with the pull center at (d0, 0)
+            let x: f64 = 0.0
+            let y: f64 = 0.0
+            let prev = p.radius(from)
+            let landed = Landing { x: 0.0, y: 0.0, off: 0.0 }
+            for k in 0..from - last {
+                let ring = from - 1 - k
+                let rn = p.radius(ring)
+                let dx = d0 - x
+                let dy = -y
+                let d = dx.hypot(dy)
+                if d == 0.0 { d = 0.001 }
+                let e = p.strength(d, rn)
+                let turn = (2.0 * u[k * 2] - 1.0) * (180.0 + (p.angle - 180.0) * e) * std.f64.PI / 180.0
+                let shift = (rn - prev) * (e + (1.0 - e) * u[k * 2 + 1]).sqrt()
+                let c = turn.cos() * shift / d
+                let s = turn.sin() * shift / d
+                x += dx * c - dy * s
+                y += dx * s + dy * c
+                prev = rn
+                if ring == to {
+                    landed.x = x
+                    landed.y = y
+                }
+                if ring == 3 { landed.off = (x - line).hypot(y) }
+            }
+            at.push(landed)
+        }
+        if from == 5 { at.sort_by { a, b => if a.off < b.off { .Less } else if b.off < a.off { .Greater } else { .Equal } } }
+        let grid = Vec.filled<f32>(w * h, 0.0)
+        let sum: f64 = 0.0
+        for i in 0..at.len() {
+            let v = if from == 5 { favor((i.to_f64() + 0.5) / GAMES.to_f64()) } else { 1.0 }
+            let gx = at[i].x / cell + HALF.to_f64() - 0.5
+            let gy = at[i].y.abs() / cell - 0.5
+            let ix = gx.floor().to_i64()
+            let iy = gy.floor().to_i64()
+            let fx = gx - gx.floor()
+            let fy = gy - gy.floor()
+            sum += v
+            if ix < 0 || ix >= w.to_i64() - 1 || iy >= h.to_i64() - 1 { continue }
+            let top = (if iy < 0 { 0 } else { iy }).to_u64() * w + ix.to_u64()
+            let low = (iy + 1).to_u64() * w + ix.to_u64()
+            add_to(mut grid, top, v * (1.0 - fx) * (1.0 - fy))
+            add_to(mut grid, top + 1, v * fx * (1.0 - fy))
+            add_to(mut grid, low, v * (1.0 - fx) * fy)
+            add_to(mut grid, low + 1, v * fx * fy)
+        }
+        let t = blur_half(grid, w, h, tuning.tap / cell)
+        // both halves are folded together
+        for i in 0..t.len() { t[i] = (t[i].to_f64() / (sum * cell * cell * 2.0)).to_f32() }
+        list.push(t)
+    }
+    Tables { list, near, step, cell }
+}
+
+@inline
+fn add_to(mut grid: Vec<f32>, at: u64, value: f64) { grid[at] = (grid[at].to_f64() + value).to_f32() }
+
+/// Chance (per square meter) that the bigger ring is centered at (qx, qy) when the smaller one is
+/// at (px, py).
+fn Pull.look(p: Pull, t: Tables, px: f64, py: f64, qx: f64, qy: f64) -> f64 {
+    let ux = p.cx - px
+    let uy = p.cy - py
+    let d = ux.hypot(uy)
+    if d == 0.0 { d = 1.0 }
+    ux /= d
+    uy /= d
+    let dx = qx - px
+    let dy = qy - py
+    let gx = (dx * ux + dy * uy) / t.cell + HALF.to_f64() - 0.5
+    let gy = ((dx * uy - dy * ux).abs() / t.cell - 0.5).max(0.0)
+    let ix = gx.floor()
+    let iy = gy.floor()
+    if ix < 0.0 || ix >= (TABLE_W - 1).to_f64() || iy >= (HALF - 1).to_f64() { return 0.0 }
+    let fx = gx - ix
+    let fy = gy - iy
+    let q = iy.to_u64() * TABLE_W + ix.to_u64()
+    let b = ((d - t.near) / t.step).max(0.0).min(BINS.to_f64() - 1.001)
+    let ib = b.floor()
+    let fb = b - ib
+    table_at(t.list[ib.to_u64()], q, fx, fy) * (1.0 - fb) + table_at(t.list[ib.to_u64() + 1], q, fx, fy) * fb
+}
+
+@inline
+fn table_at(t: Vec<f32>, q: u64, fx: f64, fy: f64) -> f64 {
+    let below = q + TABLE_W
+    (t[q].to_f64() * (1.0 - fx) + t[q + 1].to_f64() * fx) * (1.0 - fy)
+        + (t[below].to_f64() * (1.0 - fx) + t[below + 1].to_f64() * fx) * fy
+}

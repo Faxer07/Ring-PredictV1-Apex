@@ -1,0 +1,30 @@
+/// What the tests share: the shipped data and the recorded reference answers.
+namespace rp.kit
+
+pub const FOLDER: str = "../Ring_PredictV2"
+
+pub fn read(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text_os(std.path.OsPath.from_str("$FOLDER/$path"))?
+}
+
+pub fn shipped() -> rp.DataSet needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, rp.DataError } {
+    rp.parse_data(read("data/maps.json")?, read("data/zoneStats.json")?, read("data/recordedGames.json")?)?
+}
+
+pub fn num(v: std.json.Value, key: str) -> f64 {
+    if v.get_view(key) is .Some(x) { x.as_f64() ?? std.f64.NAN } else { std.f64.NAN }
+}
+
+pub fn word(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" }
+}
+
+/// Runs the parser and gives back the error it raised, or an empty one.
+pub fn error_of(maps: str, stats: str, games: str) -> rp.DataError {
+    try {
+        let _ = rp.parse_data(maps, stats, games)?
+        rp.DataError { file: "", message: "" }
+    } catch {
+        rp.DataError { file, message } => rp.DataError { file, message },
+    }
+}
