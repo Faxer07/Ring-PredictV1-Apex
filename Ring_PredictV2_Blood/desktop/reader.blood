@@ -1,0 +1,166 @@
+//! Reading pictures. This part runs beside the window, one picture after another.
+namespace rp.desk
+
+/// A picture of a screen, or one that was handed in. `usable` is 0 where nothing is known of the screen; empty means all is.
+pub struct Shot { picture: rp.vision.Picture, usable: rp.vision.Plane }
+
+pub struct Job {
+    source: rp.Source,
+    name: str = "",
+    path: str = "",                         // a file still to be opened
+    shots: Vec<Shot> = [],
+    only: Option<u64> = .None,              // to be compared with this map alone
+}
+pub enum Task { Learn(rp.DataSet), Read(Job) }
+
+pub struct Answer {
+    source: rp.Source,
+    name: str = "",
+    opened: bool = false,
+    blank: bool = false,                    // a screen that came out in a single color
+    asked: Option<u64> = .None,
+    map: Option<u64> = .None,
+    strength: f64 = 0.0,
+    hidden: f64 = 0.0,
+    rings: Vec<rp.DetectedRing> = [],
+    panel: Option<rp.vision.Picture> = .None,       // the map, cut out and square
+    circles: Vec<(f64, f64, f64)> = [],             // the rings on it, in shares of its sides
+    kept: Option<Shot> = .None,                     // the picture itself, to be read again
+}
+
+priv const PANEL: f64 = 640.0
+priv const LARGEST: u64 = 268435456         // bytes; no screenshot is bigger
+
+/// The first of these folders that has the picture. Names lead nowhere else.
+pub fn open_named(folders: Vec<str>, file: str) -> Option<rp.vision.Picture> needs { std.sys.Fs } {
+    if file == "" || file.contains("/") || file.contains("\\") || file.contains(":") || file == ".." || file == "." { return .None }
+    for f in folders { if open_file(join(f, file), false) is .Some(s) { return .Some(s.picture) } }
+    .None
+}
+
+/// A picture file. With `holes`, transparent parts are where nothing is known.
+pub fn open_file(path: str, holes: bool) -> Option<Shot> needs { std.sys.Fs } {
+    let .Ok(about) = (try std.sys.Fs.stat(path)) else { return .None }
+    if about.len > LARGEST { return .None }
+    let .Ok(bytes) = (try std.sys.Fs.read_os(std.path.OsPath.from_str(path))) else { return .None }
+    let .Ok(img) = (try image.decode(bytes, image.Caps { max_pixels: 100_000_000 })) else { return .None }
+    let w = img.w.to_u64()
+    let h = img.h.to_u64()
+    let usable = rp.vision.Plane.zero(0, 0)
+    if holes { usable = known_part(w, h, img.pixels) }
+    .Some(Shot { picture: rp.vision.Picture.from_rgba(w, h, img.pixels), usable })
+}
+/// Where the pixels are not transparent; empty when that is everywhere.
+pub fn known_part(w: u64, h: u64, rgba: [u8]) -> rp.vision.Plane requires rgba.len >= w * h * 4 {
+    let any = false
+    for i in 0..(w * h) { if rgba[i * 4 + 3] == 0 { any = true; break } }
+    if !any { return rp.vision.Plane.zero(0, 0) }
+    let out = rp.vision.Plane.filled(w, h, 1.0)
+    for i in 0..(w * h) { if rgba[i * 4 + 3] == 0 { out.px[i] = 0.0 } }
+    out
+}
+
+priv fn Shot.known(s: Shot, i: u64) -> bool { s.usable.px.is_empty() || s.usable.px[i] != 0.0 }
+/// Nothing but one color where it is known: what a protected or exclusive screen gives.
+pub fn Shot.one_color(s: Shot) -> bool {
+    let first: Option<u64> = .None
+    for i in 0..(s.picture.w * s.picture.h) {
+        if !s.known(i) { continue }
+        let at = first ?? i
+        first = .Some(at)
+        for c in 0..3 { let d = s.picture.px[i * 3 + c].to_i64() - s.picture.px[at * 3 + c].to_i64(); if d > 2 || d < -2 { return false } }
+    }
+    first is .Some(_)
+}
+pub fn Shot.hidden_share(s: Shot) -> f64 {
+    if s.usable.px.is_empty() { return 0.0 }
+    let hidden: u64 = 0
+    for v in s.usable.px { if v == 0.0 { hidden += 1 } }
+    hidden.to_f64() / s.usable.px.len().to_f64()
+}
+
+pub struct Reader { detector: Option<rp.vision.Detector> = .None, folders: Vec<str> }
+
+pub fn Reader.learn(mut r: Reader, data: rp.DataSet) needs { std.sys.Fs } {
+    let maps: Vec<rp.vision.Reference> = []
+    for m in data.maps {
+        let pictures: Vec<rp.vision.Picture> = []
+        for f in rp.vision.match_files(m) { if open_named(r.folders, f) is .Some(p) { pictures.push(rp.vision.as_reference(p)) } }
+        maps.push(rp.vision.Reference { pictures, ring_radii: rp.vision.ring_shares(m) })
+    }
+    r.detector = .Some(rp.vision.Detector.new(maps))
+}
+
+/// A map with rings is worth more than a bare map (a page about the map on a second screen), and that more than none.
+priv fn worth(d: Option<rp.vision.Detection>) -> u64 { if d is .Some(x) { if x.rings.is_empty() { 1 } else { 2 } } else { 0 } }
+
+pub fn Reader.read(r: Reader, move job: Job) -> Answer needs { std.sys.Fs } {
+    let screens = job.source == .Screen
+    let out = Answer { source: job.source, name: job.name.clone(), asked: job.only, blank: screens }
+    if job.path != "" { if open_file(job.path, false) is .Some(s) { job.shots.push(s) } }
+    let best: Option<u64> = .None
+    let found: Option<rp.vision.Detection> = .None
+    for i in 0..job.shots.len() {
+        let shot = job.shots[i]
+        if shot.picture.is_empty() { continue }
+        out.opened = true
+        let d: Option<rp.vision.Detection> = .None
+        let strength: f64 = 0.0
+        if !screens || !shot.one_color() {
+            out.blank = false
+            if r.detector is .Some(detector) {
+                let (what, sure) = detector.read(shot.picture, shot.usable, .Screen, job.only)
+                d = what
+                strength = sure
+            }
+        }
+        if best is .None || worth(d) > worth(found) || (worth(d) == worth(found) && strength > out.strength) { best = .Some(i); found = move d; out.strength = strength }
+    }
+    let .Some(at) = best else { return out }
+    if found is .Some(d) {
+        out.map = .Some(d.map)
+        out.hidden = d.hidden
+        let p = job.shots[at].picture
+        let s = d.square
+        let b = d.panel
+        if b.w > 0 && b.h > 0 {
+            let across = b.w.to_f64() / s.w
+            let down = b.h.to_f64() / s.h
+            let side = s.w.min(s.h).min(PANEL / across.max(down))           // laid back square when the game was stretched
+            let w = std.num.clamp((across * side).round().to_i64(), 1, b.w).to_u64()
+            let h = std.num.clamp((down * side).round().to_i64(), 1, b.h).to_u64()
+            out.panel = .Some(p.part(b.x.to_u64(), b.y.to_u64(), b.w.to_u64(), b.h.to_u64()).shrunk(w, h))
+            for g in d.rings { out.circles.push(((g.u - (b.x.to_f64() - s.x) / s.w) / across, (g.v - (b.y.to_f64() - s.y) / s.h) / down, g.r / across)) }
+        }
+        for g in d.rings { out.rings.push(g) }
+    }
+    out.kept = job.shots.try_remove(at)
+    out
+}
+
+/// Whether two pictures of a screen show the same, apart from a clock or a cursor.
+fn looks_the_same(a: rp.vision.Picture, b: rp.vision.Picture) -> bool {
+    if a.w != b.w || a.h != b.h { return false }
+    let step = std.num.max<u64>(1, a.w / 240)
+    let all: u64 = 0
+    let apart: u64 = 0
+    let y = step / 2
+    while y < a.h {
+        let x = step / 2
+        while x < a.w {
+            all += 1
+            for c in 0..3 { let i = (y * a.w + x) * 3 + c; let d = a.px[i].to_i64() - b.px[i].to_i64(); if d > 12 || d < -12 { apart += 1; break } }
+            x += step
+        }
+        y += step
+    }
+    apart * 100 <= all
+}
+/// Out of two pictures of a screen, taken in two ways, the one to read first, and the other where it shows something else.
+pub fn choose_shot(shown: Option<Shot>, move copied: Shot) -> (Shot, Option<Shot>) {
+    let .Some(s) = shown else { return (copied, .None) }
+    let first = Shot { picture: s.picture.clone(), usable: s.usable.clone() }
+    if s.one_color() { return (copied, .None) }
+    if copied.one_color() || looks_the_same(s.picture, copied.picture) { return (first, .None) }
+    (first, .Some(copied))
+}

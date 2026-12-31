@@ -1,0 +1,132 @@
+/// Hotkeys, settings and the data folder.
+namespace rp.desk.keep_tests
+
+priv fn same<T: std.Eq + std.Show>(got: T, want: T) needs { std.test.Asserts } { std.test.assert_eq("got $got instead of $want", got, want) }
+
+/// Windows, for the tests: one combination may be in another program's hands.
+layer Desk(taken_modifiers: u32, taken_code: u32): rp.desk.Keys {
+    fn take(_id: u64, modifiers: u32, code: u32) -> bool { !(modifiers == taken_modifiers && code == taken_code) }
+    fn give_back(_id: u64) {}
+}
+
+test "hotkeys are read however they are spelled and written one way" {
+    for pair in [("alt+z", "ALT+Z"), (" Shift + control + pgdn", "CTRL+SHIFT+PAGEDOWN"), ("F13", "F13"), ("ctrl+num5", "CTRL+NUM5"), ("ctrl+;", "CTRL+;"), ("win+a", "WIN+A"), ("ctrl+return", "CTRL+ENTER"), ("", ""), ("ALT", ""), ("ALT+QQ", ""), ("ALT+F25", ""), ("foo+Z", ""), ("Z+ALT", "")] {
+        let (typed, shown) = pair
+        same(rp.desk.parse_hotkey(typed).text(), shown)
+    }
+    for code in 1..255 { let n = rp.desk.key_name(code.to_u32()); if n != "" { same(rp.desk.key_code(n), code.to_u32()) } }
+    assert rp.desk.parse_hotkey("CTRL+ALT+SHIFT+WIN+A").modifiers() == 15
+    assert rp.desk.parse_hotkey("ALT+Z").modifiers() == 1
+    assert rp.desk.key_code("F24") == 0x87
+}
+
+test "a combination that cannot be used says why" {
+    let other = rp.desk.parse_hotkey("ALT+Y")
+    for pair in [
+        ("ALT+Z", ""), ("F7", ""), ("SHIFT+F7", ""),
+        ("", "That is not a key combination. Press a key together with CTRL or ALT."),
+        ("WIN+A", "Combinations with the Windows key belong to Windows. Choose one without it."),
+        ("ALT+Y", "ALT+Y is already the Overlay Hotkey. Choose a different combination."),
+        ("CTRL+C", "CTRL+C is a Windows shortcut. Choose a different combination."),
+        ("F12", "F12 is a Windows shortcut. Choose a different combination."),
+        ("SHIFT+A", "SHIFT+A would fire during normal typing. Add CTRL or ALT, or use a function key."),
+    ] { let (typed, why) = pair; same(rp.desk.refuse_hotkey(rp.desk.parse_hotkey(typed), other, "Overlay Hotkey"), why) }
+}
+
+test "a refused hotkey leaves the old one as it was" {
+    provide { Desk(2, 0x51) } {
+        let k = rp.desk.Hotkeys.new(rp.desk.parse_hotkey("ALT+Z"), rp.desk.Hotkey {})
+        k.start()
+        same(k.binding(.Overlay).text(), "ALT+Y")
+        same(k.rebind(.Capture, rp.desk.parse_hotkey("CTRL+Q")), "CTRL+Q could not be registered: another program is already using it. The Capture Hotkey is still ALT+Z.")
+        same(k.error(.Capture), "")
+        same(k.rebind(.Capture, rp.desk.parse_hotkey("CTRL+K")), "")
+        same(k.binding(.Capture).text(), "CTRL+K")
+        assert k.pressed(0) is .Some(.Capture)
+        k.set_busy(.Capture, true)
+        assert k.pressed(0) is .None
+        k.set_busy(.Capture, false)
+        k.suspend()
+        assert k.pressed(0) is .None && k.pressed(1) is .None
+        k.resume()
+        assert k.pressed(1) is .Some(.Overlay)
+        k.reset()
+        same(k.binding(.Capture).text(), "ALT+Z")
+        assert k.pressed(7) is .None
+    }
+    provide { Desk(1, 0x5A) } {
+        let k = rp.desk.Hotkeys.new(rp.desk.Hotkey {}, rp.desk.Hotkey {})
+        k.start()
+        same(k.error(.Capture), "ALT+Z could not be registered: another program is already using it. Choose a different combination.")
+        same(k.error(.Overlay), "")
+    }
+}
+
+test "settings survive being written and read, and nonsense falls back" {
+    let s = rp.desk.Settings { capture: "CTRL+\\", overlay: "F9", overlay_on: false, opacity: 35, place: .Some(rp.desk.box_at(-1200, 40, 500, 200)), map: "A \"QUOTED\" MAP", ring: 4 }
+    assert rp.desk.read_settings(s.written()) == s
+    let plain = rp.desk.Settings {}
+    assert rp.desk.read_settings(plain.written()) == plain
+    for bad in ["", "nonsense", "[]", "{}", "{\"captureHotkey\": 7, \"overlayOpacity\": \"x\", \"initialRing\": 9, \"overlayGeometry\": {\"width\": -4}}", "{\"captureHotkey\":\"F5\",\"overlayHotkey\":\"f5\"}", "{\"captureHotkey\":\"CTRL+C\"}"] {
+        same(rp.desk.read_settings(bad).written(), plain.written())
+    }
+    assert rp.desk.read_settings("{\"overlayOpacity\": 180}").opacity == 100
+    assert rp.desk.read_settings("{\"overlayOpacity\": -3}").opacity == 0
+}
+
+test "the overlay starts near the top and never leaves the screens" {
+    let one: Vec<rp.desk.Box> = [rp.desk.box_at(0, 0, 1920, 1080)]
+    assert rp.desk.fit_to_screens(.None, one, 1.0) == rp.desk.box_at(740, 151, 440, 190)
+    assert rp.desk.fit_to_screens(.Some(rp.desk.box_at(5000, 5000, 440, 190)), one, 1.0) == rp.desk.box_at(1480, 890, 440, 190)
+    assert rp.desk.fit_to_screens(.Some(rp.desk.box_at(10, 10, 5, 5)), one, 1.0) == rp.desk.box_at(10, 10, 5, 5)
+    assert rp.desk.fit_to_screens(.Some(rp.desk.box_at(-10, 10, 50, 50)), one, 1.0) == rp.desk.box_at(0, 10, 352, 152)
+    let two: Vec<rp.desk.Box> = [rp.desk.box_at(0, 0, 1920, 1080), rp.desk.box_at(-1280, 0, 1280, 1024)]
+    assert rp.desk.fit_to_screens(.Some(rp.desk.box_at(-1400, 100, 500, 200)), two, 1.0) == rp.desk.box_at(-1280, 100, 500, 200)
+}
+
+const ROOT: str = "target/test-data"
+priv fn fresh(name: str) -> rp.desk.Store needs { std.sys.Fs } {
+    try { std.sys.Fs.remove_tree("$ROOT/$name")? } catch { _ => {} }
+    rp.desk.Store.new("$ROOT/$name/data", "../Ring_PredictV2/data")
+}
+
+test "the data folder fills itself, takes edits, and refuses broken files whole" {
+    provide { std.sys.Host } {
+        let s = fresh("folder")
+        let .Some(d) = s.load() else { std.test.fail_msg(s.error); return }
+        assert d.maps.len() == 5
+        assert d == rp.kit.shipped()?
+        assert !s.changed()
+        // broken
+        std.sys.Fs.write_atomic("$ROOT/folder/data/maps.json", "[{\"name\": 5}]")?
+        assert !s.changed()                                      // still being written, for all we know
+        assert s.changed()
+        assert s.load() is .None
+        assert s.error.starts_with("maps.json")
+        assert !s.changed()
+        assert s.built_in_data()?.maps.len() == 5
+        // an import that does not fit changes nothing
+        std.sys.Fs.write_atomic("$ROOT/folder/odd.json", "{}")?
+        assert !s.import_files(["$ROOT/folder/odd.json"])
+        assert s.error.starts_with("odd.json")
+        assert !s.import_files(["$ROOT/folder/none.json"])
+        same(s.error, "none.json: the file could not be read")
+        assert s.reset()
+        assert s.load() is .Some(_)
+        // one map, under any name
+        std.sys.Fs.write_atomic("$ROOT/folder/mine.json", "[{\"name\": \"MINE\", \"pois\": [{\"name\": \"A\", \"x\": 5, \"y\": 6}]}]")?
+        std.sys.Fs.write_atomic("$ROOT/folder/shares.json", "[{\"map\": \"MINE\", \"ring\": 2, \"poi\": \"A\", \"probability\": 0.5, \"sampleSize\": 4}]")?
+        std.sys.Fs.write_atomic("$ROOT/folder/recordedGames.json", "[]")?
+        if !s.import_files(["$ROOT/folder/mine.json", "$ROOT/folder/shares.json", "$ROOT/folder/recordedGames.json"]) { std.test.fail_msg(s.error) }
+        let .Some(mine) = s.load() else { std.test.fail_msg(s.error); return }
+        same(mine.maps[0].name, "MINE")
+        assert s.export_to("$ROOT/folder/out")
+        assert std.sys.Fs.exists("$ROOT/folder/out/zoneStats.json")?
+        same(rp.desk.first_writable(["$ROOT/folder/mine.json/inside-a-file", "$ROOT/folder/w"]), "$ROOT/folder/w")
+        assert !std.sys.Fs.exists("$ROOT/folder/w/write-test.tmp")?
+        let settings = rp.desk.Settings { ring: 3 }
+        same(settings.save("$ROOT/folder/new/deep/config.json"), "")
+        assert rp.desk.load_settings("$ROOT/folder/new/deep/config.json") == settings
+        same(settings.save("$ROOT/folder/mine.json/none/config.json"), "The settings could not be saved to $ROOT/folder/mine.json/none/config.json (its folder could not be created)")
+    }
+}

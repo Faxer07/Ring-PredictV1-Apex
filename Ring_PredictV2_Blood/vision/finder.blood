@@ -1,0 +1,523 @@
+//! Which map a picture shows, and where in the picture it lies.
+//!
+//! Points that stand out (corners of buildings, ends of roads, bends of the coast) are looked up in the picture and in
+//! each map's own pictures, and compared by what surrounds them. A map that is there puts its points in the same
+//! arrangement, so the largest group of pairs that agree on one place says which map it is and where. Width and height
+//! are measured apart: a game that runs at 4 to 3 and is stretched to the whole screen shows a map a third wider than
+//! tall.
+//!
+//! A photo of the screen shows the map at an angle and turned a little. There the pairs have to agree on a view of a flat
+//! map from anywhere in front of it.
+namespace rp.vision
+
+/// Where the whole map lies in a picture. In a zoomed-in map this reaches past the part that shows, and past the picture.
+@derive(Copy)
+pub struct MapPlace {
+    map: u64,
+    drawing: u64,                   // which of that map's pictures fits
+    square: Rect,                   // in pixels of the picture
+    agreeing: u64,                  // points that say so
+}
+
+/// Where the whole map lies in a photo of a screen.
+pub struct MapView {
+    map: u64,
+    drawing: u64,
+    onto: View,                     // from a place on the map (0 to 1 each way) to pixels of the photo
+    agreeing: u64,
+}
+
+/// How long to look for the map in a photo.
+@derive(Copy, Eq)
+pub enum PhotoLook {
+    /// A photo: again and closer when nothing is found, and also turned on its side.
+    Whole,
+    /// A frame of a running camera: once, and only about upright. The next frame comes soon.
+    Glance,
+}
+
+priv struct Known { map: u64, number: u64, points: Points }
+
+/// Knows the maps by their own pictures.
+pub struct Finder { known: Vec<Known> }
+
+// Pictures are read at no more than this size: the map is then some 500 to 750 pixels high, about as large as the
+// pictures it is compared with. When nothing is found in a bigger one, it is looked at again at the second size, for a
+// game that runs in a window.
+const HEIGHT: f64 = 800.0
+const AREA: f64 = 2.5e6
+const CLOSER_HEIGHT: f64 = 1500.0
+const CLOSER_AREA: f64 = 4.0e6
+const WORTHWHILE: f64 = 1.3         // how much bigger the second look has to be to be worth the time
+
+const CLEARLY_BEST: f64 = 0.8       // a point's best match has to beat the next best by this much
+const ENOUGH: u64 = 8               // points that agree on a place; pictures without a map never had more than 4
+const TRIES: u64 = 6000
+const NARROWEST: f64 = 0.6          // width to height of the map. Stretched games reach 1.42, on a 21 to 9 screen 1.9
+const WIDEST: f64 = 2.1
+const SMALLEST: f64 = 60.0          // pixels: a smaller map cannot be read anyway
+
+const PHOTO_SIDE: f64 = 1100.0      // the longer side of a photo when it is looked at, at the second look, and at a glance
+const CLOSER_PHOTO_SIDE: f64 = 1800.0
+const GLANCE_SIDE: f64 = 900.0
+const PHOTO_TRIES: u64 = 5000
+const ENOUGH_IN_PHOTO: u64 = 10
+const MOST_POINTS: u64 = 3000       // of a photo: the rest of it is a room, and other parts of the screen
+const SURE: f64 = 0.7               // a match beyond doubt. The map in a photo has a hundred of them, any other about ten.
+const PROMISING: u64 = 3            // that many among a quarter of a drawing's points: worth a closer comparison
+const MOST_TURNED: f64 = 32.0       // degrees a photo may be turned beside the turns tried
+
+// ---- Points that look alike
+
+/// For one point of the picture: the point of the drawing that is most like it, how alike the two are, and how alike the
+/// next best is.
+@derive(Copy)
+priv struct Match { which: u64, alike: i32, next: i32 }
+
+const NO_MATCH: Match = Match { which: 0, alike: -1, next: -1 }
+
+@inline
+priv fn alikeness(a: [i16], i: u64, b: [i16], j: u64) -> i32 {
+    let sum = std.simd.i32x8.splat(0)
+    let k: u64 = 0
+    while k < LOOK {
+        sum = std.simd.i32x8.wrapping_add(sum, std.simd.i16x16.madd(std.simd.i16x16.load_slice(a, i + k), std.simd.i16x16.load_slice(b, j + k)))
+        k += 16
+    }
+    sum.reduce_add()
+}
+
+/// Compares the points of the picture with those of the drawing from number `from` on up to `to`. `matches`, one for
+/// each point of the picture, keeps the best two of all comparisons so far.
+priv fn compare(mine: Points, map: Points, from: u64, to: u64, mut matches: Vec<Match>) {
+    let few: u64 = 64                       // as many of the drawing at a time as stay close at hand
+    let a: [i16] = mine.looks.view_of()
+    let b: [i16] = map.looks.view_of()
+    let start = from
+    while start < to {
+        let end = std.num.min(to, start + few)
+        for i in 0..mine.len() {
+            let m = matches[i]
+            for j in start..end {
+                let alike = alikeness(a, i * LOOK, b, j * LOOK)
+                if alike > m.alike { m = Match { which: j, alike, next: m.alike } }
+                else if alike > m.next { m.next = alike }
+            }
+            matches[i] = m
+        }
+        start += few
+    }
+}
+
+/// A place on the map and the pixel of the picture that looks like it.
+@derive(Copy)
+priv struct Pair {
+    map: rp.Point,
+    picture: rp.Point,
+    doubt: f64,                     // its distance in looks against that of the next best match: 0 to CLEARLY_BEST
+}
+
+priv fn apart(alike: i32) -> f64 { (2.0 - 2.0 * alike.to_f64() / (UNIT * UNIT)).max(0.0).sqrt() }
+
+priv fn doubt_of(m: Match) -> f64 {
+    if m.alike < 0 || m.next < 0 { return 1.0 }
+    apart(m.alike) / apart(m.next).max(1.0e-6)
+}
+
+/// Each point of the picture with the point of the map's drawing that looks like it, where one clearly does.
+priv fn pairs_of(mine: Points, map: Points, matches: Vec<Match>) -> Vec<Pair> {
+    let pairs: Vec<Pair> = []
+    for i in 0..matches.len() {
+        let doubt = doubt_of(matches[i])
+        if doubt < CLEARLY_BEST { pairs.push(Pair { map: map.at[matches[i].which], picture: mine.at[i], doubt }) }
+    }
+    pairs
+}
+
+// ---- A map that lies straight in the picture
+
+/// How far a point may lie from where the place puts it: the map's own pictures are 512 pixels wide.
+priv fn tolerance(s: Rect) -> f64 { (1.2 * s.w.max(s.h) / 512.0).max(2.5) }
+
+@inline
+priv fn agrees(p: Pair, s: Rect, within: f64) -> bool {
+    (s.x + p.map.x * s.w - p.picture.x).abs() < within && (s.y + p.map.y * s.h - p.picture.y).abs() < within
+}
+
+/// The place most of the pairs agree on, out of many made from two pairs each.
+priv fn most_agreed(pairs: Vec<Pair>) -> Option<Rect> {
+    let best: Option<Rect> = .None
+    let most: u64 = 2
+    let many = pairs.len()
+    if many < 3 { return .None }
+    let dice = Dice.new(7)                  // the same picture always gives the same answer
+    for _ in 0..TRIES {
+        let a = pairs[dice.throw().to_u64() % many]
+        let b = pairs[dice.throw().to_u64() % many]
+        let dx = a.map.x - b.map.x
+        let dy = a.map.y - b.map.y
+        if dx.abs() < 0.03 || dy.abs() < 0.03 { continue }                       // too close together to measure a size by
+        let w = (a.picture.x - b.picture.x) / dx
+        let h = (a.picture.y - b.picture.y) / dy
+        if w < SMALLEST || h < SMALLEST || w < NARROWEST * h || w > WIDEST * h { continue }
+        let square = Rect { x: a.picture.x - a.map.x * w, y: a.picture.y - a.map.y * h, w, h }
+        let within = tolerance(square)
+        let count: u64 = 0
+        for p in pairs { if agrees(p, square, within) { count += 1 } }
+        if count > most { most = count; best = .Some(square) }
+    }
+    best
+}
+
+/// Sums to fit a line through pairs of a place on the map and one in the picture, along one axis.
+@derive(Copy)
+priv struct Line { n: f64 = 0.0, m: f64 = 0.0, p: f64 = 0.0, mm: f64 = 0.0, mp: f64 = 0.0 }
+
+priv fn Line.add(mut l: Line, m: f64, p: f64) { l.n += 1.0; l.m += m; l.p += p; l.mm += m * m; l.mp += m * p }
+
+/// Start and length that fit best: picture = start + map * length.
+priv fn Line.fit(l: Line) -> Option<(f64, f64)> {
+    let spread = l.n * l.mm - l.m * l.m
+    if l.n < 3.0 || spread < 1.0e-9 { return .None }
+    let length = (l.n * l.mp - l.m * l.p) / spread
+    .Some(((l.p - length * l.m) / l.n, length))
+}
+
+priv fn refined(pairs: Vec<Pair>, rough: Rect) -> Rect {
+    let square = rough
+    for _ in 0..5 {
+        let within = tolerance(square)
+        let across = Line {}
+        let down = Line {}
+        for p in pairs { if agrees(p, square, within) { across.add(p.map.x, p.picture.x); down.add(p.map.y, p.picture.y) } }
+        let .Some((x, w)) = across.fit() else { break }
+        square.x = x
+        square.w = w
+        let .Some((y, h)) = down.fit() else { break }
+        square.y = y
+        square.h = h
+    }
+    square
+}
+
+/// How many places on the map agree. Several points of the picture may be paired with one place: it counts once.
+priv fn places_agreeing(pairs: Vec<Pair>, square: Rect) -> u64 {
+    let places: Set<u64> = Set.new()
+    let within = tolerance(square)
+    for p in pairs { if agrees(p, square, within) { let _ = places.insert(place_key(p.map)) } }
+    places.len()
+}
+
+priv fn place_key(p: rp.Point) -> u64 { (p.x * 512.0).to_u64() * 4096 + (p.y * 512.0).to_u64() }
+
+// ---- Photos
+
+/// The view of a flat map that fits the pairs best, by least squares; each pair counts by its weight.
+priv fn fit_view(pairs: Vec<Pair>, weights: Vec<f64>, middle: rp.Point, scale: f64) -> Option<View> {
+    // picture = (h0 x + h1 y + h2) / (h6 x + h7 y + 1), made linear by multiplying with the divisor
+    let a: [f64; 64] = [0.0; 64]
+    let b: [f64; 8] = [0.0; 8]
+    let used: u64 = 0
+    for i in 0..pairs.len() {
+        let w = weights[i]
+        if w <= 0.0 { continue }
+        used += 1
+        let x = pairs[i].map.x - 0.5
+        let y = pairs[i].map.y - 0.5
+        let u = (pairs[i].picture.x - middle.x) / scale
+        let v = (pairs[i].picture.y - middle.y) / scale
+        let first: [f64; 8] = [x, y, 1.0, 0.0, 0.0, 0.0, -u * x, -u * y]
+        let second: [f64; 8] = [0.0, 0.0, 0.0, x, y, 1.0, -v * x, -v * y]
+        for p in 0..8u64 {
+            b[p] += w * (first[p] * u + second[p] * v)
+            for q in 0..8u64 { a[p * 8 + q] += w * (first[p] * first[q] + second[p] * second[q]) }
+        }
+    }
+    if used < 6 { return .None }
+    for p in 0..8u64 { a[p * 9] += 1.0e-9 }
+    if !solve(mut a, mut b, 8, 1) { return .None }
+    let back = View { m: [scale, 0.0, middle.x, 0.0, scale, middle.y, 0.0, 0.0, 1.0] }
+    let centered = View { m: [1.0, 0.0, -0.5, 0.0, 1.0, -0.5, 0.0, 0.0, 1.0] }
+    .Some(back.times(View { m: [b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], 1.0] }).times(centered))
+}
+
+/// Length of the map's side in the picture, about its middle.
+priv fn size_of(v: View) -> f64 {
+    let m = v.at(0.5, 0.5)
+    let x = v.at(0.51, 0.5)
+    let y = v.at(0.5, 0.51)
+    ((x.x - m.x) * (y.y - m.y) - (x.y - m.y) * (y.x - m.x)).abs().sqrt() / 0.01
+}
+
+/// The corners of the whole map: top left, top right, bottom right, bottom left.
+pub fn View.corners(v: View) -> [rp.Point; 4] { [v.at(0.0, 0.0), v.at(1.0, 0.0), v.at(1.0, 1.0), v.at(0.0, 1.0)] }
+
+/// Can this be a flat map in front of a camera? All of it on this side of the lens, not mirrored, not a sliver, and
+/// turned no further than `turn` give or take.
+priv fn can_be(v: View, turn: f64, longest: f64) -> bool {
+    if v.ahead(0.0, 0.0) <= 0.2 || v.ahead(1.0, 0.0) <= 0.2 || v.ahead(1.0, 1.0) <= 0.2 || v.ahead(0.0, 1.0) <= 0.2 { return false }
+    let c = v.corners()
+    let side: [f64; 4] = [0.0; 4]
+    for i in 0..4u64 {
+        let ax = c[(i + 1) % 4].x - c[i].x
+        let ay = c[(i + 1) % 4].y - c[i].y
+        let bx = c[(i + 2) % 4].x - c[(i + 1) % 4].x
+        let by = c[(i + 2) % 4].y - c[(i + 1) % 4].y
+        side[i] = (ax * ax + ay * ay).sqrt()
+        if side[i] < SMALLEST || side[i] > 6.0 * longest { return false }
+        if (ax * by - ay * bx) / (side[i] * (bx * bx + by * by).sqrt() + 1.0e-9) < 0.5 { return false }     // the sine of the corner's angle
+    }
+    if side[0].max(side[2]) > 2.2 * side[0].min(side[2]) || side[1].max(side[3]) > 2.2 * side[1].min(side[3]) { return false }
+    let across = side[0] + side[2]
+    let down = side[1] + side[3]
+    if across < 0.45 * down || across > 2.6 * down { return false }
+    let off = (c[1].y + c[2].y - c[0].y - c[3].y).atan2(c[1].x + c[2].x - c[0].x - c[3].x) * 180.0 / std.f64.PI - turn
+    while off > 180.0 { off -= 360.0 }
+    while off < -180.0 { off += 360.0 }
+    off.abs() <= MOST_TURNED
+}
+
+/// The surer a pair is, the more often it is tried.
+priv fn pick(mut dice: Dice, many: u64) -> u64 {
+    let u = dice.throw().to_f64() / 4294967296.0
+    (many.to_f64() * u * u.sqrt()).to_u64()
+}
+
+priv struct Guess { onto: View, count: u64 }
+
+/// The view most of the pairs agree on, and how many places do. First without depth, from three pairs each, with room for
+/// what depth changes; then the best of these is bent to fit, with less and less room.
+priv fn most_agreed_view(mut pairs: Vec<Pair>, turn: f64, longest: f64) -> Option<(View, u64)> {
+    let many = pairs.len()
+    if many < ENOUGH_IN_PHOTO { return .None }
+    pairs.sort_by { a, b => if a.doubt < b.doubt { .Less } else if a.doubt > b.doubt { .Greater } else { .Equal } }
+    let dice = Dice.new(7)
+    let best: Vec<Guess> = []
+    for _ in 0..PHOTO_TRIES {
+        let a = pairs[pick(mut dice, many)]
+        let b = pairs[pick(mut dice, many)]
+        let c = pairs[pick(mut dice, many)]
+        let px = b.map.x - a.map.x
+        let py = b.map.y - a.map.y
+        let qx = c.map.x - a.map.x
+        let qy = c.map.y - a.map.y
+        let area = px * qy - py * qx
+        if area.abs() < 0.008 { continue }                                      // too close together, or in a line
+        let sx = b.picture.x - a.picture.x
+        let sy = b.picture.y - a.picture.y
+        let tx = c.picture.x - a.picture.x
+        let ty = c.picture.y - a.picture.y
+        let xx = (sx * qy - tx * py) / area
+        let xy = (tx * px - sx * qx) / area
+        let yx = (sy * qy - ty * py) / area
+        let yy = (ty * px - sy * qx) / area
+        let x0 = a.picture.x - xx * a.map.x - xy * a.map.y
+        let y0 = a.picture.y - yx * a.map.x - yy * a.map.y
+        let view = View { m: [xx, xy, x0, yx, yy, y0, 0.0, 0.0, 1.0] }
+        if !can_be(view, turn, longest) { continue }
+        let within = 0.025 * size_of(view)
+        let near = within * within
+        let count: u64 = 0
+        for p in pairs {
+            let dx = xx * p.map.x + xy * p.map.y + x0 - p.picture.x
+            let dy = yx * p.map.x + yy * p.map.y + y0 - p.picture.y
+            if dx * dx + dy * dy < near { count += 1 }
+        }
+        if count < 6 { continue }
+        if best.len() < 4 { best.push(Guess { onto: view, count }) } else {
+            let least: u64 = 0
+            for i in 1..4u64 { if best[i].count < best[least].count { least = i } }
+            if count > best[least].count { best[least] = Guess { onto: view, count } }
+        }
+    }
+    let most: u64 = 0
+    let answer: Option<(View, u64)> = .None
+    let rooms: [f64; 8] = [0.04, 0.03, 0.02, 0.015, 0.01, 0.008, 0.006, 0.006]
+    let weights = Vec.filled<f64>(many, 0.0)
+    for guess in best {
+        let view = guess.onto.clone()
+        let good = true
+        for r in 0..8u64 {
+            let size = size_of(view)
+            let within = (rooms[r] * size).max(2.0)
+            for i in 0..many {
+                let t = off_by(view, pairs[i]) / within
+                weights[i] = if t < 1.0 { (1.0 - t * t) * (1.0 - t * t) } else { 0.0 }
+            }
+            let .Some(better) = fit_view(pairs, weights, view.at(0.5, 0.5), size) else { good = false; break }
+            if !can_be(better, turn, longest) { good = false; break }
+            view = better
+        }
+        if !good { continue }
+        let within = (0.008 * size_of(view)).max(2.5)
+        let places: Set<u64> = Set.new()    // several points of the photo may be paired with one place: it counts once
+        for p in pairs { if off_by(view, p) < within { let _ = places.insert(place_key(p.map)) } }
+        if places.len() > most { most = places.len(); answer = .Some((view, most)) }
+    }
+    answer
+}
+
+@inline
+priv fn off_by(v: View, p: Pair) -> f64 {
+    let q = v.at(p.map.x, p.map.y)
+    let dx = q.x - p.picture.x
+    let dy = q.y - p.picture.y
+    (dx * dx + dy * dy).sqrt()
+}
+
+// ---- Looking
+
+/// Brightness with the same contrast everywhere: over a part of the map that lies in the storm the game leaves a quarter
+/// of it, and points are to be found there as well.
+pub fn even_gray(p: Picture) -> Plane {
+    let gray = p.gray()
+    let mean = gray.blurred(12.0, .Mirrored)
+    let left = combine(gray, mean, { a, b => a - b })
+    let spread = combine(left, left, { a, b => a * b }).blurred(16.0, .Mirrored)
+    combine(left, spread, { v, s => (v / (s + 16.0).sqrt() * 36.0 + 128.0).round_ties_even().clamp(0.0, 255.0) })
+}
+
+/// Learns the maps: for each its pictures, square, all of one map covering the same ground. A map may have none.
+pub fn Finder.new(maps: Vec<Vec<Picture>>) -> Finder {
+    let known: Vec<Known> = []
+    for m in 0..maps.len() {
+        for k in 0..maps[m].len() {
+            if maps[m][k].is_empty() { continue }
+            let w = maps[m][k].w.to_f64()
+            let h = maps[m][k].h.to_f64()
+            let (spots, pyramid) = stand_out(even_gray(maps[m][k]), Plane.zero(0, 0))
+            strongest_first(mut spots, spots.len())
+            let points = describe(pyramid, spots.view_of(), 0.0)
+            for p in mut points.at { p.x /= w; p.y /= h }
+            known.push(Known { map: m, number: k, points: move points })
+        }
+    }
+    Finder { known: move known }
+}
+
+/// A copy that knows one map only.
+pub fn Finder.only(f: Finder, map: u64) -> Finder { Finder { known: f.known.filter({ k => k.map == map }) } }
+
+priv fn shrink_to(p: Picture, height: f64, area: f64) -> f64 {
+    let w = p.w.to_f64()
+    let h = p.h.to_f64()
+    (1.0f64).min(height / h).min((area / (w * h)).sqrt())
+}
+
+/// The sizes a picture gets when it is made smaller by `k`.
+pub fn small_size(size: u64, k: f64) -> u64 { std.num.clamp(whole(size.to_f64() * k), 1, size.to_i64()).to_u64() }
+
+/// Finds the map on a screenshot. `usable`: 0 where nothing is known of the picture; may be empty.
+pub fn Finder.find(f: Finder, picture: Picture, usable: Plane) -> Option<MapPlace> {
+    if picture.is_empty() || f.known.len() == 0 { return .None }
+    let tried: f64 = 0.0
+    let looks: [f64; 2] = [shrink_to(picture, HEIGHT, AREA), shrink_to(picture, CLOSER_HEIGHT, CLOSER_AREA)]
+    for n in 0..2u64 {
+        let k = looks[n]
+        if k < WORTHWHILE * tried { break }
+        tried = k
+        let small = picture.shrunk(small_size(picture.w, k), small_size(picture.h, k))
+        let clear = if usable.w > 0 && small.w < picture.w || usable.w > 0 && small.h < picture.h {
+            let c = usable.shrunk(small.w, small.h)
+            combine(c, c, { v, _ => if v >= 0.998 { 1.0f32 } else { 0.0f32 } })
+        } else { usable.clone() }
+        if f.look(small, clear) is .Some(place) {
+            let kx = small.w.to_f64() / picture.w.to_f64()
+            let ky = small.h.to_f64() / picture.h.to_f64()
+            let s = place.square
+            return .Some(MapPlace { map: place.map, drawing: place.drawing, square: Rect { x: s.x / kx, y: s.y / ky, w: s.w / kx, h: s.h / ky }, agreeing: place.agreeing })
+        }
+    }
+    .None
+}
+
+priv fn Finder.look(f: Finder, picture: Picture, usable: Plane) -> Option<MapPlace> {
+    let (spots, pyramid) = stand_out(even_gray(picture), usable)
+    if spots.len() < ENOUGH { return .None }
+    let mine = describe(pyramid, spots.view_of(), 0.0)
+    let places: Vec<MapPlace> = []
+    let best: u64 = 0
+    for k in f.known {
+        let matches = Vec.filled<Match>(mine.len(), NO_MATCH)
+        compare(mine, k.points, 0, k.points.len(), mut matches)
+        let pairs = pairs_of(mine, k.points, matches)
+        let .Some(rough) = most_agreed(pairs) else { continue }
+        let square = refined(pairs, rough)
+        places.push(MapPlace { map: k.map, drawing: k.number, square, agreeing: places_agreeing(pairs, square) })
+        if places[places.len() - 1].agreeing > places[best].agreeing { best = places.len() - 1 }
+    }
+    if places.len() == 0 { return .None }
+    // clearly this map and no other
+    let next: u64 = 0
+    for p in places { if p.map != places[best].map { next = std.num.max(next, p.agreeing) } }
+    if places[best].agreeing < ENOUGH || places[best].agreeing < 2 * next { return .None }
+    .Some(places[best])
+}
+
+/// Looks for the map among points described as if the photo were turned back by `turn`. Also says how much there was to
+/// go on, when nothing is found.
+priv fn Finder.look_in_photo(f: Finder, mine: Points, turn: f64, longest: f64) -> (Option<MapView>, u64) {
+    // First with a quarter of each drawing's points, those that stand out most: the right map shows by then
+    let starts: Vec<Vec<Match>> = []
+    let sure: Vec<u64> = []
+    let hope: u64 = 0
+    for k in f.known {
+        let matches = Vec.filled<Match>(mine.len(), NO_MATCH)
+        compare(mine, k.points, 0, k.points.len() / 4, mut matches)
+        let places: Set<u64> = Set.new()    // where there is no map, many points look like the same one
+        for m in matches { if doubt_of(m) < SURE { let _ = places.insert(m.which) } }
+        hope = std.num.max(hope, places.len())
+        sure.push(places.len())
+        starts.push(move matches)
+    }
+    if hope < PROMISING { return (.None, hope) }
+    let views: Vec<MapView> = []
+    let best: u64 = 0
+    for i in 0..f.known.len() {
+        if sure[i] < std.num.max(PROMISING, hope / 4) { continue }
+        let points = f.known[i].points
+        compare(mine, points, points.len() / 4, points.len(), mut starts[i])
+        let pairs = pairs_of(mine, points, starts[i])
+        let .Some((onto, agreeing)) = most_agreed_view(mut pairs, turn, longest) else { continue }
+        views.push(MapView { map: f.known[i].map, drawing: f.known[i].number, onto, agreeing })
+        if views[views.len() - 1].agreeing > views[best].agreeing { best = views.len() - 1 }
+    }
+    if views.len() == 0 { return (.None, hope) }
+    let next: u64 = 0
+    for v in views { if v.map != views[best].map { next = std.num.max(next, v.agreeing) } }
+    if views[best].agreeing < ENOUGH_IN_PHOTO || views[best].agreeing < 2 * next { return (.None, hope) }
+    (.Some(views[best].clone()), hope)
+}
+
+/// Finds the map in a photo of a screen, from any angle a player would hold a phone at.
+pub fn Finder.find_in_photo(f: Finder, photo: Picture, how: PhotoLook) -> Option<MapView> {
+    if photo.is_empty() || f.known.len() == 0 { return .None }
+    let glance = how == .Glance
+    // the turns to try beside upright
+    let turns: Vec<f64> = if glance { [20.0, -20.0] } else { [20.0, -20.0, 90.0, -90.0, 180.0] }
+    let tried: f64 = 0.0
+    let sides: [f64; 2] = [if glance { GLANCE_SIDE } else { PHOTO_SIDE }, CLOSER_PHOTO_SIDE]
+    for n in 0..2u64 {
+        let k = (1.0f64).min(sides[n] / std.num.max(photo.w, photo.h).to_f64())
+        if k < WORTHWHILE * tried { break }
+        tried = k
+        let small = photo.shrunk(small_size(photo.w, k), small_size(photo.h, k))
+        let longest = std.num.max(small.w, small.h).to_f64()
+        let full = View.scaled(photo.w.to_f64() / small.w.to_f64(), photo.h.to_f64() / small.h.to_f64())
+        let (spots, pyramid) = stand_out(even_gray(small), Plane.zero(0, 0))
+        strongest_first(mut spots, if glance { MOST_POINTS / 2 } else { MOST_POINTS })
+        let (upright, _) = f.look_in_photo(describe(pyramid, spots.view_of(), 0.0), 0.0, longest)
+        if upright is .Some(v) { return .Some(MapView { map: v.map, drawing: v.drawing, onto: full.times(v.onto), agreeing: v.agreeing }) }
+        let most: u64 = 0
+        let promised = turns[0]
+        for t in turns {
+            let many = if t.abs() > 45.0 { std.num.min(spots.len(), MOST_POINTS / 2) } else { spots.len() }     // on its side: rare
+            let (found, hope) = f.look_in_photo(describe(pyramid, spots.view_of()[0..many], t), t, longest)
+            if found is .Some(v) { return .Some(MapView { map: v.map, drawing: v.drawing, onto: full.times(v.onto), agreeing: v.agreeing }) }
+            if hope > most { most = hope; promised = t }
+        }
+        if glance { break }
+        turns = [promised]                  // closer: only the turn that promised most
+    }
+    .None
+}

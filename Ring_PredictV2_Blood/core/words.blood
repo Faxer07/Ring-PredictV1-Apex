@@ -1,0 +1,55 @@
+//! Figures and names for the screen.
+namespace rp
+
+/// 0.43 -> "43%"
+pub fn percent(share: f64) -> str { "${(share * 100.0).round().to_i64()}%" }
+
+/// 4022 -> "4,022"
+pub fn figure(value: i64) -> str {
+    let digits = "${value.abs()}"
+    let out = if value < 0 { "-" } else { "" }
+    let n = digits.len()
+    for i in 0..n {
+        if i > 0 && (n - i) % 3 == 0 { out.push(",") }
+        out.push_byte(digits.byte(i))
+    }
+    out
+}
+
+/// 0.167 -> "16.7%"
+pub fn share_in_words(share: f64) -> str { "${std.text.fmt_f64_fixed_ties_even(share * 100.0, 1)}%" }
+
+/// To the nearest multiple.
+pub fn rounded(value: f64, to: i64) -> i64 { (value / to.to_f64()).round().to_i64() * to }
+
+/// A distance in round meters: to the nearest 10, or 5 under 100 m.
+pub fn meters_in_words(meters: f64) -> str { "${figure(rounded(meters, if meters < 100.0 { 5 } else { 10 }))} m" }
+
+/// Small letters, with a capital at the start and after every space and hyphen: "E-DISTRICT" -> "E-District".
+pub fn capitalized(text: str) -> str {
+    let out = ""
+    let first = true
+    for c in text.chars() {
+        let one = ""
+        one.push_char(c)
+        out.push(if first { one.upper() } else { one.lower() })
+        first = one == " " || one == "-"
+    }
+    out
+}
+
+/// "E-DISTRICT" -> "E-District", for use inside a sentence. Somebody may have written it as a name already.
+pub fn map_in_words(name: str) -> str { if name != name.upper() { name.clone() } else { capitalized(name) } }
+
+/// The compass point from one place toward another, "NORTH-EAST" (y grows downward on the map).
+pub fn compass_side(from: Point, to: Point) -> str {
+    let turn = ((to.y - from.y).atan2(to.x - from.x) / (std.f64.PI / 4.0)).round().to_i64()
+    match (turn + 8) % 8 {
+        0 => "EAST", 1 => "SOUTH-EAST", 2 => "SOUTH", 3 => "SOUTH-WEST", 4 => "WEST", 5 => "NORTH-WEST", 6 => "NORTH", _ => "NORTH-EAST"
+    }
+}
+
+/// "Energy Bank" -> "at Energy Bank", "Beside Energy Bank" -> "beside Energy Bank", for the middle of a sentence.
+pub fn whereabouts(place: str) -> str {
+    if place.starts_with("Beside ") || place.starts_with("Between ") { "b${place[1..place.len()]}" } else { "at $place" }
+}

@@ -1,0 +1,621 @@
+//! The map cut out of a picture and laid flat: SIDE by SIDE pixels, the whole map from edge to edge, whatever its size,
+//! shape and zoom in the picture. With the map's own picture taken away, what the game has painted on top is left: the
+//! storm, the rings, names and marks.
+//!
+//! A photo of a screen is laid flat the same way, from the view the finder gives. What a flat view cannot know is
+//! measured on the map's detail and taken out as well: a curved monitor, the bend of the phone's lens, and the colors,
+//! which every phone sets as it sees fit. Where light on the screen has burnt out the photo, the map counts as hidden.
+namespace rp.vision
+
+pub const SIDE: u64 = 512
+const S: f64 = 512.0
+
+/// One of a map's own pictures, ready to be compared with.
+pub struct Drawing {
+    texture: Plane,                 // its fine detail, evened out: about -2 to 2
+    colors: Vec<Plane>,             // red, green, blue, a little smoothed
+}
+
+pub struct Sheet {
+    square: Rect,                   // where the whole map lies in the picture, measured on all of its detail
+    shown: Rect,                    // the part of the map the picture shows, 0 to 1 across the map
+    strength: f64,                  // how much of the detail there agrees with the map's: 0 to 1
+    covered: Plane,                 // not 0 where a hole lies over the part shown
+    hidden: f64,                    // that, as a share of the part shown
+    colors: Vec<Plane>,             // red, green, blue of the picture, a little smoothed
+    known: Plane,                   // 1 where the picture shows the map, 0 elsewhere
+    flat: Picture,                  // the map as the picture shows it, laid flat
+    photo: bool,                    // out of a photo of a screen: light may lie over it
+}
+
+/// `picture`: SIDE by SIDE pixels.
+pub fn Drawing.new(picture: Picture) -> Drawing requires picture.w == SIDE && picture.h == SIDE {
+    let all = Plane.filled(SIDE, SIDE, 1.0)
+    Drawing { texture: texture_of(picture.gray(), all), colors: smoothed(picture, all, 1.0) }
+}
+
+/// Blurs what is known of a plane; what is not known has no say. `known`: 1 or 0 per pixel.
+pub fn smooth(p: Plane, known: Plane, sigma: f64) -> Plane {
+    if known.px.view_of().all({ v => v == 1.0 }) { return p.blurred(sigma, .Repeated) }
+    let share = known.blurred(sigma, .Repeated)
+    combine(combine(p, known, { a, k => a * k }).blurred(sigma, .Repeated), share, { a, s => a / s.max(0.001) })
+}
+
+/// Fine detail, as strong in a dark or washed-out place as in a bright one, and next to nothing where a picture is flat.
+priv fn texture_of(gray: Plane, known: Plane) -> Plane {
+    let fine = combine(smooth(gray, known, 1.0), smooth(gray, known, 4.0), { a, b => a - b })
+    let strength = smooth(combine(fine, fine, { a, b => a * b }), known, 6.0)
+    combine(fine, strength, { f, s => (f / (s + 4.0).sqrt()).clamp(-2.0, 2.0) })
+}
+
+priv fn smoothed(p: Picture, known: Plane, sigma: f64) -> Vec<Plane> {
+    [smooth(p.color(0), known, sigma), smooth(p.color(1), known, sigma), smooth(p.color(2), known, sigma)]
+}
+
+/// The square out of a picture, laid flat.
+priv struct Cut {
+    colors: Picture,
+    known: Plane,                   // 1 or 0: what comes from the picture
+    inside: Plane,                  // the same with the holes counted in
+}
+
+/// `usable`: 0 where nothing is known of the picture; may be empty.
+priv fn cut_straight(picture: Picture, usable: Plane, square: Rect) -> Option<Cut> {
+    let x0 = square.x.floor().to_i64() - 4
+    let y0 = square.y.floor().to_i64() - 4
+    let part = Box { x: x0, y: y0, w: square.right().ceil().to_i64() + 4 - x0, h: square.bottom().ceil().to_i64() + 4 - y0 }.within(picture.w.to_i64(), picture.h.to_i64())
+    if part.w == 0 { return .None }
+    let w = part.w.to_u64()
+    let h = part.h.to_u64()
+    // A map larger than the sheet is averaged down first, so that no detail turns into noise
+    let sw = small_size(w, (1.0f64).min(S / square.w))
+    let sh = small_size(h, (1.0f64).min(S / square.h))
+    let small = picture.part(part.x.to_u64(), part.y.to_u64(), w, h).shrunk(sw, sh)
+    let clear = if usable.w > 0 { usable.part(part.x.to_u64(), part.y.to_u64(), w, h).shrunk(sw, sh) } else { Plane.zero(0, 0) }
+    let kx = sw.to_f64() / w.to_f64()
+    let ky = sh.to_f64() / h.to_f64()
+    let ax = (square.x - part.x.to_f64()) * kx
+    let ay = (square.y - part.y.to_f64()) * ky
+    let stepx = square.w * kx / S
+    let stepy = square.h * ky / S
+    let out = Cut { colors: Picture { w: SIDE, h: SIDE, px: Vec.zeroed_u8(SIDE * SIDE * 3) }, known: Plane.zero(SIDE, SIDE), inside: Plane.zero(SIDE, SIDE) }
+    let least: f32 = 0.982                                      // of a pixel has to be known
+    for y in 0..SIDE {
+        let v = ay + (y.to_f64() + 0.5) * stepy - 0.5
+        let down = share_inside(v, sh)
+        for x in 0..SIDE {
+            let u = ax + (x.to_f64() + 0.5) * stepx - 0.5
+            let i = y * SIDE + x
+            put(mut out.colors, i, small.look(u, v))
+            let in = down * share_inside(u, sw)
+            if in > least {
+                out.inside.px[i] = 1.0
+                if usable.w == 0 || clear.look(u, v) > least { out.known.px[i] = 1.0 }
+            }
+        }
+    }
+    .Some(out)
+}
+
+@inline
+priv fn put(mut p: Picture, i: u64, color: (f32, f32, f32)) {
+    let (r, g, b) = color
+    p.px[i * 3] = r.round_ties_even().to_u8()
+    p.px[i * 3 + 1] = g.round_ties_even().to_u8()
+    p.px[i * 3 + 2] = b.round_ties_even().to_u8()
+}
+
+/// How much of a pixel at this place lies inside a picture of this size, along one axis.
+@inline
+priv fn share_inside(at: f64, size: u64) -> f32 {
+    let last = (size - 1).to_f64()
+    if at < 0.0 { (1.0 + at).max(0.0).to_f32() } else if at > last { (1.0 - (at - last)).max(0.0).to_f32() } else { 1.0f32 }
+}
+
+pub fn Picture.part(p: Picture, x: u64, y: u64, w: u64, h: u64) -> Picture requires x + w <= p.w && y + h <= p.h {
+    let px = Vec.with_capacity_u8(w * h * 3)
+    for r in y..(y + h) { px.push_bytes(p.px.view_of()[((r * p.w + x) * 3)..((r * p.w + x + w) * 3)]) }
+    Picture { w, h, px }
+}
+
+pub fn Plane.part(p: Plane, x: u64, y: u64, w: u64, h: u64) -> Plane requires x + w <= p.w && y + h <= p.h {
+    let out = Plane.zero(w, h)
+    for r in 0..h {
+        let to: [f32] = out.px.slice_mut(r * w, (r + 1) * w)
+        let _ = std.slice.copy_from<f32>(mut to, p.row(y + r)[x..(x + w)])
+    }
+    out
+}
+
+/// The value between the pixels; beyond the edge that of the nearest pixel.
+@inline
+pub fn Plane.look(p: Plane, x: f64, y: f64) -> f32 {
+    let (a, s) = between_pixels(x, p.w)
+    let (b, t) = between_pixels(y, p.h)
+    let a2 = std.num.min(a + 1, p.w - 1)
+    let b2 = std.num.min(b + 1, p.h - 1)
+    let up = p.at(a, b) + (p.at(a2, b) - p.at(a, b)) * s
+    let low = p.at(a, b2) + (p.at(a2, b2) - p.at(a, b2)) * s
+    up + (low - up) * t
+}
+
+/// Sums over any rectangle of a plane, from four numbers each.
+pub struct Sums { w: u64, at: Vec<f64> }
+
+pub fn Sums.of(w: u64, h: u64, value: |u64, u64| -> f64) -> Sums {
+    let at = Vec.filled<f64>((w + 1) * (h + 1), 0.0)
+    for y in 0..h {
+        let row: f64 = 0.0
+        for x in 0..w {
+            row += value(x, y)
+            at[(y + 1) * (w + 1) + x + 1] = at[y * (w + 1) + x + 1] + row
+        }
+    }
+    Sums { w: w + 1, at }
+}
+
+@inline
+pub fn Sums.inside(s: Sums, x: u64, y: u64, w: u64, h: u64) -> f64 {
+    s.at[y * s.w + x] + s.at[(y + h) * s.w + x + w] - s.at[y * s.w + x + w] - s.at[(y + h) * s.w + x]
+}
+
+// ---- Comparing blocks
+
+/// Where a block of the map's picture fits best on the sheet, up to `reach` pixels away, and how well: 1 is the same.
+/// None when it fits nowhere, or best at the edge of what was tried.
+priv fn fit_block(mine: Plane, map: Plane, x: u64, y: u64, block: u64, reach: u64) -> Option<(rp.Point, f64)> {
+    let many = 2 * reach + 1
+    let fits: [f64; 361] = [0.0; 361]
+    let own: f32 = 0.0
+    for r in 0..block { let row = map.row(y + r)[x..(x + block)]; let (_, e) = products(row, row); own += e }
+    let best: f64 = -2.0
+    let bx: u64 = 0
+    let by: u64 = 0
+    for dy in 0..many {
+        for dx in 0..many {
+            let both: f32 = 0.0
+            let theirs: f32 = 0.0
+            for r in 0..block {
+                let (p, e) = products(map.row(y + r)[x..(x + block)], mine.row(y + r + dy - reach)[(x + dx - reach)..(x + dx - reach + block)])
+                both += p
+                theirs += e
+            }
+            let fit = if own > 0.0 && theirs > 0.0 { both.to_f64() / (own.to_f64() * theirs.to_f64()).sqrt() } else { 0.0 }
+            fits[dy * many + dx] = fit
+            if fit > best { best = fit; bx = dx; by = dy }
+        }
+    }
+    if best < 0.25 || bx == 0 || by == 0 || bx == many - 1 || by == many - 1 { return .None }
+    let i = by * many + bx
+    .Some((rp.Point {
+        x: bx.to_f64() - reach.to_f64() + top_between(fits[i - 1], best, fits[i + 1]),
+        y: by.to_f64() - reach.to_f64() + top_between(fits[i - many], best, fits[i + many]),
+    }, best))
+}
+
+/// The sum of a * b and that of b * b.
+@inline
+priv fn products(a: [f32], b: [f32]) -> (f32, f32) requires b.len >= a.len {
+    let both = std.simd.f32x8.splat(0.0)
+    let own = std.simd.f32x8.splat(0.0)
+    let i: u64 = 0
+    while i + 8 <= a.len {
+        let q = std.simd.f32x8.load_slice(b, i)
+        both = both + std.simd.f32x8.load_slice(a, i) * q
+        own = own + q * q
+        i += 8
+    }
+    (both.reduce_add(), own.reduce_add())
+}
+
+/// How far the sheet lies beside the map's picture, measured on blocks all over it, corrected in `square`: a shift and a
+/// change of size, for each axis. False when too little of the map shows to measure it.
+priv fn settle(mine: Plane, map: Plane, known: Plane, mut square: Rect) -> bool {
+    let block: u64 = 64
+    let reach: u64 = 5
+    let sums = Sums.of(SIDE, SIDE, { x, y => known.at(x, y).to_f64() })
+    let across = Drift {}
+    let down = Drift {}
+    let used: u64 = 0
+    let y = block / 2
+    while y + block + reach <= SIDE {
+        let x = block / 2
+        while x + block + reach <= SIDE {
+            let all = block + 2 * reach
+            if sums.inside(x - reach, y - reach, all, all) == (all * all).to_f64() {
+                if fit_block(mine, map, x, y, block, reach) is .Some((off, fit)) {
+                    across.add(fit * fit, (x + block / 2).to_f64(), off.x)
+                    down.add(fit * fit, (y + block / 2).to_f64(), off.y)
+                    used += 1
+                }
+            }
+            x += block / 2
+        }
+        y += block / 2
+    }
+    if used < 4 { return false }
+    let (x1, w1) = across.correct(square.x, square.w)
+    let (y1, h1) = down.correct(square.y, square.h)
+    square = Rect { x: x1, y: y1, w: w1, h: h1 }
+    true
+}
+
+@derive(Copy)
+priv struct Drift { weights: f64 = 0.0, at: f64 = 0.0, at_at: f64 = 0.0, off: f64 = 0.0, at_off: f64 = 0.0 }
+
+priv fn Drift.add(mut d: Drift, w: f64, at: f64, off: f64) {
+    d.weights += w
+    d.at += w * at
+    d.at_at += w * at * at
+    d.off += w * off
+    d.at_off += w * at * off
+}
+
+/// A point at q on the map lies at q + grow * q + shift on the sheet.
+priv fn Drift.correct(d: Drift, start: f64, length: f64) -> (f64, f64) {
+    let spread = d.weights * d.at_at - d.at * d.at
+    let grow = if spread > 1.0e-6 { (d.weights * d.at_off - d.at * d.off) / spread } else { 0.0 }
+    let shift = (d.off - grow * d.at) / d.weights
+    (start + shift * length / S, length * (1.0 + grow))
+}
+
+// ---- Which part of the map shows
+
+const LEAST: f64 = 0.18             // detail that agrees less well than this speaks against the map
+const CELL: u64 = 16
+const CELLS: u64 = 32
+
+/// The part of the map that shows. The game's map panel is a square and the map in it can be zoomed in, so this is the
+/// square in which the picture's detail agrees with the map's and beyond which it does not.
+priv fn part_shown(mine: Plane, map: Plane, known: Plane) -> Box {
+    // for and against, first in cells: how well a cell's detail agrees, counting less where there is little of it
+    let rough = Sums.of(CELLS, CELLS, { i, j =>
+        let count: f64 = 0.0
+        let both: f64 = 0.0
+        let aa: f64 = 0.0
+        let bb: f64 = 0.0
+        for y in (j * CELL)..(j * CELL + CELL) {
+            for x in (i * CELL)..(i * CELL + CELL) {
+                if known.at(x, y) == 0.0 { continue }
+                let a = mine.at(x, y).to_f64()
+                let b = map.at(x, y).to_f64()
+                count += 1.0
+                both += a * b
+                aa += a * a
+                bb += b * b
+            }
+        }
+        if count < (CELL * CELL / 2).to_f64() { 0.0 } else {        // hidden, or beyond the edge of the picture: no vote
+            let most = (aa * bb).sqrt() / count
+            (both / count - LEAST * most) * (2.0 * most).min(1.0) - 0.004
+        }
+    })
+    let best = Box { x: 0, y: 0, w: CELLS.to_i64(), h: CELLS.to_i64() }
+    let most = rough.inside(0, 0, CELLS, CELLS)
+    for side in 2..CELLS {
+        for y in 0..(CELLS - side + 1) {
+            for x in 0..(CELLS - side + 1) {
+                let sum = rough.inside(x, y, side, side)
+                if sum > most { most = sum; best = Box { x: x.to_i64(), y: y.to_i64(), w: side.to_i64(), h: side.to_i64() } }
+            }
+        }
+    }
+    let cell = CELL.to_i64()
+    best = Box { x: best.x * cell, y: best.y * cell, w: best.w * cell, h: best.h * cell }
+
+    // then pixel by pixel
+    let fine = Sums.of(SIDE, SIDE, { x, y =>
+        if known.at(x, y) == 0.0 { 0.0 } else {
+            let v = mine.at(x, y).to_f64() * map.at(x, y).to_f64()
+            v - LEAST * v.abs() - 0.02
+        }
+    })
+    most = fine.inside(best.x.to_u64(), best.y.to_u64(), best.w.to_u64(), best.h.to_u64())
+    let step = cell
+    let side = SIDE.to_i64()
+    while step >= 1 {
+        let moved = true
+        while moved {
+            moved = false
+            let from = best
+            for n in 0..27i64 {
+                let grow = (n / 9 - 1) * step
+                let r = Box { x: from.x + (n % 3 - 1) * step, y: from.y + (n / 3 % 3 - 1) * step, w: from.w + grow, h: from.h + grow }
+                if r.x < 0 || r.y < 0 || r.w < 2 * cell || r.x + r.w > side || r.y + r.h > side { continue }
+                let sum = fine.inside(r.x.to_u64(), r.y.to_u64(), r.w.to_u64(), r.h.to_u64())
+                if sum > most + 1.0e-6 { most = sum; best = r; moved = true }
+            }
+        }
+        step /= 2
+    }
+    best
+}
+
+/// Whether the whole map can be there. The edge of the panel is not to be seen where it lies under a hole or where the
+/// map is open sea; then nothing beside `part` speaks against the map going on to its own edge.
+priv fn whole_map_fits(mine: Plane, map: Plane, cut: Cut, part: Box) -> bool {
+    if total(cut.inside) < 0.97 * S * S { return false }        // it reaches past the picture
+    let both: f64 = 0.0
+    let aa: f64 = 0.0
+    let bb: f64 = 0.0
+    let count: f64 = 0.0
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let xx = x.to_i64()
+            let yy = y.to_i64()
+            if cut.known.at(x, y) == 0.0 || xx >= part.x && xx < part.x + part.w && yy >= part.y && yy < part.y + part.h { continue }
+            let a = mine.at(x, y).to_f64()
+            let b = map.at(x, y).to_f64()
+            both += a * b
+            aa += a * a
+            bb += b * b
+            count += 1.0
+        }
+    }
+    both - LEAST * (aa * bb).sqrt() >= -0.02 * count
+}
+
+priv fn total(p: Plane) -> f64 {
+    let sum: f64 = 0.0
+    for v in p.px { sum += v.to_f64() }
+    sum
+}
+
+/// The rest is the same for every sheet: which part of the map shows, how well it agrees, and the colors to compare.
+priv fn finish(square: Rect, move cut: Cut, texture: Plane, drawing: Drawing, photo: bool) -> Sheet {
+    let shown = part_shown(texture, drawing.texture, cut.known)
+    let side = SIDE.to_i64()
+    if shown.w.to_f64() > 0.95 * S || whole_map_fits(texture, drawing.texture, cut, shown) { shown = Box { x: 0, y: 0, w: side, h: side } }
+    // what lies right at the edge of the panel is mixed with what is beside it
+    let left = shown.x + (if shown.x > 0 { 2 } else { 0 })
+    let top = shown.y + (if shown.y > 0 { 2 } else { 0 })
+    let right = shown.x + shown.w - (if shown.x + shown.w < side { 2 } else { 0 })
+    let bottom = shown.y + shown.h - (if shown.y + shown.h < side { 2 } else { 0 })
+    let known = Plane.zero(SIDE, SIDE)
+    let covered = Plane.zero(SIDE, SIDE)
+    let count: f64 = 0.0
+    let holes: f64 = 0.0
+    let both: f64 = 0.0
+    let aa: f64 = 0.0
+    let bb: f64 = 0.0
+    for y in top.to_u64()..bottom.to_u64() {
+        for x in left.to_u64()..right.to_u64() {
+            let i = y * SIDE + x
+            if cut.inside.px[i] == 0.0 { continue }
+            count += 1.0
+            if cut.known.px[i] == 0.0 { covered.px[i] = 1.0; holes += 1.0; continue }
+            known.px[i] = 1.0
+            let a = texture.px[i].to_f64()
+            let b = drawing.texture.px[i].to_f64()
+            both += a * b
+            aa += a * a
+            bb += b * b
+        }
+    }
+    let colors = smoothed(cut.colors, cut.known, 0.8)
+    Sheet {
+        square,
+        shown: Rect { x: shown.x.to_f64() / S, y: shown.y.to_f64() / S, w: shown.w.to_f64() / S, h: shown.h.to_f64() / S },
+        strength: both / (aa * bb + 1.0).sqrt(),
+        covered: move covered,
+        hidden: holes / count.max(1.0),
+        colors,
+        known: move known,
+        flat: move cut.colors,
+        photo,
+    }
+}
+
+/// Lays a screenshot flat. `square`: where the map was found. `usable`: 0 where nothing is known of the picture; may be
+/// empty. None when the map lies outside of the picture.
+pub fn lay_flat(picture: Picture, usable: Plane, found: Rect, drawing: Drawing) -> Option<Sheet> {
+    let square = found
+    let turn: u64 = 0
+    loop {
+        let .Some(cut) = cut_straight(picture, usable, square) else { return .None }
+        let texture = texture_of(cut.colors.gray(), cut.known)
+        if turn == 2 || !settle(texture, drawing.texture, cut.known, mut square) { return .Some(finish(square, move cut, texture, drawing, false)) }
+        turn += 1
+    }
+}
+
+// ---- Photos
+
+/// How the sheet still lies beside the map's picture, as a bend that changes slowly over the sheet: for each axis
+/// a + bx + cy + dxx + exy + fyy, with x and y from -1 to 1.
+priv struct Bend { by: [f64; 12] }
+
+priv fn bend_terms(x: f64, y: f64) -> [f64; 6] { [1.0, x, y, x * x, x * y, y * y] }
+
+@inline
+priv fn Bend.at(b: Bend, px: f64, py: f64) -> (f64, f64) {
+    let t = bend_terms(2.0 * px / S - 1.0, 2.0 * py / S - 1.0)
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    for k in 0..6u64 { x += t[k] * b.by[k * 2]; y += t[k] * b.by[k * 2 + 1] }
+    (x, y)
+}
+
+priv struct Offset { t: [f64; 6], off: rp.Point, weight: f64 }
+
+/// Measures the bend on blocks all over the sheet and adds it to `bend`. False when too little shows to measure it.
+priv fn measure_bend(mine: Plane, map: Plane, known: Plane, reach: u64, mut bend: Bend) -> bool {
+    let block: u64 = 56
+    let step: u64 = 28
+    let sums = Sums.of(SIDE, SIDE, { x, y => known.at(x, y).to_f64() })
+    let seen: Vec<Offset> = []
+    let y = reach
+    while y + block + reach <= SIDE {
+        let x = reach
+        while x + block + reach <= SIDE {
+            let all = block + 2 * reach
+            if sums.inside(x - reach, y - reach, all, all) == (all * all).to_f64() {
+                if fit_block(mine, map, x, y, block, reach) is .Some((off, fit)) {
+                    seen.push(Offset { t: bend_terms(2.0 * (x + block / 2).to_f64() / S - 1.0, 2.0 * (y + block / 2).to_f64() / S - 1.0), off, weight: fit * fit })
+                }
+            }
+            x += step
+        }
+        y += step
+    }
+    if seen.len() < 12 { return false }
+    let found: [f64; 12] = [0.0; 12]
+    for round in 0..8u64 {                  // blocks that disagree with the others lose their say
+        let a: [f64; 36] = [0.0; 36]
+        let b: [f64; 12] = [0.0; 12]
+        for s in seen {
+            let lx = s.off.x
+            let ly = s.off.y
+            for k in 0..6u64 { lx -= s.t[k] * found[k * 2]; ly -= s.t[k] * found[k * 2 + 1] }
+            let t = (lx * lx + ly * ly).sqrt() / (if round < 3 { reach.to_f64() } else { 2.0 })
+            let w = if round == 0 { s.weight } else if t < 1.0 { s.weight * (1.0 - t * t) * (1.0 - t * t) } else { 0.0 }
+            for p in 0..6u64 {
+                b[p * 2] += w * s.t[p] * s.off.x
+                b[p * 2 + 1] += w * s.t[p] * s.off.y
+                for q in 0..6u64 { a[p * 6 + q] += w * s.t[p] * s.t[q] }
+            }
+        }
+        // the parts that bend are held back a little: where only a corner of the map shows they could run away
+        for p in 0..6u64 { a[p * 7] += if p < 3 { 1.0e-6 } else { 0.3 } }
+        if !solve(mut a, mut b, 6, 2) { return false }
+        found = b
+    }
+    for k in 0..12u64 { bend.by[k] += found[k] }
+    true
+}
+
+/// Which pixels a round brush covers, row by row from its middle.
+priv fn brush(size: u64) -> Vec<u64> {
+    let r = (size / 2).to_f64()
+    Vec.from_fn<u64>(size, { i => let d = i.to_f64() - r; (r * ((r * r - d * d) / (r * r)).sqrt()).round_ties_even().to_u64() })
+}
+
+/// Whether the brush touches the marks at each place (`every` false), or lies on them with all of it (`every` true).
+priv fn brushed(p: Plane, size: u64, every: bool) -> Plane {
+    let spans = brush(size)
+    let r = (size / 2).to_i64()
+    let before = Vec.filled<u32>((p.w + 1) * p.h, 0)             // marks to the left, for each row
+    for y in 0..p.h { for x in 0..p.w { before[y * (p.w + 1) + x + 1] = before[y * (p.w + 1) + x] + (if p.at(x, y) != 0.0 { 1u32 } else { 0u32 }) } }
+    let out = Plane.zero(p.w, p.h)
+    let w = p.w.to_i64()
+    for y in 0..p.h {
+        for x in 0..p.w {
+            let good = every
+            for k in 0..size {
+                let row = y.to_i64() + k.to_i64() - r
+                if row < 0 || row >= p.h.to_i64() { continue }
+                let reach = spans[k].to_i64()
+                let from = std.num.max(x.to_i64() - reach, 0)
+                let to = std.num.min(x.to_i64() + reach + 1, w)
+                let line = row.to_u64() * (p.w + 1)
+                let count = before[line + to.to_u64()] - before[line + from.to_u64()]
+                if every && count.to_i64() < to - from { good = false; break }
+                if !every && count > 0 { good = true; break }
+            }
+            if good { out.px[y * p.w + x] = 1.0 }
+        }
+    }
+    out
+}
+
+/// Where light on the screen, or a photo that is too bright, has left nothing but white: larger places in which two of
+/// the three colors are at their limit. Names and marks on the map are white as well, but thin.
+priv fn burnt_out(p: Picture) -> Plane {
+    let out = Plane.zero(p.w, p.h)
+    let any = false
+    for i in 0..(p.w * p.h) {
+        let at_limit: u64 = (if p.px[i * 3] >= 250 { 1 } else { 0 }) + (if p.px[i * 3 + 1] >= 250 { 1 } else { 0 }) + (if p.px[i * 3 + 2] >= 250 { 1 } else { 0 })
+        if at_limit >= 2 { out.px[i] = 1.0; any = true }
+    }
+    if !any { return out }
+    brushed(brushed(brushed(out, 9, true), 9, false), 13, false)
+}
+
+/// The map out of a photo, laid flat along the view and the bend.
+priv fn cut_along(photo: Picture, onto: View, bend: Bend) -> Cut {
+    let out = Cut { colors: Picture { w: SIDE, h: SIDE, px: Vec.zeroed_u8(SIDE * SIDE * 3) }, known: Plane.zero(SIDE, SIDE), inside: Plane.zero(SIDE, SIDE) }
+    let right = photo.w.to_f64() - 2.0
+    let bottom = photo.h.to_f64() - 2.0
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let px = x.to_f64() + 0.5
+            let py = y.to_f64() + 0.5
+            let (dx, dy) = bend.at(px, py)
+            let mx = (px + dx) / S
+            let my = (py + dy) / S
+            if onto.ahead(mx, my) <= 1.0e-6 { continue }
+            let q = onto.at(mx, my)
+            let i = y * SIDE + x
+            put(mut out.colors, i, photo.look(q.x - 0.5, q.y - 0.5))
+            if q.x >= 1.5 && q.y >= 1.5 && q.x - 0.5 <= right && q.y - 0.5 <= bottom { out.inside.px[i] = 1.0 }
+        }
+    }
+    out.known = combine(out.inside, burnt_out(out.colors), { a, b => if b != 0.0 { 0.0f32 } else { a } })
+    out
+}
+
+/// Lays a photo flat. `onto`: from a place on the map to pixels of the photo. The sheet's `square` is the upright
+/// rectangle around the map in the photo. None when too little of the map shows.
+pub fn lay_photo_flat(photo: Picture, onto: View, drawing: Drawing) -> Option<Sheet> {
+    let c = onto.corners()
+    let x0 = c[0].x.min(c[1].x).min(c[2].x).min(c[3].x)
+    let y0 = c[0].y.min(c[1].y).min(c[2].y).min(c[3].y)
+    let x1 = c[0].x.max(c[1].x).max(c[2].x).max(c[3].x)
+    let y1 = c[0].y.max(c[1].y).max(c[2].y).max(c[3].y)
+    let area: f64 = 0.0
+    for i in 0..4u64 { let n = c[(i + 1) % 4]; area += (c[i].x * n.y - c[i].y * n.x) / 2.0 }
+    // A map larger than the sheet is averaged down first, so that the screen's own pixels do not turn into noise
+    let k = (S / area.abs().max(1.0).sqrt()).min(1.0)
+    let small = photo.shrunk(small_size(photo.w, k), small_size(photo.h, k))
+    let view = View.scaled(small.w.to_f64() / photo.w.to_f64(), small.h.to_f64() / photo.h.to_f64()).times(onto)
+    let bend = Bend { by: [0.0; 12] }
+    let reaches: [u64; 4] = [9, 5, 4, 0]
+    let n: u64 = 0
+    loop {
+        let cut = cut_along(small, view, bend)
+        if total(cut.known) < S * S / 25.0 { return .None }
+        let texture = texture_of(cut.colors.gray(), cut.known)
+        if reaches[n] == 0 || !measure_bend(texture, drawing.texture, cut.known, reaches[n], mut bend) {
+            return .Some(finish(Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, move cut, texture, drawing, true))
+        }
+        n += 1
+    }
+}
+
+// ---- What the game has painted over the map
+
+/// The fine detail of a sheet's colors and that of the map's, red, green and blue. Names and marks are left out by `plain`.
+pub struct Paint { mine: Vec<Plane>, map: Vec<Plane> }
+
+pub fn Paint.new(sheet: Sheet, drawing: Drawing) -> Paint {
+    let all = Plane.filled(SIDE, SIDE, 1.0)
+    let mine: Vec<Plane> = []
+    let map: Vec<Plane> = []
+    for c in 0..3u64 {
+        mine.push(combine(sheet.colors[c], smooth(sheet.colors[c], sheet.known, 4.0), { a, b => a - b }))
+        map.push(combine(drawing.colors[c], smooth(drawing.colors[c], all, 4.0), { a, b => a - b }))
+    }
+    Paint { mine, map }
+}
+
+/// The picture minus the map, for each color, not a number where nothing is known. The game paints evenly over the map,
+/// which leaves its fine detail as it is, only fainter. So the detail tells how much of the map to take away. It is
+/// measured where `counts` is not 0.
+pub fn Paint.over(p: Paint, sheet: Sheet, drawing: Drawing, counts: Plane) -> Vec<Plane> {
+    let out: Vec<Plane> = []
+    for c in 0..3u64 {
+        let ab: f64 = 0.0
+        let bb: f64 = 0.0
+        for i in 0..(SIDE * SIDE) {
+            let a = p.mine[c].px[i]
+            if sheet.known.px[i] == 0.0 || counts.px[i] == 0.0 || a.abs() >= 40.0 { continue }
+            let b = p.map[c].px[i].to_f64()
+            ab += a.to_f64() * b
+            bb += b * b
+        }
+        let share = (ab / (bb + 1.0)).clamp(0.0, 1.3).to_f32()
+        let left = combine(sheet.colors[c], drawing.colors[c], { a, b => a - share * b })
+        out.push(combine(left, sheet.known, { v, k => if k == 0.0 { std.f32.NAN } else { v } }))
+    }
+    out
+}

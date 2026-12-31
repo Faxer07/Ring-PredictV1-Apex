@@ -1,0 +1,549 @@
+/// The odds for where the last ring closes, from one placed ring.
+namespace rp
+
+/// A numbered spot: the grid cell, its position in meters, and the odds inside its circle.
+@derive(Copy)
+pub struct NumberedSpot {
+    pub i: u64
+    pub j: u64
+    pub x: f64
+    pub y: f64
+    pub p: f64
+}
+
+/// The odds around a placed ring, on a grid of n by n cells with the ring in the middle one.
+pub struct Prediction {
+    pub ring: i64
+    /// Where the ring was placed.
+    pub x: f64
+    pub y: f64
+    /// Width of a grid cell.
+    pub cell: f64
+    pub n: u64
+    pub half: u64
+    /// Farthest the last ring's center can be from this ring's center.
+    pub limit: f64
+    /// `limit` plus an allowance for a slightly misplaced ring: the disc that holds odds.
+    pub reach: f64
+    /// Recorded games that ended where this ring can still close, and those on this map.
+    pub games: i64
+    pub games_on_map: i64
+    /// How much evidence is behind the odds; very low means the ring is somewhere rings rarely are.
+    pub weight: f64
+    /// Odds per cell, summing to 1; empty when there are none to give.
+    pub heat: Vec<f32>
+    /// Up to three, best first.
+    pub spots: Vec<NumberedSpot>
+    /// Heat levels whose areas hold half and 80% of the odds.
+    pub level50: f64
+    pub level80: f64
+    /// Share of the odds on the half of the ring facing away from the pull center.
+    pub out: f64
+}
+
+pub fn Prediction.has_odds(p: Prediction) -> bool { !p.heat.is_empty() }
+
+pub fn Prediction.cell_x(p: Prediction, i: u64) -> f64 { p.x + (i.to_f64() - p.half.to_f64()) * p.cell }
+
+pub fn Prediction.cell_y(p: Prediction, j: u64) -> f64 { p.y + (j.to_f64() - p.half.to_f64()) * p.cell }
+
+fn no_prediction() -> Prediction {
+    Prediction {
+        ring: 0, x: 0.0, y: 0.0, cell: 0.0, n: 0, half: 0, limit: 0.0, reach: 0.0, games: 0, games_on_map: 0
+        weight: 0.0, heat: [], spots: [], level50: 0.0, level80: 0.0, out: 0.0
+    }
+}
+
+/// A named location's share of the odds.
+pub struct LocationShare {
+    pub poi: u64
+    pub name: str
+    pub share: f64
+}
+
+/// A location that has a share in zoneStats.json but no recorded ending: its share sits around its
+/// point.
+@derive(Copy)
+struct Blob {
+    x: f64
+    y: f64
+    sigma: f64
+    weight: f64
+}
+
+struct RingPrior {
+    /// Per recorded game; empty means every game counts once.
+    weight: Vec<f32>
+    blobs: Vec<Blob>
+    /// Games behind the zoneStats rows.
+    sample_size: i64
+    /// Per location: its point and (probability x sample size).
+    expected: Vec<(Point, f64)>
+}
+
+struct Model {
+    pull: Pull
+    /// Per recorded game.
+    ex: Vec<f32>
+    ey: Vec<f32>
+    o3x: Vec<f32>
+    o3y: Vec<f32>
+    o4x: Vec<f32>
+    o4y: Vec<f32>
+    /// For Rings 2, 3 and 4.
+    prior: Vec<RingPrior>
+    /// Built when first needed: from Ring 5 to Rings 2, 3 and 4, and from Ring 3 to Ring 2.
+    tables: Vec<Option<Tables>>
+}
+
+pub struct Engine {
+    models: Vec<Model>
+    /// Off: recorded games count equally, as in V1. On: each location's endings are scaled so its
+    /// share matches zoneStats.json, and locations with a share but no recorded endings get theirs
+    /// around their point.
+    pub use_zone_stats: bool
+}
+
+fn build_prior(data: DataSet, map: MapInfo, ring: i64, placed: Vec<Option<u64>>) -> RingPrior {
+    let games = placed.len()
+    let count = Vec.filled<u64>(map.pois.len(), 0)
+    for p in placed {
+        if p is .Some(i) { count[i] += 1 }
+    }
+    let prior = RingPrior { weight: [], blobs: [], sample_size: 0, expected: [] }
+    let target = Vec.filled<f64>(map.pois.len(), 0.0)
+    let total: f64 = 0.0
+    for i in 0..map.pois.len() {
+        if data.stat(map.name, ring, map.pois[i].name) is .Some(row) {
+            let p = data.stats[row].probability
+            let size = data.stats[row].sample_size
+            target[i] = p
+            total += p
+            prior.sample_size = std.num.max(prior.sample_size, size)
+            if !map.pois[i].is_placeholder() { prior.expected.push((Point { x: map.pois[i].x, y: map.pois[i].y }, p * size.to_f64())) }
+        }
+    }
+    // no statistics for this ring: recorded games count once each
+    if total <= 0.0 { return prior }
+    let mass = if games > 0 { games.to_f64() } else if prior.sample_size > 0 { prior.sample_size.to_f64() } else { 1000.0 }
+    let scale = Vec.filled<f32>(map.pois.len(), 1.0)
+    for i in 0..map.pois.len() {
+        let share = target[i] / total
+        if count[i] > 0 {
+            scale[i] = (share / (count[i].to_f64() / games.to_f64())).to_f32()
+        } else if share > 0.0 && !map.pois[i].is_placeholder() {
+            let sigma = if map.pois[i].outline.len() >= 3 { ((map.pois[i].area() / std.f64.PI).sqrt() / 2.0).clamp(40.0, 150.0) } else { 55.0 }
+            prior.blobs.push(Blob { x: map.pois[i].x, y: map.pois[i].y, sigma, weight: share * mass })
+        }
+    }
+    for p in placed { prior.weight.push(if p is .Some(i) { scale[i] } else { 1.0 }) }
+    prior
+}
+
+pub fn Engine.new(data: DataSet) -> Engine {
+    let models: Vec<Model> = []
+    for map in data.maps {
+        let m = Model {
+            pull: Pull {
+                r: map.ring_radii, inner: map.pull_inner, outer: map.pull_outer, angle: map.pull_angle
+                cx: map.pull_center.x, cy: map.pull_center.y
+            }
+            ex: [], ey: [], o3x: [], o3y: [], o4x: [], o4y: [], prior: [], tables: [.None, .None, .None, .None]
+        }
+        // the location each recorded game ended on
+        let placed: Vec<Option<u64>> = []
+        if data.games_for(map.name) is .Some(set) {
+            for g in data.games[set].games {
+                m.ex.push(g.end_x.to_f32())
+                m.ey.push(g.end_y.to_f32())
+                m.o3x.push(g.ring3_dx.to_f32())
+                m.o3y.push(g.ring3_dy.to_f32())
+                m.o4x.push(g.ring4_dx.to_f32())
+                m.o4y.push(g.ring4_dy.to_f32())
+                placed.push(assign_poi(map, g.end_x, g.end_y))
+            }
+        }
+        for ring in [2i64, 3, 4] { m.prior.push(build_prior(data, map, ring, placed)) }
+        models.push(m)
+    }
+    Engine { models, use_zone_stats: true }
+}
+
+/// The square of cells the odds are worked out on.
+@derive(Copy)
+struct Grid {
+    n: u64
+    half: f64
+    cell: f64
+}
+
+/// The first and last cell (one past it) within `s` of a position, given relative to the ring.
+fn Grid.span(g: Grid, at: f64, s: f64) -> (u64, u64) {
+    let a = (at / g.cell + g.half - s / g.cell).ceil().max(0.0).to_u64()
+    let b = (at / g.cell + g.half + s / g.cell).floor().min((g.n - 1).to_f64()) + 1.0
+    let end = b.max(0.0).to_u64()
+    (std.num.min(a, end), end)
+}
+
+/// Values of a bell curve along one axis of the grid.
+fn Grid.bell(g: Grid, mut out: Vec<f32>, span: (u64, u64), at: f64, s: f64) {
+    for a in span.0..span.1 {
+        let d = ((a.to_f64() - g.half) * g.cell - at) / s
+        out[a] = (-d * d / 2.0).exp().to_f32()
+    }
+}
+
+const EVERY: u64 = 4
+
+/// Odds for where the last ring is centered, given one placed ring. Only the newest ring counts:
+/// V1's tests showed that adding the older ones doesn't help. `skip` leaves one recorded game out,
+/// for testing the predictor on games it has not seen.
+pub fn Engine.predict_without(mut e: Engine, map: u64, ring: i64, x: f64, y: f64, skip: Option<u64>) -> Prediction {
+    let res = no_prediction()
+    if map >= e.models.len() || ring < 2 || ring > 4 || !x.is_finite() || !y.is_finite() { return res }
+    let stage = (ring - 2).to_u64()
+    let use_stats = e.use_zone_stats
+    let s = stage_tuning(ring)
+    let pull = e.models[map].pull
+    let count = e.models[map].ex.len()
+    let cell = s.cell
+    let limit = pull.radius(ring.to_u64()) - pull.radius(5)
+    let reach = limit + s.tap * 0.8
+    let half = (reach / cell).ceil().to_u64() + 1
+    let n = half * 2 + 1
+    let m = (n - 1 + EVERY - 1) / EVERY + 1
+    res.ring = ring
+    res.x = x
+    res.y = y
+    res.cell = cell
+    res.n = n
+    res.half = half
+    res.limit = limit
+    res.reach = reach
+    res.games_on_map = if count > 0 { count.to_i64() } else if use_stats { e.models[map].prior[stage].sample_size } else { 0 }
+    if pull.outer <= pull.inner { return res }
+
+    if e.models[map].tables[stage] is .None { e.models[map].tables[stage] = .Some(build_tables(pull, 5, ring.to_u64())) }
+    if ring == 2 && e.models[map].tables[3] is .None { e.models[map].tables[3] = .Some(build_tables(pull, 3, 2)) }
+    fill_odds(e.models[map], use_stats, stage, s, m, skip, mut res)
+    res
+}
+
+pub fn Engine.predict(mut e: Engine, map: u64, ring: i64, x: f64, y: f64) -> Prediction { e.predict_without(map, ring, x, y, .None) }
+
+/// One ending's share of the wide blur, on the coarse grid.
+fn spread_wide(mut nodes: Vec<f32>, mut kx: Vec<f32>, mut ky: Vec<f32>, m: u64, g: Grid, dx: f64, dy: f64, amount: f64) {
+    for a in 0..m {
+        let at = ((a * EVERY).to_f64() - g.half) * g.cell
+        let p = (at - dx) / WIDE
+        let q = (at - dy) / WIDE
+        kx[a] = (-p * p / 2.0).exp().to_f32()
+        ky[a] = (-q * q / 2.0).exp().to_f32()
+    }
+    for b in 0..m {
+        for a in 0..m { add_to(mut nodes, b * m + a, amount * (kx[a].to_f64() * ky[b].to_f64())) }
+    }
+}
+
+fn spread_fine(mut fine: Vec<f32>, mut kx: Vec<f32>, mut ky: Vec<f32>, g: Grid, dx: f64, dy: f64, sigma: f64, amount: f64) {
+    let across = g.span(dx, 3.0 * sigma)
+    let down = g.span(dy, 3.0 * sigma)
+    g.bell(mut kx, across, dx, sigma)
+    g.bell(mut ky, down, dy, sigma)
+    for b in down.0..down.1 {
+        for a in across.0..across.1 {
+            add_to(mut fine, b * g.n + a, amount * (kx[a].to_f64() * ky[b].to_f64() / (2.0 * std.f64.PI * sigma * sigma)))
+        }
+    }
+}
+
+fn fill_odds(model: Model, use_stats: bool, stage: u64, s: StageTuning, m: u64, skip: Option<u64>, mut res: Prediction) {
+    let .Some(table) = model.tables[stage] else { return }
+    let x = res.x
+    let y = res.y
+    let n = res.n
+    let ring = res.ring
+    let reach = res.reach
+    let limit = res.limit
+    let cell = res.cell
+    let g = Grid { n, half: res.half.to_f64(), cell }
+    let games = model.ex.len()
+    let scaled = use_stats && !model.prior[stage].weight.is_empty()
+    let cells = n * n
+    let fine = Vec.filled<f32>(cells, 0.0)
+    let past = Vec.filled<f32>(cells, 0.0)
+    let seen = Vec.filled<f32>(cells, 0.0)
+    let nodes = Vec.filled<f32>(m * m, 0.0)
+    let kx = Vec.filled<f32>(n, 0.0)
+    let ky = Vec.filled<f32>(n, 0.0)
+    let lx = Vec.filled<f32>(n, 0.0)
+    let ly = Vec.filled<f32>(n, 0.0)
+    let around: u64 = 0
+    for i in 0..games {
+        let dx = model.ex[i].to_f64() - x
+        let dy = model.ey[i].to_f64() - y
+        let d = dx.hypot(dy)
+        if d > reach + 2.5 * WIDE { continue }
+        if skip is .Some(left_out) && left_out == i { continue }
+        if d <= limit + 1.0 { res.games += 1 }
+        if d <= reach + WIDE { around += 1 }
+        let amount = if scaled { model.prior[stage].weight[i].to_f64() } else { 1.0 }
+        spread_wide(mut nodes, mut kx, mut ky, m, g, dx, dy, amount)
+        if d > reach + 3.0 * s.near { continue }
+        // endings around here
+        spread_fine(mut fine, mut kx, mut ky, g, dx, dy, s.spread, amount)
+        // this game's ring path, moved to every point near its ending: how well does it lead to the
+        // ring that was placed?
+        let across = g.span(dx, 2.5 * s.near)
+        let down = g.span(dy, 2.5 * s.near)
+        g.bell(mut kx, across, dx, s.near)
+        g.bell(mut ky, down, dy, s.near)
+        if ring > 2 {
+            let ox = if ring == 3 { model.o3x[i] } else { model.o4x[i] }
+            let oy = if ring == 3 { model.o3y[i] } else { model.o4y[i] }
+            g.bell(mut lx, across, -ox.to_f64(), s.tap)
+            g.bell(mut ly, down, -oy.to_f64(), s.tap)
+        }
+        let o3x = model.o3x[i].to_f64()
+        let o3y = model.o3y[i].to_f64()
+        for b in down.0..down.1 {
+            for a in across.0..across.1 {
+                let k = kx[a].to_f64() * ky[b].to_f64()
+                let q = b * n + a
+                add_to(mut seen, q, k)
+                let path = if ring > 2 {
+                    lx[a].to_f64() * ly[b].to_f64() / (2.0 * std.f64.PI * s.tap * s.tap)
+                } else if model.tables[3] is .Some(t32) {
+                    model.pull.look(t32, res.cell_x(a) + o3x, res.cell_y(b) + o3y, x, y)
+                } else {
+                    0.0
+                }
+                add_to(mut past, q, k * path)
+            }
+        }
+    }
+    if use_stats {
+        for blob in model.prior[stage].blobs {
+            let dx = blob.x - x
+            let dy = blob.y - y
+            let d = dx.hypot(dy)
+            if d > reach + 2.5 * WIDE { continue }
+            if d <= reach + WIDE { around += 1 }
+            spread_wide(mut nodes, mut kx, mut ky, m, g, dx, dy, blob.weight)
+            spread_fine(mut fine, mut kx, mut ky, g, dx, dy, blob.sigma, blob.weight)
+        }
+        if games == 0 {
+            // no recorded games: count what the statistics expect in reach
+            let expected: f64 = 0.0
+            for one in model.prior[stage].expected {
+                if (one.0.x - x).hypot(one.0.y - y) <= limit + 1.0 { expected += one.1 }
+            }
+            res.games = expected.round().to_i64()
+        }
+    }
+    if around == 0 { return }
+
+    let wide = Vec.filled<f32>(cells, 0.0)
+    let sum: f64 = 0.0
+    let every = EVERY.to_f64()
+    for j in 0..n {
+        for i in 0..n {
+            if (i.to_f64() - g.half).hypot(j.to_f64() - g.half) * cell > reach { continue }
+            let a = std.num.min(m - 2, i / EVERY)
+            let b = std.num.min(m - 2, j / EVERY)
+            let fa = i.to_f64() / every - a.to_f64()
+            let fb = j.to_f64() / every - b.to_f64()
+            let q = b * m + a
+            let value = (nodes[q].to_f64() * (1.0 - fa) + nodes[q + 1].to_f64() * fa) * (1.0 - fb)
+                + (nodes[q + m].to_f64() * (1.0 - fa) + nodes[q + m + 1].to_f64() * fa) * fb + 0.000000001
+            wide[j * n + i] = value.to_f32()
+            sum += value
+        }
+    }
+    let heat = Vec.filled<f32>(cells, 0.0)
+    let total: f64 = 0.0
+    for j in 0..n {
+        for i in 0..n {
+            let k = j * n + i
+            if wide[k] == 0.0 { continue }
+            let value = (fine[k].to_f64() + s.gaps * wide[k].to_f64() / (sum * cell * cell))
+                * (s.rules * model.pull.look(table, res.cell_x(i), res.cell_y(j), x, y) + past[k].to_f64())
+                / (s.rules + seen[k].to_f64())
+            heat[k] = value.to_f32()
+            total += value
+        }
+    }
+    if !(total > 0.0) { return }
+    for k in 0..cells { heat[k] = (heat[k].to_f64() / total).to_f32() }
+    res.weight = total * cell * cell * 10000.0
+    res.spots = best_spots(res, heat, s)
+    find_levels(mut res, heat)
+    let vx = x - model.pull.cx
+    let vy = y - model.pull.cy
+    for j in 0..n {
+        for i in 0..n {
+            if (i.to_f64() - g.half) * vx + (j.to_f64() - g.half) * vy > 0.0 { res.out += heat[j * n + i].to_f64() }
+        }
+    }
+    res.heat = heat
+}
+
+/// The best circle, then the best of what is left, twice.
+fn best_spots(p: Prediction, heat: Vec<f32>, s: StageTuning) -> Vec<NumberedSpot> {
+    let n = p.n
+    let spots: Vec<NumberedSpot> = []
+    let left = heat.clone()
+    let rc = s.spot / p.cell
+    let ri = rc.floor().to_u64()
+    // half the width of the circle, from its middle row outward
+    let half_width = Vec.with_capacity<u64>(ri + 1)
+    for j in 0..ri + 1 { half_width.push((rc * rc - j.to_f64() * j.to_f64()).sqrt().floor().to_u64()) }
+    let row = Vec.filled<f64>((n + 1) * n, 0.0)
+    for _ in 0..3u64 {
+        for j in 0..n {
+            row[j * (n + 1)] = 0.0
+            for i in 0..n { row[j * (n + 1) + i + 1] = row[j * (n + 1) + i] + left[j * n + i].to_f64() }
+        }
+        let best = NumberedSpot { i: 0, j: 0, x: 0.0, y: 0.0, p: 0.0 }
+        for j in 0..n {
+            for i in 0..n {
+                if heat[j * n + i] == 0.0 { continue }
+                let taken = false
+                for q in spots {
+                    if (q.i.to_f64() - i.to_f64()).hypot(q.j.to_f64() - j.to_f64()) * p.cell < s.apart { taken = true }
+                }
+                if taken { continue }
+                let v: f64 = 0.0
+                for jj in (if j > ri { j - ri } else { 0 })..std.num.min(n, j + ri + 1) {
+                    let reach = half_width[if jj > j { jj - j } else { j - jj }]
+                    let a = if i > reach { i - reach } else { 0 }
+                    let b = std.num.min(n - 1, i + reach)
+                    v += row[jj * (n + 1) + b + 1] - row[jj * (n + 1) + a]
+                }
+                if v > best.p { best = NumberedSpot { i, j, x: p.cell_x(i), y: p.cell_y(j), p: v } }
+            }
+        }
+        if !(best.p > 0.0) { break }
+        spots.push(best)
+        for jj in (if best.j > ri { best.j - ri } else { 0 })..std.num.min(n, best.j + ri + 1) {
+            let reach = half_width[if jj > best.j { jj - best.j } else { best.j - jj }]
+            for i in (if best.i > reach { best.i - reach } else { 0 })..std.num.min(n, best.i + reach + 1) { left[jj * n + i] = 0.0 }
+        }
+    }
+    spots
+}
+
+/// The smallest areas holding half and 80% of the odds.
+fn find_levels(mut res: Prediction, heat: Vec<f32>) {
+    let order: Vec<f32> = []
+    for v in heat {
+        if v > 0.0 { order.push(v) }
+    }
+    std.slice.sort_f32(mut order)
+    let run: f64 = 0.0
+    let k = order.len()
+    while k > 0 {
+        k -= 1
+        let v = order[k].to_f64()
+        run += v
+        if res.level50 == 0.0 && run >= 0.5 { res.level50 = v }
+        if run >= 0.8 {
+            res.level80 = v
+            return
+        }
+    }
+}
+
+/// The odds summed per named location, biggest first.
+pub fn histogram(map: MapInfo, p: Prediction) -> Vec<LocationShare> {
+    let out: Vec<LocationShare> = []
+    if !p.has_odds() { return out }
+    let share = Vec.filled<f64>(map.pois.len(), 0.0)
+    let total: f64 = 0.0
+    for j in 0..p.n {
+        for i in 0..p.n {
+            let v = p.heat[j * p.n + i].to_f64()
+            if v <= 0.0 { continue }
+            if assign_poi(map, p.cell_x(i), p.cell_y(j)) is .Some(poi) {
+                share[poi] += v
+                total += v
+            }
+        }
+    }
+    if !(total > 0.0) { return out }
+    for i in 0..share.len() {
+        if share[i] > 0.0 { out.push(LocationShare { poi: i, name: map.pois[i].name.clone(), share: share[i] / total }) }
+    }
+    out.sort_by { a, b => if a.share > b.share { .Less } else if b.share > a.share { .Greater } else { .Equal } }
+    out
+}
+
+@derive(Copy)
+struct Piece {
+    to: u64
+    from: Point
+}
+
+/// Which edges of a grid square the outline enters and leaves by, for each way its corners can be
+/// above or below the level. 9 marks "no such piece".
+const TURNS: [[u64; 4]; 16] = [
+    [9, 9, 9, 9], [3, 0, 9, 9], [0, 1, 9, 9], [3, 1, 9, 9], [1, 2, 9, 9], [3, 0, 1, 2], [0, 2, 9, 9], [3, 2, 9, 9],
+    [2, 3, 9, 9], [2, 0, 9, 9], [0, 1, 2, 3], [2, 1, 9, 9], [1, 3, 9, 9], [1, 0, 9, 9], [0, 3, 9, 9], [9, 9, 9, 9],
+]
+
+/// Outlines of the cells at or above a level, in meters. Each loop is closed. Marching squares:
+/// each grid square whose corners straddle the level gets one or two line pieces, and the pieces
+/// are chained into loops.
+pub fn contour(p: Prediction, level: f64) -> Vec<Vec<Point>> {
+    let loops: Vec<Vec<Point>> = []
+    if !p.has_odds() || !(level > 0.0) { return loops }
+    // the grid with one empty cell around it, so i and j below count from that border
+    let n = p.n + 2
+    let v = Vec.filled<f64>(n * n, 0.0)
+    for j in 0..p.n {
+        for i in 0..p.n { v[(j + 1) * n + i + 1] = p.heat[j * p.n + i].to_f64() }
+    }
+    let next: Map<u64, Piece> = Map.new()
+    // the pieces in the order they were found
+    let order: Vec<u64> = []
+    for j in 0..n - 1 {
+        for i in 0..n - 1 {
+            let a = v[j * n + i]
+            let b = v[j * n + i + 1]
+            let d = v[(j + 1) * n + i + 1]
+            let e = v[(j + 1) * n + i]
+            let code = (if a >= level { 1u64 } else { 0 }) + (if b >= level { 2 } else { 0 })
+                + (if d >= level { 4 } else { 0 }) + (if e >= level { 8 } else { 0 })
+            if code == 0 || code == 15 { continue }
+            // edges are numbered so that a piece's end is the next piece's start
+            let id: [u64; 4] = [2 * (j * n + i), 2 * (j * n + i + 1) + 1, 2 * ((j + 1) * n + i), 2 * (j * n + i) + 1]
+            let x = i.to_f64() - 1.0
+            let y = j.to_f64() - 1.0
+            let turns = TURNS[code]
+            for k in 0..2u64 {
+                let from = turns[k * 2]
+                if from == 9 { break }
+                let at = match from {
+                    0 => Point { x: x + (level - a) / (b - a), y },
+                    1 => Point { x: x + 1.0, y: y + (level - b) / (d - b) },
+                    2 => Point { x: x + (level - e) / (d - e), y: y + 1.0 },
+                    _ => Point { x, y: y + (level - a) / (e - a) },
+                }
+                if !next.contains(id[from]) { order.push(id[from]) }
+                next.insert(id[from], Piece { to: id[turns[k * 2 + 1]], from: at })
+            }
+        }
+    }
+    for start in order {
+        let line: Vec<Point> = []
+        let key = start
+        while next.lookup(key) is .Some(piece) {
+            let half = p.half.to_f64()
+            line.push(Point { x: p.x + (piece.from.x - half) * p.cell, y: p.y + (piece.from.y - half) * p.cell })
+            let _ = next.remove(key)
+            key = piece.to
+        }
+        if line.len() >= 6 { loops.push(line) }
+    }
+    loops
+}

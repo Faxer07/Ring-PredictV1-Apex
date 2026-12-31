@@ -1,0 +1,177 @@
+/// What the program knows about the maps: the records read from maps.json, zoneStats.json and
+/// recordedGames.json, and the rules those files have to follow.
+///
+/// Every length is in meters. Every position is measured from the top-left corner of the map
+/// picture, x to the right and y down.
+namespace rp
+
+@derive(Copy, Eq)
+pub struct Point {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+}
+
+/// A location without an outline counts as a disc this wide around its point.
+pub const BARE_RADIUS: f64 = 110.0
+
+/// A named location ("point of interest") on a map.
+@derive(Eq)
+pub struct Poi {
+    pub name: str
+    /// Where its name is written.
+    pub x: f64
+    pub y: f64
+    /// Optional: the ground that counts as this location.
+    pub outline: Vec<Point>
+}
+
+/// How often the predictor was right from one ring on one map, measured by predicting recorded
+/// games from the others.
+@derive(Copy, Eq)
+pub struct RingAccuracy {
+    pub ring: i64
+    /// Share of games where spot 1 was right, where any spot was, and where the ring's middle was.
+    pub top1: f64
+    pub top3: f64
+    pub ring_center: f64
+    pub games_tested: i64
+    /// Evidence below which a ring placement counts as rare.
+    pub rare_evidence: f64
+}
+
+@derive(Eq)
+pub struct MapInfo {
+    pub name: str
+    /// Picture file, and the map as the game draws it, for reading screenshots.
+    pub image: str
+    pub match_image: str
+    /// The same map as other seasons draw it.
+    pub other_match_images: Vec<str>
+    pub background: str
+    pub note: str
+    /// True when the file gave no sizes, so stand-in values are in use.
+    pub geometry_placeholder: bool
+    /// Width (and height) of the map picture.
+    pub size_meters: f64
+    /// Rings 1 to 5.
+    pub ring_radii: [f64; 5]
+    /// Other ring sizes seen in screenshots.
+    pub other_ring_radii: Vec<[f64; 5]>
+    /// The point the rings are pulled toward.
+    pub pull_center: Point
+    /// Reach at which the pull starts, and at which it is total.
+    pub pull_inner: f64
+    pub pull_outer: f64
+    /// Half-width of the allowed directions at full pull, in degrees.
+    pub pull_angle: f64
+    /// The zoomed-out view.
+    pub view_center: Point
+    pub view_span: f64
+    /// Where Ring 2 sits before the first tap.
+    pub example_ring: Point
+    pub accuracy: Vec<RingAccuracy>
+    pub pois: Vec<Poi>
+}
+
+/// One row of zoneStats.json: of `sample_size` recorded games on `map`, the share whose last ring
+/// closed on `poi`. `ring` is the ring the player predicts from.
+@derive(Eq)
+pub struct ZoneStat {
+    pub map: str
+    pub ring: i64
+    pub poi: str
+    /// Always a fraction here; the file may give a percentage.
+    pub probability: f64
+    pub sample_size: i64
+}
+
+/// One recorded game: where the last ring closed, and where Rings 3 and 4 were centered relative
+/// to that.
+@derive(Copy, Eq)
+pub struct RecordedGame {
+    pub end_x: f64
+    pub end_y: f64
+    pub ring3_dx: f64
+    pub ring3_dy: f64
+    pub ring4_dx: f64
+    pub ring4_dy: f64
+}
+
+@derive(Eq)
+pub struct GameSet {
+    pub map: str
+    pub games: Vec<RecordedGame>
+}
+
+@derive(Eq)
+pub struct DataSet {
+    pub maps: Vec<MapInfo>
+    pub stats: Vec<ZoneStat>
+    pub games: Vec<GameSet>
+}
+
+/// A data file that cannot be used. `text()` starts with the file name.
+@derive(Eq)
+pub struct DataError {
+    pub file: str
+    pub message: str
+}
+
+pub fn DataError.text(e: DataError) -> str {
+    if e.file.is_empty() { e.message.clone() } else { "${e.file}: ${e.message}" }
+}
+
+/// The specification's marker for "coordinates not known yet".
+pub fn Poi.is_placeholder(p: Poi) -> bool { p.x == 0.0 && p.y == 0.0 && p.outline.is_empty() }
+
+/// Of the outline, in square meters; 0 without one.
+pub fn Poi.area(p: Poi) -> f64 {
+    let n = p.outline.len()
+    let sum = 0.0
+    for i in 0..n {
+        let a = p.outline[i]
+        let b = p.outline[(i + 1) % n]
+        sum += (a.x * b.y - b.x * a.y) / 2.0
+    }
+    sum.abs()
+}
+
+/// The specification's marker for "not measured yet".
+pub fn ZoneStat.is_placeholder(s: ZoneStat) -> bool { s.sample_size == 0 }
+
+pub fn MapInfo.poi_index(m: MapInfo, name: str) -> Option<u64> {
+    for i in 0..m.pois.len() {
+        if m.pois[i].name == name { return .Some(i) }
+    }
+    .None
+}
+
+pub fn MapInfo.accuracy_for(m: MapInfo, ring: i64) -> Option<RingAccuracy> {
+    for a in m.accuracy {
+        if a.ring == ring { return .Some(a) }
+    }
+    .None
+}
+
+pub fn DataSet.map_index(d: DataSet, name: str) -> Option<u64> {
+    for i in 0..d.maps.len() {
+        if d.maps[i].name == name { return .Some(i) }
+    }
+    .None
+}
+
+/// Where the row for this map, ring and location is.
+pub fn DataSet.stat(d: DataSet, map: str, ring: i64, poi: str) -> Option<u64> {
+    for i in 0..d.stats.len() {
+        if d.stats[i].ring == ring && d.stats[i].poi == poi && d.stats[i].map == map { return .Some(i) }
+    }
+    .None
+}
+
+/// Where this map's recorded games are.
+pub fn DataSet.games_for(d: DataSet, map: str) -> Option<u64> {
+    for i in 0..d.games.len() {
+        if d.games[i].map == map { return .Some(i) }
+    }
+    .None
+}

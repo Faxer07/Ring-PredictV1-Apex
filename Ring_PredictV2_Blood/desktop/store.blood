@@ -1,0 +1,131 @@
+//! The folder with the data files: maps.json, zoneStats.json, recordedGames.json and README.md, which says how to edit them.
+//! Missing files are written from the built-in ones; a change made in an editor is noticed by looking now and then.
+namespace rp.desk
+
+pub const DATA_FILES: [str; 3] = ["maps.json", "zoneStats.json", "recordedGames.json"]
+priv const NOTE_FILE: str = "README.md"
+
+pub struct Store {
+    folder: str,
+    built_in: str,                          // the folder that holds the built-in files
+    error: str = "",                        // why the last thing asked did not work
+    priv marks: [i64; 6] = [0; 6],          // time and size of each file when it was last read
+    priv seen: [i64; 6] = [0; 6],           // and when they were last looked at
+}
+priv struct Draft { name: str, text: str }
+
+pub fn join(folder: str, name: str) -> str { std.path.join_in(std.path.host_flavor(), folder, name) }
+priv fn text_in(path: str) -> Option<str> needs { std.sys.Fs } { try { .Some(std.sys.Fs.read_text_os(std.path.OsPath.from_str(path))?) } catch { _ => .None } }
+priv fn put_text(path: str, text: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.write_atomic(path, text)?; true } catch { _ => false } }
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.exists(path)? } catch { _ => false } }
+/// With every folder above it that is missing. Says whether it is there afterwards.
+pub fn make_folder(path: str) -> bool needs { std.sys.Fs } {
+    if path == "" || is_there(path) { return path != "" }
+    let above = folder_of(path)
+    if above != "" && above != path && !make_folder(above) { return false }
+    try { std.sys.Fs.create_dir(path)? } catch { _ => {} }
+    is_there(path)
+}
+
+/// The first folder a file can really be written to. Tried, not asked: C:\Program Files says yes and then refuses.
+pub fn first_writable(folders: Vec<str>) -> str needs { std.sys.Fs } {
+    for f in folders {
+        if !make_folder(f) { continue }
+        let probe = join(f, "write-test.tmp")
+        if put_text(probe, "test") { try { std.sys.Fs.remove(probe)? } catch { _ => {} }; return f.clone() }
+    }
+    if folders.is_empty() { "" } else { folders[folders.len() - 1].clone() }
+}
+
+pub fn Store.new(folder: str, built_in: str) -> Store { Store { folder: folder.clone(), built_in: built_in.clone() } }
+priv fn Store.standard(s: Store, name: str) -> str needs { std.sys.Fs } { text_in(join(s.built_in, name)) ?? "" }
+priv fn Store.stamp(s: Store) -> [i64; 6] needs { std.sys.Fs } {
+    let out: [i64; 6] = [0; 6]
+    for i in 0..3 {
+        try { let st = std.sys.Fs.stat(join(s.folder, DATA_FILES[i]))?; out[i * 2] = st.modified.ns; out[i * 2 + 1] = st.len.to_i64() } catch { _ => {} }
+    }
+    out
+}
+
+/// The data in the folder; none, with the reason in `error`, when a file is not right.
+pub fn Store.load(mut s: Store) -> Option<rp.DataSet> needs { std.sys.Fs } {
+    let _ = make_folder(s.folder)
+    let note = join(s.folder, NOTE_FILE)
+    if !is_there(note) { let _ = put_text(note, s.standard(NOTE_FILE)) }              // one the player changed is left alone
+    let texts = ["", "", ""]
+    let problem = ""
+    for i in 0..3 {
+        let path = join(s.folder, DATA_FILES[i])
+        if !is_there(path) { let _ = put_text(path, s.standard(DATA_FILES[i])) }
+        if text_in(path) is .Some(t) { texts[i] = t } else if i < 2 { problem = "${DATA_FILES[i]}: the file could not be read from ${s.folder}" }
+    }
+    s.marks = s.stamp()
+    s.seen = s.marks
+    if problem == "" {
+        try { let d = rp.parse_data(texts[0], texts[1], texts[2])?; s.error = ""; return .Some(d) } catch { e => problem = e.text() }
+    }
+    s.error = problem
+    .None
+}
+pub fn Store.built_in_data(s: Store) -> rp.DataSet needs { std.sys.Fs } fails { rp.DataError } {
+    rp.parse_data(s.standard(DATA_FILES[0]), s.standard(DATA_FILES[1]), s.standard(DATA_FILES[2]))?
+}
+
+/// Looks whether a file has changed since it was read, and has then stayed as it is for one more look: editors save in
+/// several steps.
+pub fn Store.changed(mut s: Store) -> bool needs { std.sys.Fs } {
+    let now = s.stamp()
+    let settled = now == s.seen
+    s.seen = now
+    settled && now != s.marks
+}
+
+/// Several files, or none: should one not go in, those before it are put back. Gives the name of the one that failed.
+priv fn write_together(folder: str, files: Vec<Draft>) -> str needs { std.sys.Fs } {
+    let before: Vec<Option<str>> = []
+    for i in 0..files.len() {
+        let path = join(folder, files[i].name)
+        before.push(text_in(path))
+        if put_text(path, files[i].text) { continue }
+        for k in 0..i {
+            let place = join(folder, files[k].name)
+            if before[k] is .Some(old) { let _ = put_text(place, old) } else { try { std.sys.Fs.remove(place)? } catch { _ => {} } }
+        }
+        return files[i].name.clone()
+    }
+    ""
+}
+priv fn Store.put(mut s: Store, folder: str, files: Vec<Draft>) -> bool needs { std.sys.Fs } {
+    let failed = write_together(folder, files)
+    if failed != "" { s.error = "$failed could not be written to $folder" }
+    failed == ""
+}
+
+/// Takes over files the player picked. Says whether it did; `load` afterwards.
+pub fn Store.import_files(mut s: Store, paths: Vec<str>) -> bool needs { std.sys.Fs } {
+    let picked: Vec<rp.DataFile> = []
+    for p in paths {
+        let name = std.path.file_name_in(std.path.host_flavor(), p) catch { _ => p.clone() }
+        let .Some(text) = text_in(p) else { s.error = "$name: the file could not be read"; return false }
+        picked.push(rp.DataFile { name, text })
+    }
+    let used: Vec<str> = ["", "", ""]
+    for i in 0..3 { used[i] = text_in(join(s.folder, DATA_FILES[i])) ?? s.standard(DATA_FILES[i]) }
+    let chosen: Vec<Draft> = []
+    try {
+        let fresh = rp.import_data(picked, used)?
+        for i in 0..3 { if fresh.is_new[i] { chosen.push(Draft { name: DATA_FILES[i].clone(), text: fresh.texts[i].clone() }) } }
+    } catch { e => { s.error = e.text(); return false } }
+    s.put(s.folder.clone(), chosen)
+}
+pub fn Store.export_to(mut s: Store, folder: str) -> bool needs { std.sys.Fs } {
+    if !make_folder(folder) { s.error = "The folder $folder could not be created"; return false }
+    let files: Vec<Draft> = []
+    for name in DATA_FILES { files.push(Draft { name: name.clone(), text: text_in(join(s.folder, name)) ?? s.standard(name) }) }
+    s.put(folder, files)
+}
+pub fn Store.reset(mut s: Store) -> bool needs { std.sys.Fs } {
+    let files: Vec<Draft> = []
+    for name in DATA_FILES { files.push(Draft { name: name.clone(), text: s.standard(name) }) }
+    s.put(s.folder.clone(), files)
+}

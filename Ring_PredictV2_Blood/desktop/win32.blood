@@ -1,0 +1,169 @@
+//! The few parts of Windows that Ring_PredictV2 uses: windows and their messages, hotkeys, a copy of the screen, and files
+//! the user picks. The program draws its pages itself. Every handle is a plain number.
+//!
+//! Nothing here reads another program's memory, puts anything into another program or sends it input.
+namespace rp.win
+
+@repr(C) @derive(Copy) pub struct Pt { x: i32 = 0, y: i32 = 0 }
+@repr(C) @derive(Copy, Eq) pub struct Rect { l: i32 = 0, t: i32 = 0, r: i32 = 0, b: i32 = 0 }
+@repr(C) @derive(Copy) pub struct Msg { hwnd: u64 = 0, message: u32 = 0, pad: u32 = 0, w: u64 = 0, l: i64 = 0, time: u32 = 0, x: i32 = 0, y: i32 = 0, private: u32 = 0 }
+@repr(C) @derive(Copy) pub struct WndClass { size: u32, style: u32, proc: u64, extra: i32, wextra: i32, instance: u64, icon: u64, cursor: u64, brush: u64, menu: u64, name: u64, small: u64 }
+@repr(C) @derive(Copy) pub struct Paint { dc: u64 = 0, erase: i32 = 0, rect: Rect = Rect {}, a: i32 = 0, b: i32 = 0, c: [u32; 9] = [0; 9] }
+@repr(C) @derive(Copy) pub struct BitmapInfo { size: u32 = 40, w: i32, h: i32, planes: u16 = 1, bits: u16 = 32, compression: u32 = 0, bytes: u32 = 0, xppm: i32 = 0, yppm: i32 = 0, used: u32 = 0, important: u32 = 0, colors: u32 = 0 }
+@repr(C) @derive(Copy) pub struct BitmapHead { kind: i32 = 0, w: i32 = 0, h: i32 = 0, row: i32 = 0, planes: u16 = 0, bits: u16 = 0, pad: u32 = 0, at: u64 = 0 }
+@repr(C) @derive(Copy) pub struct Blend { op: u8 = 0, flags: u8 = 0, alpha: u8 = 255, format: u8 = 1 }
+@repr(C) @derive(Copy) pub struct Whole { n: i32 }
+@repr(C) @derive(Copy) pub struct Size { w: i32, h: i32 }
+@repr(C) @derive(Copy) pub struct MonitorInfo { size: u32 = 40, all: Rect = Rect {}, work: Rect = Rect {}, flags: u32 = 0 }
+@repr(C) @derive(Copy) pub struct TrackLeave { size: u32 = 24, flags: u32 = 2, hwnd: u64, hover: u32 = 0, pad: u32 = 0 }
+@repr(C) @derive(Copy) pub struct OpenFile {
+    size: u32 = 152, pad0: u32 = 0, owner: u64 = 0, instance: u64 = 0, filter: u64 = 0, custom: u64 = 0, custom_max: u32 = 0, filter_index: u32 = 1,
+    file: u64 = 0, file_max: u32 = 0, pad1: u32 = 0, title: u64 = 0, title_max: u32 = 0, pad2: u32 = 0, folder: u64 = 0, caption: u64 = 0, flags: u32 = 0,
+    offset: u16 = 0, extension: u16 = 0, default_ext: u64 = 0, data: u64 = 0, hook: u64 = 0, template: u64 = 0, reserved: u64 = 0, reserved2: u32 = 0, flags_ex: u32 = 0,
+}
+@repr(C) @derive(Copy) pub struct Browse { owner: u64 = 0, root: u64 = 0, name: u64 = 0, title: u64 = 0, flags: u32 = 0x51, pad: u32 = 0, callback: u64 = 0, data: u64 = 0, image: i32 = 0, pad2: i32 = 0 }
+
+pub extern service Win {
+    // memory whose place is known, for the structures that hold places
+    fn alloc(flags: u32, bytes: u64) -> u64 = "GlobalAlloc"
+    fn free(at: u64) -> u64 = "GlobalFree"
+    fn lock(memory: u64) -> u64 = "GlobalLock"
+    fn unlock(memory: u64) -> i32 = "GlobalUnlock"
+    fn put16(to: u64, @ptr from: [u16], bytes: u64) = "RtlMoveMemory"
+    fn get16(@ptr mut to: [u16], from: u64, bytes: u64) = "memcpy"
+    fn get8(@ptr mut to: [u8], from: u64, bytes: u64) = "memmove"
+
+    fn module(name: u64) -> u64 = "GetModuleHandleW"
+    fn module_named(@ptr name: [u16]) -> u64 = "LoadLibraryW"
+    fn proc(module: u64, name: std.ffi.CStr) -> u64 = "GetProcAddress"
+    fn last_error() -> u32 = "GetLastError"
+    fn ticks() -> u64 = "GetTickCount64"
+    fn sleep(ms: u32) = "Sleep"
+    fn mutex(security: u64, own: i32, @ptr name: [u16]) -> u64 = "CreateMutexW"
+    fn exe_path(module: u64, @ptr mut out: [u16], n: u32) -> u32 = "GetModuleFileNameW"
+
+    fn register(c: WndClass) -> u16 = "RegisterClassExW"
+    fn create(ex: u32, @ptr class: [u16], @ptr title: [u16], style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64, menu: u64, instance: u64, param: u64) -> u64 = "CreateWindowExW"
+    fn destroy(hwnd: u64) -> i32 = "DestroyWindow"
+    fn exists(hwnd: u64) -> i32 = "IsWindow"
+    fn visible(hwnd: u64) -> i32 = "IsWindowVisible"
+    fn iconic(hwnd: u64) -> i32 = "IsIconic"
+    fn show(hwnd: u64, how: i32) -> i32 = "ShowWindow"
+    fn place(hwnd: u64, after: i64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos"
+    fn window_rect(hwnd: u64, mut r: Rect) -> i32 = "GetWindowRect"
+    fn client_rect(hwnd: u64, mut r: Rect) -> i32 = "GetClientRect"
+    fn above(hwnd: u64, how: u32) -> u64 = "GetWindow"
+    fn active() -> u64 = "GetForegroundWindow"
+    fn long(hwnd: u64, index: i32) -> i64 = "GetWindowLongPtrW"
+    fn set_long(hwnd: u64, index: i32, value: i64) -> i64 = "SetWindowLongPtrW"
+    fn dirty(hwnd: u64, rect: u64, erase: i32) -> i32 = "InvalidateRect"
+    fn get_message(mut m: Msg, hwnd: u64, from: u32, to: u32) -> i32 = "GetMessageW"
+    fn peek_message(mut m: Msg, hwnd: u64, from: u32, to: u32, how: u32) -> i32 = "PeekMessageW"
+    fn otherwise(hwnd: u64, message: u32, w: u64, l: i64) -> i64 = "DefWindowProcW"
+    fn dispatch(m: Msg) -> i64 = "DispatchMessageW"
+    fn timer(hwnd: u64, id: u64, ms: u32, proc: u64) -> u64 = "SetTimer"
+    fn begin_paint(hwnd: u64, mut p: Paint) -> u64 = "BeginPaint"
+    fn end_paint(hwnd: u64, p: Paint) -> i32 = "EndPaint"
+    fn capture_mouse(hwnd: u64) -> u64 = "SetCapture"
+    fn release_mouse() -> i32 = "ReleaseCapture"
+    fn track(mut t: TrackLeave) -> i32 = "TrackMouseEvent"
+    fn cursor(instance: u64, id: u64) -> u64 = "LoadCursorW"
+    fn icon(instance: u64, @ptr file: [u16], kind: u32, w: i32, h: i32, flags: u32) -> u64 = "LoadImageW"
+    fn send(hwnd: u64, message: u32, w: u64, l: i64) -> i64 = "SendMessageW"
+    fn set_cursor(cursor: u64) -> u64 = "SetCursor"
+    fn class_long(hwnd: u64, index: i32, value: i64) -> u64 = "SetClassLongPtrW"
+    fn cursor_place(mut p: Pt) -> i32 = "GetCursorPos"
+    fn to_client(hwnd: u64, mut p: Pt) -> i32 = "ScreenToClient"
+    fn key(vk: i32) -> i16 = "GetKeyState"
+    fn box(hwnd: u64, @ptr text: [u16], @ptr title: [u16], flags: u32) -> i32 = "MessageBoxW"
+    fn hotkey(hwnd: u64, id: i32, modifiers: u32, vk: u32) -> i32 = "RegisterHotKey"
+    fn drop_hotkey(hwnd: u64, id: i32) -> i32 = "UnregisterHotKey"
+    fn dpi(hwnd: u64) -> u32 = "GetDpiForWindow"
+    fn dpi_aware(context: i64) -> i32 = "SetProcessDpiAwarenessContext"
+    fn layered(hwnd: u64, dc: u64, at: Pt, size: Size, from: u64, source: Pt, key: u32, blend: Blend, flags: u32) -> i32 = "UpdateLayeredWindow"
+    fn monitor_of(r: Rect, flags: u32) -> u64 = "MonitorFromRect"
+    fn monitor_info(monitor: u64, mut i: MonitorInfo) -> i32 = "GetMonitorInfoW"
+    fn metric(index: i32) -> i32 = "GetSystemMetrics"
+    fn cloaked(hwnd: u64, what: u32, mut value: u32, size: u32) -> i32 = "DwmGetWindowAttribute"
+    fn drawn_rect(hwnd: u64, what: u32, mut r: Rect, size: u32) -> i32 = "DwmGetWindowAttribute"
+    fn dress(hwnd: u64, what: u32, value: Whole, size: u32) -> i32 = "DwmSetWindowAttribute"
+    fn flush() -> i32 = "DwmFlush"
+    fn each_monitor(dc: u64, clip: u64, call: u64, with: u64) -> i32 = "EnumDisplayMonitors"
+    fn display_sizes(flags: u32, mut paths: u32, mut modes: u32) -> i32 = "GetDisplayConfigBufferSizes"
+    fn displays(flags: u32, mut paths: u32, path: u64, mut modes: u32, mode: u64, topology: u64) -> i32 = "QueryDisplayConfig"
+    fn about_display(ask: u64) -> i32 = "DisplayConfigGetDeviceInfo"
+    fn menu() -> u64 = "CreatePopupMenu"
+    fn menu_item(menu: u64, flags: u32, id: u64, @ptr text: [u16]) -> i32 = "AppendMenuW"
+    fn show_menu(menu: u64, flags: u32, x: i32, y: i32, reserved: i32, hwnd: u64, rect: u64) -> i32 = "TrackPopupMenu"
+    fn drop_menu(menu: u64) -> i32 = "DestroyMenu"
+    fn to_front(hwnd: u64) -> i32 = "SetForegroundWindow"
+    @c_symbol("rp_window_proc") fn window_proc() -> std.ffi.CFn<u64>
+    @c_symbol("rp_monitor_proc") fn monitor_proc() -> std.ffi.CFn<u64>
+    fn open_clipboard(hwnd: u64) -> i32 = "OpenClipboard"
+    fn close_clipboard() -> i32 = "CloseClipboard"
+    fn clipboard(format: u32) -> u64 = "GetClipboardData"
+    fn take_files(hwnd: u64, on: i32) = "DragAcceptFiles"
+    fn dropped(drop: u64, index: u32, @ptr mut out: [u16], n: u32) -> u32 = "DragQueryFileW"
+    fn end_drop(drop: u64) = "DragFinish"
+    fn open(hwnd: u64, @ptr verb: [u16], @ptr what: [u16], arguments: u64, folder: u64, show: i32) -> u64 = "ShellExecuteW"
+    fn pick_open(mut o: OpenFile) -> i32 = "GetOpenFileNameW"
+    fn pick_save(mut o: OpenFile) -> i32 = "GetSaveFileNameW"
+    fn pick_folder(b: Browse) -> u64 = "SHBrowseForFolderW"
+    fn folder_path(list: u64, @ptr mut out: [u16]) -> i32 = "SHGetPathFromIDListW"
+    fn task_free(at: u64) = "CoTaskMemFree"
+    fn com(reserved: u64, how: u32) -> i32 = "CoInitializeEx"
+
+    fn screen_dc(hwnd: u64) -> u64 = "GetDC"
+    fn end_dc(hwnd: u64, dc: u64) -> i32 = "ReleaseDC"
+    fn memory_dc(dc: u64) -> u64 = "CreateCompatibleDC"
+    fn delete_dc(dc: u64) -> i32 = "DeleteDC"
+    fn bitmap(dc: u64, w: i32, h: i32) -> u64 = "CreateCompatibleBitmap"
+    fn dib(dc: u64, info: BitmapInfo, usage: u32, mut bits: u64, section: u64, offset: u32) -> u64 = "CreateDIBSection"
+    fn write_bitmap(dc: u64, bitmap: u64, start: u32, lines: u32, @ptr pixels: [u8], info: BitmapInfo, usage: u32) -> i32 = "SetDIBits"
+    fn read_bitmap(dc: u64, bitmap: u64, start: u32, lines: u32, @ptr mut pixels: [u8], mut info: BitmapInfo, usage: u32) -> i32 = "GetDIBits"
+    fn about_bitmap(bitmap: u64, size: i32, mut about: BitmapHead) -> i32 = "GetObjectW"
+    fn fill(dc: u64, r: Rect, brush: u64) -> i32 = "FillRect"
+    fn select(dc: u64, what: u64) -> u64 = "SelectObject"
+    fn delete(what: u64) -> i32 = "DeleteObject"
+    fn copy(to: u64, x: i32, y: i32, w: i32, h: i32, from: u64, sx: i32, sy: i32, how: u32) -> i32 = "BitBlt"
+    fn stock(index: i32) -> u64 = "GetStockObject"
+}
+
+/// Text as Windows takes it: UTF-16 with a zero at the end.
+pub fn wide(s: str) -> Vec<u16> {
+    let out: Vec<u16> = Vec.with_capacity(s.len() + 1)
+    for c in s.chars() {
+        let v: u32 = c
+        if v < 0x10000 { out.push(v.to_u16()) } else {
+            let rest = v - 0x10000
+            out.push((0xD800 + (rest >> 10)).to_u16())
+            out.push((0xDC00 + (rest & 0x3FF)).to_u16())
+        }
+    }
+    out.push(0)
+    out
+}
+
+/// And back, up to the first zero.
+pub fn narrow(units: [u16]) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < units.len && units[i] != 0 {
+        let v = units[i].to_u32()
+        i += 1
+        if v >= 0xD800 && v < 0xDC00 && i < units.len && units[i] >= 0xDC00 && units[i] < 0xE000 {
+            v = 0x10000 + ((v - 0xD800) << 10) + (units[i].to_u32() - 0xDC00)
+            i += 1
+        }
+        std.text.push_scalar(mut out, if v >= 0xD800 && v < 0xE000 { 0xFFFD } else { v })
+    }
+    out
+}
+
+/// Text at a place that stays, for a structure that points to it. `Win.free` ends it.
+pub fn keep_wide(s: str) -> u64 needs { Win } {
+    let units = wide(s)
+    let at = Win.alloc(0x40, units.len() * 2)
+    Win.put16(at, units, units.len() * 2)
+    at
+}

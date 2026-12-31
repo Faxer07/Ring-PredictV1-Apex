@@ -1,0 +1,362 @@
+//! The second way to a picture of a screen: the frames Windows hands out as the graphics card puts them together. A plain copy
+//! can come out black for a game that draws straight to the screen; these do not. Everything here may fail, and then the
+//! plain copy is all there is.
+namespace rp.win
+
+/// Calls through an object's table, which has a place in memory for each. More arguments than a call takes do no harm.
+pub extern service Graphics {
+    @indirect fn call(fp: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32
+}
+
+pub struct Frame { place: Rect, pixels: Vec<u8> }              // blue, green, red and one more
+struct Monitor {
+    device: u64 = 0,
+    context: u64 = 0,
+    output: u64 = 0,
+    duplication: u64 = 0,
+    place: Rect = Rect {},
+    quarters: u64 = 0,                                          // turned on its side
+    name: Vec<u16> = [],
+    drawn: bool = false,                                        // the picture is of a frame that something was drawn in
+    again: bool = false,
+    pixels: Vec<u8> = [],
+}
+pub struct Duplication { ready: bool = false, desk: u64 = 0, monitors: Vec<Monitor> = [] }
+
+const NO_NEWS: i32 = -2005270489            // DXGI_ERROR_WAIT_TIMEOUT
+const LOST: i32 = -2005270490               // DXGI_ERROR_ACCESS_LOST
+const MOMENT: i64 = 100
+
+fn at32(at: u64) -> u32 needs { Win } { let v: [u16; 2] = [0; 2]; Win.get16(mut v, at, 4); v[0].to_u32() | (v[1].to_u32() << 16) }
+fn at64(at: u64) -> u64 needs { Win } { at32(at).to_u64() | (at32(at + 4).to_u64() << 32) }
+fn put32(at: u64, v: u32) needs { Win } { let h: [u16; 2] = [(v & 0xFFFF).to_u16(), (v >> 16).to_u16()]; Win.put16(at, h, 4) }
+fn put64(at: u64, v: u64) needs { Win } { put32(at, (v & 0xFFFFFFFF).to_u32()); put32(at + 4, (v >> 32).to_u32()) }
+fn whole32(v: u32) -> i32 { let w = v.to_i64(); (if w > 0x7FFFFFFF { w - 0x100000000 } else { w }).to_i32() }
+
+/// The nth call of an object.
+fn on(object: u64, nth: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> i32 needs { Win, Graphics } {
+    if object == 0 { return -1 }
+    Graphics.call(at64(at64(object) + nth * 8), object, b, c, d, e, f, 0, 0, 0, 0)
+}
+fn let_go(mut object: u64) needs { Win, Graphics } { if object != 0 { let _ = on(object, 2, 0, 0, 0, 0, 0) }; object = 0 }
+/// The same object by another of its names, or 0.
+fn as_other(object: u64, name: [u16; 8], desk: u64) -> u64 needs { Win, Graphics } {
+    Win.put16(desk, name, 16)
+    put64(desk + 16, 0)
+    if on(object, 0, desk, desk + 16, 0, 0, 0) < 0 { 0 } else { at64(desk + 16) }
+}
+const FACTORY1: [u16; 8] = [0xAE78, 0x770A, 0xF26F, 0x4DBA, 0x29A8, 0x3C25, 0xD183, 0x87B3]
+const OUTPUT1: [u16; 8] = [0xDEA8, 0x00CD, 0x939B, 0x4B83, 0x40A3, 0x85A6, 0x6622, 0xCC66]
+const OUTPUT5: [u16; 8] = [0x7424, 0x80A0, 0xAB52, 0x42EB, 0x3C83, 0x420C, 0x28FD, 0x982D]
+const TEXTURE: [u16; 8] = [0xAAF2, 0x6F15, 0xD208, 0x4E89, 0xB49A, 0x9548, 0xD335, 0x9C4F]
+
+pub fn Duplication.new() -> Duplication { Duplication {} }
+
+fn Duplication.find(mut u: Duplication) needs { Win, Graphics } {
+    u.ready = true
+    u.desk = Win.alloc(0x40, 4096)                              // room for what is asked and answered
+    let desk = u.desk
+    let dxgi = Win.module_named(wide("dxgi.dll"))
+    let d3d = Win.module_named(wide("d3d11.dll"))
+    if dxgi == 0 || d3d == 0 { return }
+    let make_factory = Win.proc(dxgi, c"CreateDXGIFactory1")
+    let make_device = Win.proc(d3d, c"D3D11CreateDevice")
+    if make_factory == 0 || make_device == 0 { return }
+    Win.put16(desk, FACTORY1, 16)
+    put64(desk + 16, 0)
+    if Graphics.call(make_factory, desk, desk + 16, 0, 0, 0, 0, 0, 0, 0, 0) < 0 { return }
+    let factory = at64(desk + 16)
+    for i in 0..16u64 {
+        put64(desk + 16, 0)
+        if on(factory, 12, i, desk + 16, 0, 0, 0) < 0 { break }
+        let card = at64(desk + 16)
+        let device: u64 = 0                                     // made for a card that has a monitor
+        let context: u64 = 0
+        for j in 0..16u64 {
+            put64(desk + 16, 0)
+            if on(card, 7, j, desk + 16, 0, 0, 0) < 0 { break }
+            let output = at64(desk + 16)
+            let about = desk + 64
+            if on(output, 7, about, 0, 0, 0, 0) >= 0 && at32(about + 80) != 0 {
+                if device == 0 {
+                    put64(desk + 16, 0)
+                    put64(desk + 24, 0)
+                    if Graphics.call(make_device, card, 0, 0, 0, 0, 0, 7, desk + 16, 0, desk + 24) >= 0 { device = at64(desk + 16); context = at64(desk + 24) }
+                }
+                let name = Vec.filled<u16>(32, 0)
+                Win.get16(mut name, about, 64)
+                let place = Rect { l: whole32(at32(about + 64)), t: whole32(at32(about + 68)), r: whole32(at32(about + 72)), b: whole32(at32(about + 76)) }
+                let turn = at32(about + 84)
+                let newer = as_other(output, OUTPUT1, desk)
+                if device != 0 && newer != 0 {
+                    let _ = on(device, 1, 0, 0, 0, 0, 0)            // one more holds it
+                    let _ = on(context, 1, 0, 0, 0, 0, 0)
+                    u.monitors.push(Monitor { device, context, output: newer, place, quarters: if turn >= 2 { (turn - 1).to_u64() } else { 0 }, name })
+                }
+            }
+            let_go(mut output)
+        }
+        let_go(mut device)
+        let_go(mut context)
+        let_go(mut card)
+    }
+    let_go(mut factory)
+}
+
+fn Monitor.open(mut m: Monitor, desk: u64) -> bool needs { Win, Graphics } {
+    if m.duplication != 0 { return true }
+    let newer = as_other(m.output, OUTPUT5, desk)                   // hands over the frames of an HDR monitor as they are
+    if newer != 0 {
+        put32(desk, 10)
+        put32(desk + 4, 87)
+        put64(desk + 16, 0)
+        let done = on(newer, 26, m.device, 0, 2, desk, desk + 16)
+        let_go(mut newer)
+        if done >= 0 { m.duplication = at64(desk + 16); if m.duplication != 0 { return true } }
+    }
+    put64(desk + 16, 0)
+    if on(m.output, 22, m.device, desk + 16, 0, 0, 0) >= 0 { m.duplication = at64(desk + 16) }
+    m.duplication != 0
+}
+/// Asks for the next frame. True when there is nothing more to wait for.
+fn Monitor.next(mut m: Monitor, desk: u64, milliseconds: u64) -> bool needs { Win, Graphics } {
+    let info = desk + 64
+    put64(desk + 16, 0)
+    let done = on(m.duplication, 8, milliseconds, info, desk + 16, 0, 0)
+    if done == NO_NEWS { return false }
+    if done < 0 {
+        let again = done == LOST && !m.again                    // the game has just changed how it fills the screen
+        m.again = true
+        m.drawn = false
+        m.pixels = []
+        let_go(mut m.duplication)
+        return !(again && m.open(desk))
+    }
+    let resource = at64(desk + 16)
+    let fresh = at64(info) != 0                                 // 0: only the mouse has moved, or nothing has been shown yet
+    if fresh || m.pixels.is_empty() {
+        let texture = as_other(resource, TEXTURE, desk)
+        if texture != 0 { m.pixels = m.download(desk, texture); let_go(mut texture) }
+    }
+    let_go(mut resource)
+    // Given back at once: while a frame is held, Windows only notes down what changes and does not draw it into the next
+    let _ = on(m.duplication, 14, 0, 0, 0, 0, 0)
+    if fresh && !m.pixels.is_empty() { m.drawn = true }
+    fresh && !m.pixels.is_empty()
+}
+/// What a texture of the graphics card shows.
+fn Monitor.download(m: Monitor, desk: u64, texture: u64) -> Vec<u8> needs { Win, Graphics } {
+    let about = desk + 256
+    let _ = on(texture, 10, about, 0, 0, 0, 0)
+    let w = at32(about).to_u64()
+    let h = at32(about + 4).to_u64()
+    let format = at32(about + 16)
+    let wide_pixels = format == 10
+    if w == 0 || h == 0 || w * h > 100_000_000 || !(wide_pixels || format == 24 || format == 28 || format == 29 || format == 87 || format == 88 || format == 91) { return [] }
+    put32(about + 8, 1)                                         // one picture, which this program may read
+    put32(about + 12, 1)
+    put32(about + 20, 1)
+    put32(about + 24, 0)
+    put32(about + 28, 3)
+    put32(about + 32, 0)
+    put32(about + 36, 0x20000)
+    put32(about + 40, 0)
+    put64(desk + 16, 0)
+    if on(m.device, 5, about, 0, desk + 16, 0, 0) < 0 { return [] }
+    let copy = at64(desk + 16)
+    let _ = on(m.context, 47, copy, texture, 0, 0, 0)
+    let mapped = desk + 320
+    let out: Vec<u8> = []
+    if on(m.context, 14, copy, 0, 1, 0, mapped) >= 0 {
+        let from = at64(mapped)
+        let row = at32(mapped + 8).to_u64()
+        if wide_pixels {
+            let all = Vec.filled<u16>(w * h * 4, 0)
+            for y in 0..h { Win.get16(mut all[y * w * 4..(y + 1) * w * 4], from + y * row, w * 8) }
+            out = from_light(all, w, h, ordinary_white(m.name))
+        } else {
+            out = Vec.filled<u8>(w * h * 4, 0)
+            for y in 0..h { Win.get8(mut out[y * w * 4..(y + 1) * w * 4], from + y * row, w * 4) }
+            if format == 28 || format == 29 {                   // red first
+                let i: u64 = 0
+                while i + 4 <= out.len() { let r = out[i]; out[i] = out[i + 2]; out[i + 2] = r; i += 4 }
+            }
+            if format == 24 {                                   // ten bits for each color
+                let i: u64 = 0
+                while i + 4 <= out.len() {
+                    let v = out[i].to_u32() | (out[i + 1].to_u32() << 8) | (out[i + 2].to_u32() << 16) | (out[i + 3].to_u32() << 24)
+                    out[i] = ((v >> 22) & 255).to_u8()
+                    out[i + 1] = ((v >> 12) & 255).to_u8()
+                    out[i + 2] = ((v >> 2) & 255).to_u8()
+                    i += 4
+                }
+            }
+        }
+        let _ = on(m.context, 15, copy, 0, 0, 0, 0)
+    }
+    let_go(mut copy)
+    turned(out, w, h, m.quarters)
+}
+
+/// The newest frame of every monitor that gives one.
+pub fn Duplication.frames(mut u: Duplication, patience: i64) -> Vec<Frame> needs { Win, Graphics } {
+    if !u.ready { u.find() }
+    let began = Win.ticks().to_i64()
+    let waiting: Vec<u64> = []
+    for i in 0..u.monitors.len() { u.monitors[i].again = false; if u.monitors[i].open(u.desk) { waiting.push(i) } }
+    let all = waiting.len()
+    let until = patience
+    while !waiting.is_empty() {
+        let turn: u64 = if waiting.len() > 1 { 8 } else { 16 }
+        let still: Vec<u64> = []
+        for i in waiting {
+            if u.monitors[i].next(u.desk, turn) { continue }
+            // From a monitor that has given a picture before, no frame for a moment means that it still shows the same
+            let most = if u.monitors[i].drawn { std.num.min(until, MOMENT) } else { until }
+            if Win.ticks().to_i64() - began < most { still.push(i) }
+        }
+        waiting = move still
+        // One monitor shows the game. On the others nothing may be moving, and they must not hold up the answer.
+        if waiting.len() < all { until = std.num.min(until, Win.ticks().to_i64() - began + MOMENT) }
+    }
+    let out: Vec<Frame> = []
+    for m in u.monitors { if !m.pixels.is_empty() { out.push(Frame { place: m.place, pixels: m.pixels.clone() }) } }
+    out
+}
+pub fn Duplication.close(mut u: Duplication) needs { Win, Graphics } {
+    for i in 0..u.monitors.len() {
+        let_go(mut u.monitors[i].duplication)
+        let_go(mut u.monitors[i].output)
+        let_go(mut u.monitors[i].context)
+        let_go(mut u.monitors[i].device)
+    }
+    u.monitors = []
+    if u.desk != 0 { let _ = Win.free(u.desk) }
+    u.desk = 0
+}
+
+// ---- What a monitor hands over
+
+/// Turns a picture clockwise.
+pub fn turned(px: Vec<u8>, w: u64, h: u64, quarters: u64) -> Vec<u8> {
+    if quarters % 4 == 0 || px.is_empty() { return px.clone() }
+    let out = Vec.filled<u8>(px.len(), 0)
+    let ow = if quarters % 2 == 1 { h } else { w }
+    for y in 0..h {
+        for x in 0..w {
+            let (tx, ty) = match quarters % 4 { 1 => (h - 1 - y, x), 2 => (w - 1 - x, h - 1 - y), _ => (y, w - 1 - x) }
+            let from = (y * w + x) * 4
+            let to = (ty * ow + tx) * 4
+            for c in 0..4u64 { out[to + c] = px[from + c] }
+        }
+    }
+    out
+}
+
+/// The number a half-size float stands for.
+fn half(v: u16) -> f64 {
+    let e = (v.to_i64() >> 10) & 31
+    let m = (v & 1023).to_f64()
+    let size = if e == 0 { m / 16777216.0 } else if e == 31 { if m == 0.0 { 1.0e9 } else { 0.0 } } else { (1.0 + m / 1024.0) * std.f64.exp2((e - 15).to_f64()) }
+    if v >= 0x8000 { 0.0 - size } else { size }
+}
+/// An ordinary picture out of amounts of light: red, green, blue and one more for each point. `white` is how much light the
+/// white of ordinary programs is; 0 when nobody knows, and then the picture itself has to tell.
+pub fn from_light(px: Vec<u16>, w: u64, h: u64, white: f64) -> Vec<u8> {
+    let most = white
+    if most <= 0.0 {
+        // The words of a game's map are white, and little is brighter: the light that all but one in a thousand points stay
+        // under. Never less than an ordinary screen's white, or a dark picture would be lit up.
+        let brightest: Vec<f64> = []
+        let step = std.num.max<u64>(1, w / 480)
+        let y: u64 = 0
+        while y < h {
+            let x: u64 = 0
+            while x < w {
+                let i = (y * w + x) * 4
+                brightest.push(std.num.max(half(px[i]), std.num.max(half(px[i + 1]), half(px[i + 2]))))
+                x += step
+            }
+            y += step
+        }
+        most = 1.0
+        if !brightest.is_empty() {
+            brightest.sort_by({ a, b => if a < b { std.Ordering.Less } else if a > b { std.Ordering.Greater } else { std.Ordering.Equal } })
+            most = std.num.max(1.0, brightest[brightest.len() - 1 - brightest.len() / 1000])
+        }
+    }
+    let table = Vec.filled<u8>(65536, 0)
+    for i in 1..0x8000u64 {
+        let light = std.num.min(1.0, half(i.to_u16()) / most)
+        let v = if light <= 0.0031308 { light * 12.92 } else { 1.055 * std.f64.pow(light, 1.0 / 2.4) - 0.055 }
+        table[i] = std.num.clamp((v * 255.0).round(), 0.0, 255.0).to_u8()
+    }
+    let out = Vec.filled<u8>(w * h * 4, 255)
+    let i: u64 = 0
+    while i + 4 <= out.len() {
+        out[i] = table[px[i + 2].to_u64()]
+        out[i + 1] = table[px[i + 1].to_u64()]
+        out[i + 2] = table[px[i].to_u64()]
+        i += 4
+    }
+    out
+}
+
+/// How much light the white of ordinary programs is on an HDR monitor, in the measure its frames come in. 0 when Windows
+/// does not say.
+fn ordinary_white(name: Vec<u16>) -> f64 needs { Win } {
+    let paths: u32 = 0
+    let modes: u32 = 0
+    if Win.display_sizes(2, mut paths, mut modes) != 0 || paths == 0 || paths > 64 || modes > 256 { return 0.0 }
+    let path = Win.alloc(0x40, paths.to_u64() * 72 + modes.to_u64() * 64 + 256)
+    if path == 0 { return 0.0 }
+    let mode = path + paths.to_u64() * 72
+    let ask = mode + modes.to_u64() * 64
+    let out = 0.0
+    if Win.displays(2, mut paths, path, mut modes, mode, 0) == 0 {
+        for i in 0..paths.to_u64() {
+            let p = path + i * 72
+            put32(ask, 1)                                       // the name of what it is plugged into
+            put32(ask + 4, 84)
+            put64(ask + 8, at64(p))
+            put32(ask + 16, at32(p + 8))
+            if Win.about_display(ask) != 0 { continue }
+            let its = Vec.filled<u16>(32, 0)
+            Win.get16(mut its, ask + 20, 64)
+            if narrow(its) != narrow(name) { continue }
+            put32(ask, 11)                                      // its ordinary white
+            put32(ask + 4, 24)
+            put64(ask + 8, at64(p + 20))
+            put32(ask + 16, at32(p + 28))
+            if Win.about_display(ask) == 0 { out = at32(ask + 20).to_f64() / 1000.0 }
+            break
+        }
+    }
+    let _ = Win.free(path)
+    out
+}
+
+test "half-size floats and light" {
+    std.test.assert_eq("", half(0x3C00), 1.0)
+    std.test.assert_eq("", half(0xC000), -2.0)
+    std.test.assert_eq("", half(0x3800), 0.5)
+    let px: Vec<u16> = [0x3C00, 0x3800, 0, 0x3C00, 0x4000, 0xC000, 0x7E00, 0x3C00]
+    std.test.assert_eq("", from_light(px, 2, 1, 1.0), [0, 188, 255, 255, 0, 0, 255, 255])
+    std.test.assert_eq("", from_light(px, 2, 1, 2.0)[2], 188)           // half of what white is there
+    std.test.assert_eq("", from_light(px, 2, 1, 0.0)[6], 255)
+}
+fn firsts(px: Vec<u8>, q: u64) -> Vec<u8> { let o = turned(px, 3, 2, q); [o[0], o[4], o[8], o[12], o[16], o[20]] }
+test "pictures of monitors on their side" {
+    let px: Vec<u8> = [1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6]     // 1 2 3 over 4 5 6
+    std.test.assert_eq("", firsts(px, 1), [4, 1, 5, 2, 6, 3])
+    std.test.assert_eq("", firsts(px, 2), [6, 5, 4, 3, 2, 1])
+    std.test.assert_eq("", firsts(px, 3), [3, 6, 2, 5, 1, 4])
+}
+test "what is left of a window that others cover" {
+    let own = Rect { l: 0, t: 0, r: 10, b: 10 }
+    std.test.assert_eq("", cut(own, []).len(), 1)
+    std.test.assert_eq("", cut(own, [Rect { l: -1, t: -1, r: 11, b: 11 }]).len(), 0)
+    let area: i32 = 0
+    for r in cut(own, [Rect { l: 2, t: 2, r: 5, b: 5 }, Rect { l: 4, t: 4, r: 20, b: 6 }]) { area += (r.r - r.l) * (r.b - r.t) }
+    std.test.assert_eq("", area, 100 - 9 - 12 + 1)
+}

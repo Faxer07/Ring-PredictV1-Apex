@@ -1,0 +1,160 @@
+//! Key combinations, and the two hotkeys the program keeps with Windows.
+namespace rp.desk
+
+@derive(Eq)
+pub struct Hotkey { ctrl: bool = false, alt: bool = false, shift: bool = false, win: bool = false, key: str = "" }
+
+/// The keys with a name of their own, and Windows' numbers for them.
+priv const NAMED: [(str, u32); 28] = [
+    ("BACKSPACE", 0x08), ("TAB", 0x09), ("ENTER", 0x0D), ("PAUSE", 0x13), ("ESC", 0x1B), ("SPACE", 0x20), ("PAGEUP", 0x21),
+    ("PAGEDOWN", 0x22), ("END", 0x23), ("HOME", 0x24), ("LEFT", 0x25), ("UP", 0x26), ("RIGHT", 0x27), ("DOWN", 0x28),
+    ("PRINTSCREEN", 0x2C), ("INSERT", 0x2D), ("DELETE", 0x2E), (";", 0xBA), ("=", 0xBB), (",", 0xBC), ("-", 0xBD), (".", 0xBE),
+    ("/", 0xBF), ("`", 0xC0), ("[", 0xDB), ("\\", 0xDC), ("]", 0xDD), ("'", 0xDE),
+]
+/// Other spellings people type in config.json.
+priv const ALIASES: [(str, str); 11] = [
+    ("ESCAPE", "ESC"), ("RETURN", "ENTER"), ("DEL", "DELETE"), ("INS", "INSERT"), ("PGUP", "PAGEUP"), ("PGDN", "PAGEDOWN"),
+    ("PGDOWN", "PAGEDOWN"), ("SPACEBAR", "SPACE"), ("PRTSC", "PRINTSCREEN"), ("PRINT", "PRINTSCREEN"), ("BKSP", "BACKSPACE"),
+]
+/// Combinations Windows, or nearly every program on it, already gives a meaning.
+priv const RESERVED: [str; 29] = [
+    "ALT+TAB", "ALT+SHIFT+TAB", "CTRL+ALT+TAB", "ALT+F4", "ALT+ESC", "ALT+SHIFT+ESC", "ALT+SPACE", "ALT+ENTER", "ALT+PRINTSCREEN",
+    "CTRL+ESC", "CTRL+SHIFT+ESC", "CTRL+ALT+DELETE", "CTRL+F4", "CTRL+A", "CTRL+C", "CTRL+F", "CTRL+N", "CTRL+O", "CTRL+P",
+    "CTRL+S", "CTRL+V", "CTRL+W", "CTRL+X", "CTRL+Y", "CTRL+Z", "F1", "F10", "F11", "F12",
+]
+
+/// "F7" is 7.
+priv fn function_number(key: str) -> u32 {
+    for n in 1..25 { if key == "F$n" { return n.to_u32() } }
+    0
+}
+
+/// Windows' number for a key; 0 for a name that is none.
+pub fn key_code(name: str) -> u32 {
+    let b: [u8] = name
+    if b.len == 1 && ((b[0] >= 65 && b[0] <= 90) || (b[0] >= 48 && b[0] <= 57)) { return b[0].to_u32() }
+    if function_number(name) > 0 { return 0x6F + function_number(name) }
+    for i in 0..10 { if name == "NUM$i" { return 0x60 + i.to_u32() } }
+    for k in NAMED { let (n, code) = k; if n == name { return code } }
+    0
+}
+
+/// The key with this number; empty when it is none a hotkey may end in.
+pub fn key_name(code: u32) -> str {
+    if (code >= 65 && code <= 90) || (code >= 48 && code <= 57) { let s = ""; std.text.push_scalar(mut s, code); return s }
+    if code >= 0x70 && code <= 0x87 { return "F${code - 0x6F}" }
+    if code >= 0x60 && code <= 0x69 { return "NUM${code - 0x60}" }
+    for k in NAMED { let (n, c) = k; if c == code { return n.clone() } }
+    ""
+}
+
+pub fn Hotkey.is_valid(h: Hotkey) -> bool { h.key != "" }
+pub fn Hotkey.text(h: Hotkey) -> str {
+    if h.key == "" { return "" }
+    "${if h.ctrl { "CTRL+" } else { "" }}${if h.alt { "ALT+" } else { "" }}${if h.shift { "SHIFT+" } else { "" }}${if h.win { "WIN+" } else { "" }}${h.key}"
+}
+/// Windows' number for the keys held down with it.
+pub fn Hotkey.modifiers(h: Hotkey) -> u32 { (if h.alt { 1 } else { 0 }) + (if h.ctrl { 2 } else { 0 }) + (if h.shift { 4 } else { 0 }) + (if h.win { 8 } else { 0 }) }
+
+/// "ctrl + alt + z". An empty one when the text is no combination.
+pub fn parse_hotkey(text: str) -> Hotkey {
+    let parts: Vec<str> = []
+    for p in text.split("+") { parts.push(p.trim().upper()) }
+    if parts.is_empty() { return Hotkey {} }
+    let last = parts[parts.len() - 1].clone()
+    for a in ALIASES { let (from, to) = a; if from == last { last = to.clone(); break } }
+    let h = Hotkey {}
+    for i in 0..(parts.len() - 1) {
+        match parts[i] {
+            "CTRL" | "CONTROL" => h.ctrl = true
+            "ALT" => h.alt = true
+            "SHIFT" => h.shift = true
+            "WIN" | "WINDOWS" | "META" | "SUPER" => h.win = true
+            _ => return Hotkey {}
+        }
+    }
+    if key_code(last) == 0 { return Hotkey {} }
+    h.key = last
+    h
+}
+
+/// Why a combination cannot be used, given the other hotkey; empty when it can.
+pub fn refuse_hotkey(h: Hotkey, other: Hotkey, other_label: str) -> str {
+    if !h.is_valid() { return "That is not a key combination. Press a key together with CTRL or ALT." }
+    let name = h.text()
+    if h.win { return "Combinations with the Windows key belong to Windows. Choose one without it." }
+    if other.is_valid() && h == other { return "$name is already the $other_label. Choose a different combination." }
+    for r in RESERVED { if r == name { return "$name is a Windows shortcut. Choose a different combination." } }
+    if !h.ctrl && !h.alt && function_number(h.key) == 0 { return "$name would fire during normal typing. Add CTRL or ALT, or use a function key." }
+    ""
+}
+
+// ---- The two hotkeys
+
+@derive(Copy, Eq)
+pub enum Action { Capture, Overlay }
+pub fn Action.id(a: Action) -> u64 { match a { .Capture => 0, .Overlay => 1 } }
+pub fn Action.label(a: Action) -> str { match a { .Capture => "Capture Hotkey", .Overlay => "Overlay Hotkey" } }
+pub fn Action.standard(a: Action) -> Hotkey { parse_hotkey(match a { .Capture => "ALT+Z", .Overlay => "ALT+Y" }) }
+priv fn Action.other(a: Action) -> Action { match a { .Capture => .Overlay, .Overlay => .Capture } }
+
+/// Who hands key presses on: Windows, or a stand-in in the tests.
+pub service Keys {
+    fn take(id: u64, modifiers: u32, code: u32) -> bool
+    fn give_back(id: u64)
+}
+
+priv struct Slot { key: Hotkey, held: bool = false, error: str = "", busy: bool = false }
+pub struct Hotkeys { priv slots: [Slot; 2], priv suspended: bool = false }
+
+priv fn refused(h: Hotkey) -> str { "${h.text()} could not be registered: another program is already using it." }
+
+pub fn Hotkeys.new(capture: Hotkey, overlay: Hotkey) -> Hotkeys {
+    let first = if capture.is_valid() { capture.clone() } else { Action.Capture.standard() }
+    let second = if overlay.is_valid() { overlay.clone() } else { Action.Overlay.standard() }
+    Hotkeys { slots: [Slot { key: first }, Slot { key: second }] }
+}
+priv fn Hotkeys.attach(mut k: Hotkeys, i: u64) needs { Keys } {
+    if k.suspended || k.slots[i].held { return }
+    k.slots[i].held = Keys.take(i, k.slots[i].key.modifiers(), key_code(k.slots[i].key.key))
+    k.slots[i].error = if k.slots[i].held { "" } else { "${refused(k.slots[i].key)} Choose a different combination." }
+}
+priv fn Hotkeys.release(mut k: Hotkeys, i: u64) needs { Keys } { if k.slots[i].held { Keys.give_back(i); k.slots[i].held = false } }
+pub fn Hotkeys.start(mut k: Hotkeys) needs { Keys } { k.attach(0); k.attach(1) }
+pub fn Hotkeys.binding(k: Hotkeys, a: Action) -> Hotkey { k.slots[a.id()].key.clone() }
+/// Why a hotkey does not work; empty when it does.
+pub fn Hotkeys.error(k: Hotkeys, a: Action) -> str { k.slots[a.id()].error.clone() }
+
+/// Gives an action another combination. Says why not; empty when it is done. A refused one leaves the old as it was.
+pub fn Hotkeys.rebind(mut k: Hotkeys, a: Action, h: Hotkey) -> str needs { Keys } {
+    let why = refuse_hotkey(h, k.slots[a.other().id()].key, a.other().label())
+    if why != "" { return why }
+    let i = a.id()
+    if k.suspended { k.slots[i].key = h.clone(); k.slots[i].error = ""; return "" }
+    let old = k.slots[i].key.clone()
+    let old_error = k.slots[i].error.clone()
+    k.release(i)
+    k.slots[i].key = h.clone()
+    k.attach(i)
+    if k.slots[i].held { return "" }
+    let still = " The ${a.label()} is still ${old.text()}."
+    k.slots[i].key = old
+    k.attach(i)
+    if !k.slots[i].held { k.slots[i].error = old_error }
+    "${refused(h)}$still"
+}
+pub fn Hotkeys.reset(mut k: Hotkeys) needs { Keys } {
+    for i in 0..2 { k.release(i); k.slots[i].error = "" }
+    k.slots[0].key = Action.Capture.standard()
+    k.slots[1].key = Action.Overlay.standard()
+    for i in 0..2 { k.attach(i) }
+}
+/// While a new combination is being pressed, neither hotkey may fire.
+pub fn Hotkeys.suspend(mut k: Hotkeys) needs { Keys } { for i in 0..2 { k.release(i) }; k.suspended = true }
+pub fn Hotkeys.resume(mut k: Hotkeys) needs { Keys } { if k.suspended { k.suspended = false; for i in 0..2 { k.attach(i) } } }
+pub fn Hotkeys.set_busy(mut k: Hotkeys, a: Action, busy: bool) { k.slots[a.id()].busy = busy }
+/// The action a press is for; none while that one is at work.
+pub fn Hotkeys.pressed(k: Hotkeys, id: u64) -> Option<Action> {
+    if id > 1 || k.suspended || !k.slots[id].held || k.slots[id].busy { return .None }
+    .Some(if id == 0 { .Capture } else { .Overlay })
+}

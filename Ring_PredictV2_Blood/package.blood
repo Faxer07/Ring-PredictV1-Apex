@@ -1,0 +1,16 @@
+/// Ring_PredictV2 in Blood: guesses where the last ring of a game closes from one placed ring.
+Package {
+    name: "rp"
+    version: "2.0.0"
+    ffi: Ffi {
+        symbols: [
+            // What the two WebAssembly modules offer to the web page
+            "@indirect", "odds_open", "odds_ask", "odds_answer", "reader_open", "reader_maps", "reader_keep", "reader_learn", "reader_read", "reader_answer", "reader_flat",
+            // What the desktop program asks of Windows
+            "AppendMenuW", "BeginPaint", "BitBlt", "CloseClipboard", "CoInitializeEx", "CoTaskMemFree", "CreateCompatibleBitmap", "CreateCompatibleDC", "CreateDIBSection", "CreateMutexW", "CreatePopupMenu", "CreateWindowExW", "DefWindowProcW", "DeleteDC", "DeleteObject", "DestroyMenu", "DestroyWindow", "DispatchMessageW", "DisplayConfigGetDeviceInfo", "GetDisplayConfigBufferSizes", "QueryDisplayConfig", "DragAcceptFiles", "DragFinish", "DragQueryFileW", "DwmFlush", "DwmGetWindowAttribute", "DwmSetWindowAttribute", "EndPaint", "EnumDisplayMonitors", "FillRect", "GetClientRect", "GetClipboardData", "GetCursorPos", "GetDC", "GetDIBits", "GetDpiForWindow", "GetForegroundWindow", "GetKeyState", "GetLastError", "GetMessageW", "GetModuleFileNameW", "GetModuleHandleW", "GetMonitorInfoW", "GetObjectW", "GetOpenFileNameW", "GetProcAddress", "GetSaveFileNameW", "GetStockObject", "GetSystemMetrics", "GetTickCount64", "GetWindow", "GetWindowLongPtrW", "GetWindowRect", "GlobalAlloc", "GlobalFree", "GlobalLock", "GlobalUnlock", "InvalidateRect", "IsIconic", "IsWindow", "IsWindowVisible", "LoadCursorW", "LoadImageW", "LoadLibraryW", "MessageBoxW", "MonitorFromRect", "OpenClipboard", "PeekMessageW", "RegisterClassExW", "RegisterHotKey", "ReleaseCapture", "ReleaseDC", "RtlMoveMemory", "SHBrowseForFolderW", "SHGetPathFromIDListW", "ScreenToClient", "SelectObject", "SendMessageW", "SetCapture", "SetClassLongPtrW", "SetCursor", "SetDIBits", "SetForegroundWindow", "SetProcessDpiAwarenessContext", "SetTimer", "SetWindowLongPtrW", "SetWindowPos", "ShellExecuteW", "ShowWindow", "Sleep", "TrackMouseEvent", "TrackPopupMenu", "UnregisterHotKey", "UpdateLayeredWindow", "memcpy", "memmove", "rp_monitor_proc", "rp_window_proc",
+        ]
+        windows: Link { libs: ["user32", "gdi32", "kernel32", "shell32", "comdlg32", "ole32", "dwmapi"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+    }
+    windows: Windows { icon: "desktop/app.ico", product: "Ring Predictor V2", description: "Ring Predictor V2" }
+    deps: [Dep { name: "image", source: .Blood }, Dep { name: "text.font", source: .Blood }, Dep { name: "svg", source: .Blood }]
+}

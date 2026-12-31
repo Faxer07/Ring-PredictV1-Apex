@@ -1,0 +1,210 @@
+//! A picture that has been read: which map it shows, which rings, how far to trust that, and how to say it.
+namespace rp
+
+@derive(Copy, Eq, Show)
+pub enum RingKind {
+    /// The storm stands at this circle.
+    Closed,
+    /// The pale disc: where the storm goes next.
+    Next,
+    /// The green disc: known ahead of time from a scan.
+    Revealed,
+}
+
+@derive(Copy)
+pub struct DetectedRing {
+    kind: RingKind,
+    n: i64,                         // ring number, 1 to 4
+    u: f64,                         // its middle and radius on the map, where the whole map is 1 wide and 1 high
+    v: f64,
+    r: f64,
+    score: f64,                     // how evenly the paint steps across the circle: 1 is the least that is accepted
+}
+
+// ---- How far to trust it
+
+@derive(Copy, Eq)
+pub enum Confidence { Low, Medium, High }
+
+/// Low is anything accepted at all, Medium from 0.25, High from 0.40. Screenshots of the game score 0.4 to 0.85.
+pub fn map_confidence(strength: f64) -> Confidence { if strength >= 0.40 { .High } else if strength >= 0.25 { .Medium } else { .Low } }
+
+/// High from 2.2, Medium from 1.4. Rings on screenshots of the game score 1.4 to 4.6; what is no ring stays under 0.6.
+pub fn ring_confidence(score: f64) -> Confidence { if score >= 2.2 { .High } else if score >= 1.4 { .Medium } else { .Low } }
+
+pub fn Confidence.word(c: Confidence) -> str { match c { .High => "high", .Medium => "medium", .Low => "low" } }
+
+/// "Match 86% (high)": how well the picture agrees with the map, and what to make of that.
+pub fn match_text(strength: f64) -> str { "Match ${percent(strength.clamp(0.0, 1.0))} (${map_confidence(strength).word()})" }
+
+// ---- A picture that has been read
+
+@derive(Copy, Eq)
+pub enum Source {
+    /// What the screen showed when the capture was asked for.
+    Screen,
+    /// A picture the user picked or pasted.
+    File,
+    /// A photo taken just now.
+    Camera,
+}
+
+pub struct Reading {
+    source: Source = .File,
+    name: str = "",                         // of the file; may be empty
+    map: Option<u64> = .None,               // none: no match
+    asked: Option<u64> = .None,             // the map the user named, when the picture was read again as that one
+    strength: f64 = 0.0,                    // how well the map matches, 0 to 1
+    hidden: f64 = 0.0,                      // share of the map nothing is known of: behind a window, or burnt out by light
+    rings: Vec<DetectedRing> = [],          // smallest number first
+    shift: i64 = 0,                         // added to every ring number, after the user corrected the ring
+}
+
+pub const DISCARDED: str = "Discarded. Your rings are as they were."
+
+/// Of a file's name, in letters.
+const NAME_SHOWN: u64 = 40
+const NAME_END: u64 = 14
+
+/// The odds start at Ring 2.
+priv fn usable(n: i64) -> bool { n >= 2 && n <= 4 }
+
+/// What to call a picture in a sentence. A long file name loses its middle: it could not be broken over two lines.
+priv fn called(name: str) -> str {
+    if name == "" { return "the picture" }
+    let starts: Vec<u64> = []
+    for i in 0..name.len() { if name.is_char_boundary(i) { starts.push(i) } }
+    if starts.len() <= NAME_SHOWN { return name.clone() }
+    "${name[0..starts[NAME_SHOWN - NAME_END - 1]]}…${name[starts[starts.len() - NAME_END]..name.len()]}"
+}
+
+priv fn name_of(data: DataSet, map: Option<u64>) -> str {
+    let .Some(i) = map else { return "" }
+    if i < data.maps.len() { map_in_words(data.maps[i].name) } else { "" }
+}
+
+/// The one to show.
+pub fn Reading.shown_map(r: Reading) -> Option<u64> { if r.map is .Some(_) { r.map } else { r.asked } }
+
+/// The largest number a ring can be placed as, 2 to 4; 0 when there is none.
+pub fn Reading.newest_ring(r: Reading) -> i64 {
+    let newest: i64 = 0
+    for d in r.rings { if usable(d.n + r.shift) { newest = std.num.max(newest, d.n + r.shift) } }
+    newest
+}
+
+/// The user says the newest ring is this one: all of them move along.
+pub fn Reading.renumber(mut r: Reading, newest: i64) {
+    let now = r.newest_ring()
+    if now > 0 { r.shift += newest - now }
+}
+
+/// Ring 1 shows and nothing the odds could start from.
+pub fn Reading.only_ring_1(r: Reading) -> bool {
+    if r.newest_ring() > 0 { return false }
+    for d in r.rings { if d.n + r.shift == 1 { return true } }
+    false
+}
+
+/// Enough of the map is hidden to be worth a word.
+pub fn Reading.part_hidden(r: Reading) -> bool { r.hidden >= 0.1 }
+
+/// Rings 2 to 4, in meters on the map.
+pub fn Reading.placed(r: Reading, data: DataSet) -> Vec<PlacedRing> {
+    let out: Vec<PlacedRing> = []
+    let .Some(map) = r.map else { return out }
+    if map >= data.maps.len() { return out }
+    let size = data.maps[map].size_meters
+    for d in r.rings { if usable(d.n + r.shift) { out.push(PlacedRing { n: d.n + r.shift, x: d.u * size, y: d.v * size }) } }
+    out
+}
+
+/// How far to trust the newest ring; nothing without one.
+pub fn Reading.ring_sure(r: Reading) -> Option<Confidence> {
+    let newest = r.newest_ring()
+    if newest == 0 { return .None }
+    let score: f64 = 0.0
+    for d in r.rings { if d.n + r.shift == newest { score = d.score } }
+    let sure = ring_confidence(score)
+    .Some(if r.part_hidden() && sure == .High { .Medium } else { sure })        // a part of a circle fits more than one ring
+}
+
+// ---- On the card that asks whether this is right
+
+pub fn Reading.title(r: Reading) -> str {
+    match r.source { .Screen => "Read off your screen", .Camera => "Read off your photo", .File => "Read from ${called(r.name)}" }
+}
+
+pub fn Reading.map_note(r: Reading, data: DataSet) -> str { if r.map is .Some(_) { match_text(r.strength) } else { "No match with ${name_of(data, r.asked)}" } }
+
+pub fn Reading.ring_note(r: Reading) -> str {
+    if r.ring_sure() is .Some(sure) { "Confidence: ${sure.word()}" } else if r.only_ring_1() { "Ring 1 only" } else { "No ring found" }
+}
+
+// ---- In the status line
+
+pub fn Reading.started(r: Reading) -> str {
+    match r.source { .Screen => "Reading the map off your screen...", .Camera => "Reading your photo...", .File => "Reading ${called(r.name)}..." }
+}
+
+/// It is no picture.
+pub fn Reading.not_opened(r: Reading) -> str {
+    match r.source {
+        .Screen => "The screen could not be captured. Try again.",
+        .Camera => "The camera gave no picture. Try again.",
+        .File => "${called(r.name)} did not open as a picture. Try a PNG or JPG screenshot.",
+    }
+}
+
+pub fn Reading.no_map(r: Reading) -> str {
+    if r.source == .File { "No map detected in ${called(r.name)} — use a screenshot of the in-game map and try again." } else { "No map detected — open the map and try again." }
+}
+
+/// "Storm Point, Ring 2 read off your screen. Check it, then confirm."
+pub fn Reading.summary(r: Reading, data: DataSet) -> str {
+    let map = name_of(data, r.map)
+    let numbers: Vec<i64> = []
+    for d in r.rings { if usable(d.n + r.shift) { numbers.push(d.n + r.shift) } }
+    let hidden = r.part_hidden()
+    let screen = r.source == .Screen
+    if !numbers.is_empty() {
+        let from = match r.source { .Screen => "off your screen", .Camera => "off your photo", .File => "from ${called(r.name)}" }
+        let check = if hidden && screen { "Ring Predictor's window hid part of the map: check the ring, then confirm." }
+            else if hidden { "Light on the screen hides part of the map: check the ring, then confirm." }
+            else if numbers.len() > 1 { "Check them, then confirm." }
+            else { "Check it, then confirm." }
+        return "$map, ${rings_text(numbers)} read $from. $check"
+    }
+    // Ring 1 by itself is only ever read when all of it shows, and Ring 2 would lie inside it: nothing is in the way then
+    if r.only_ring_1() { return "$map, Ring 1 only. The odds start at Ring 2: read the map again once Ring 2 shows." }
+    if !hidden { return "$map, but no ring found. Tap the map to place your newest ring." }
+    if screen { "$map, but no ring found. Move Ring Predictor's window off the map and read it again." }
+    else { "$map, but no ring found. Light on the screen hides part of the map. Tilt the phone a little and take it again." }
+}
+
+/// "Ring 2", "Rings 2 and 3", "Rings 2, 3 and 4"
+priv fn rings_text(numbers: Vec<i64>) -> str {
+    let last = numbers.len() - 1
+    if last == 0 { return "Ring ${numbers[0]}" }
+    let first = "Rings ${numbers[0]}"
+    for i in 1..last { first = "$first, ${numbers[i]}" }
+    "$first and ${numbers[last]}"
+}
+
+/// What is said while a picture is compared with the map the user named.
+pub fn reading_again_as(data: DataSet, map: u64) -> str { "Reading it again as ${name_of(data, .Some(map))}..." }
+
+/// After another map was named.
+pub fn Reading.read_again(r: Reading, data: DataSet) -> str {
+    if r.map is .Some(_) { "Read again as ${name_of(data, r.map)}. Check it, then confirm." }
+    else { "The picture does not match ${name_of(data, r.asked)}. Pick another map, or tap the map to place your ring." }
+}
+
+/// After another ring was named.
+pub fn Reading.renumbered(r: Reading) -> str { "Taken as Ring ${r.newest_ring()}. Check it, then confirm." }
+
+pub fn Reading.confirmed(r: Reading, data: DataSet) -> str {
+    let n = r.newest_ring()
+    let on = name_of(data, r.shown_map())
+    if n > 0 { "Confirmed: Ring $n on $on." } else { "Confirmed: $on." }
+}

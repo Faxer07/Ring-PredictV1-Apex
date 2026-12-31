@@ -1,0 +1,196 @@
+namespace rp.data_tests
+
+/// The smallest files the specification allows.
+const MAPS: str = r#"[{"name": "TEST MAP", "pois": [{"name": "Alpha", "x": 123.4, "y": 567.8}, {"name": "Beta", "x": 0, "y": 0}]}]"#
+const STATS: str = r#"[{"map": "TEST MAP", "ring": 2, "poi": "Alpha", "probability": 0.12, "sampleSize": 4022},
+                      {"map": "TEST MAP", "ring": 2, "poi": "Beta", "probability": 0.00, "sampleSize": 0}]"#
+
+fn row(poi: str, ring: str, probability: str, size: str) -> str {
+    "[{\"map\": \"TEST MAP\", \"ring\": $ring, \"poi\": \"$poi\", \"probability\": $probability, \"sampleSize\": $size}]"
+}
+
+fn poi_at(fields: str) -> str { "[{\"name\": \"M\", \"pois\": [{\"name\": \"A\", $fields}]}]" }
+
+fn map_with(fields: str) -> str { "[{\"name\": \"M\", $fields, \"pois\": []}]" }
+
+test "the shipped maps are the five from the specification, in order" {
+    provide { std.sys.Host } {
+        let d = rp.kit.shipped()?
+        assert d.maps.len() == 5
+        assert d.maps[0].name == "E-DISTRICT"
+        assert d.maps[1].name == "OLYMPUS"
+        assert d.maps[2].name == "BROKEN MOON"
+        assert d.maps[3].name == "STORM POINT"
+        assert d.maps[4].name == "WORLD'S EDGE"
+        assert d.maps[0].pois.len() == 20
+        assert d.maps[0].ring_radii[1] == 330.2
+        assert d.maps[0].size_meters == 2192.274
+        assert !d.maps[0].geometry_placeholder
+        assert d.maps[4].other_match_images == ["match-worlds-edge-2.webp"]
+        for name in ["Resort", "The Lotus", "Electro Dam", "Boardwalk", "City Hall", "Energy Bank"] {
+            assert d.maps[0].poi_index(name) is .Some(_)
+        }
+    }
+}
+
+test "the shipped statistics sum to one for every map and ring" {
+    provide { std.sys.Host } {
+        let d = rp.kit.shipped()?
+        for m in d.maps {
+            for ring in [2i64, 3, 4] {
+                let sum: f64 = 0.0
+                for p in m.pois {
+                    let .Some(s) = d.stat(m.name, ring, p.name) else {
+                        assert false
+                        continue
+                    }
+                    sum += d.stats[s].probability
+                }
+                assert (sum - 1.0).abs() < 0.001
+            }
+        }
+    }
+}
+
+test "the shipped games cover every map" {
+    provide { std.sys.Host } {
+        let d = rp.kit.shipped()?
+        let counts: [u64; 5] = [4022, 938, 819, 3837, 1127]
+        for i in 0..5u64 {
+            let .Some(g) = d.games_for(d.maps[i].name) else { continue }
+            assert d.games[g].games.len() == counts[i]
+        }
+        assert d.games.len() == 5
+    }
+}
+
+test "the smallest files the specification allows load" {
+    let d = rp.parse_data(MAPS, STATS, "")?
+    assert d.maps.len() == 1 && d.stats.len() == 2 && d.games.is_empty()
+    assert d.maps[0].pois[0].x == 123.4 && d.maps[0].pois[0].y == 567.8
+    assert d.stats[0].probability == 0.12 && d.stats[0].sample_size == 4022
+    // no sizes given: stand-ins, marked as such
+    assert d.maps[0].geometry_placeholder && d.maps[0].size_meters > 0.0
+    assert d.maps[0].pull_outer > d.maps[0].pull_inner
+    // the specification's markers for "not known yet"
+    assert !d.maps[0].pois[0].is_placeholder() && d.maps[0].pois[1].is_placeholder()
+    assert !d.stats[0].is_placeholder() && d.stats[1].is_placeholder()
+    assert d.stat("TEST MAP", 3, "Alpha") is .None
+}
+
+test "a map can name more pictures to compare screenshots with" {
+    let d = rp.parse_data(r#"[{"name": "A", "matchImage": "a.png", "otherMatchImages": ["a2.png", "a3.webp"], "pois": []}, {"name": "B", "image": "b.png", "pois": []}, {"name": "C", "pois": []}]"#, "[]", "")?
+    assert d.maps[0].match_image == "a.png" && d.maps[0].other_match_images == ["a2.png", "a3.webp"]
+    assert d.maps[1].match_image == "b.png" && d.maps[1].other_match_images.is_empty()
+    assert d.maps[2].match_image == ""
+}
+
+test "a probability may be a percentage" {
+    let d = rp.parse_data(MAPS, row("Alpha", "3", "12", "50"), "")?
+    assert d.stats[0].probability == 0.12
+}
+
+test "comments in the files are allowed" {
+    let d = rp.parse_data("// where the POIs are\n$MAPS", "/* stats\n*/\n$STATS", "")?
+    assert d.maps.len() == 1 && d.stats.len() == 2
+    let quoted = rp.parse_data(r#"[{"name": "a // b /* c", "pois": []}]"#, "[]", "")?
+    assert quoted.maps[0].name == "a // b /* c"
+}
+
+struct Bad {
+    maps: str
+    stats: str = "[]"
+    games: str = ""
+    file: str = "maps.json"
+    mentions: str
+}
+
+test "bad files are rejected with the file and the reason" {
+    let cases: Vec<Bad> = [
+        Bad { maps: "[{\"name\": ", mentions: "not valid JSON" }
+        Bad { maps: "[{\"name\": \"K\",\n \"pois\": [}]", mentions: "line 2" }
+        Bad { maps: "{\"name\": \"X\"}", mentions: "list" }
+        Bad { maps: "[{\"pois\": []}]", mentions: "name" }
+        Bad { maps: poi_at("\"y\": 1"), mentions: "\"x\"" }
+        Bad { maps: poi_at("\"x\": \"N/A\", \"y\": 1"), mentions: "\"x\"" }
+        Bad { maps: "[{\"name\": \"M\", \"pois\": []}, {\"name\": \"M\", \"pois\": []}]", mentions: "twice" }
+        Bad { maps: "[{\"name\": \"M\", \"pois\": [{\"name\": \"A\", \"x\": 1, \"y\": 1}, {\"name\": \"A\", \"x\": 2, \"y\": 2}]}]", mentions: "twice" }
+        Bad { maps: map_with("\"sizeMeters\": 2000, \"ringRadiiMeters\": [100, 200, 50, 20, 10]"), mentions: "ringRadiiMeters" }
+        Bad { maps: MAPS, stats: "[{]", file: rp.STATS_FILE, mentions: "" }
+        Bad { maps: MAPS, stats: row("Alpha", "2", "-0.1", "5"), file: rp.STATS_FILE, mentions: "probability" }
+        Bad { maps: MAPS, stats: row("Alpha", "2", "140", "5"), file: rp.STATS_FILE, mentions: "probability" }
+        Bad { maps: MAPS, stats: row("Alpha", "2", "0.1", "5").replace("TEST MAP", "TEST MAPP"), file: rp.STATS_FILE, mentions: "TEST MAPP" }
+        Bad { maps: MAPS, stats: row("Gamma", "2", "0.1", "5"), file: rp.STATS_FILE, mentions: "Gamma" }
+        Bad { maps: MAPS, stats: row("Alpha", "7", "0.1", "5"), file: rp.STATS_FILE, mentions: "ring" }
+        Bad { maps: MAPS, stats: row("Alpha", "2", "0.1", "-3"), file: rp.STATS_FILE, mentions: "sampleSize" }
+        Bad { maps: MAPS, stats: row("Alpha", "2", "0.1", "4022000000000"), file: rp.STATS_FILE, mentions: "sampleSize" }
+        Bad { maps: MAPS, stats: row("Alpha", "2", "1e999", "5"), file: rp.STATS_FILE, mentions: "1e999" }
+        Bad { maps: MAPS, stats: STATS.replace("Beta", "Alpha"), file: rp.STATS_FILE, mentions: "twice" }
+        Bad { maps: MAPS, games: "[{\"map\": \"TEST MAP\", \"games\": [[1, 2, 3, 4, 5]]}]", file: rp.GAMES_FILE, mentions: "six" }
+        Bad { maps: MAPS, games: "[{\"map\": \"NOPE\", \"games\": []}]", file: rp.GAMES_FILE, mentions: "NOPE" }
+        Bad { maps: MAPS, games: "[{\"map\": \"TEST MAP\", \"games\": [[1, 2, 3, 4, 5, 1e999]]}]", file: rp.GAMES_FILE, mentions: "1e999" }
+        Bad { maps: MAPS, games: "[{\"map\": \"TEST MAP\", \"games\": [[1e300, 2, 3, 4, 5, 6]]}]", file: rp.GAMES_FILE, mentions: "game 1" }
+        Bad { maps: map_with("\"sizeMeters\": 1e999"), mentions: "1e999" }
+        Bad { maps: poi_at("\"x\": 1e300, \"y\": 1"), mentions: "\"x\"" }
+        Bad { maps: poi_at("\"x\": 1, \"y\": 1, \"outline\": [[0, 0], [1, 0], [0, 1e300]]"), mentions: "outline" }
+        Bad { maps: map_with("\"otherMatchImages\": \"a2.png\""), mentions: "otherMatchImages" }
+        Bad { maps: map_with("\"otherMatchImages\": [\"a2.png\", \"\"]"), mentions: "otherMatchImages" }
+        Bad { maps: map_with("\"accuracy\": [{\"ring\": 2.7, \"top1\": 0.5, \"top3\": 0.9}]"), mentions: "\"ring\" must be 2, 3 or 4" }
+        Bad { maps: map_with("\"placeholderGeometry\": \"yes\""), mentions: "placeholderGeometry" }
+        Bad { maps: map_with("\"sizeMeters\": 21922"), mentions: "sizeMeters" }
+        Bad { maps: map_with("\"sizeMeters\": 2.19"), mentions: "sizeMeters" }
+        Bad { maps: map_with("\"view\": {\"x\": 1000, \"y\": 1000, \"spanMeters\": 2}"), mentions: "spanMeters" }
+        Bad { maps: map_with("\"sizeMeters\": 2192.3, \"ringRadiiMeters\": [6731, 3302, 2032, 1016, 508]"), mentions: "Ring 1 is wider than the map (radius 6731 m, map 2192.3 m)" }
+        Bad { maps: map_with("\"sizeMeters\": 2192.3, \"otherRingRadiiMeters\": [[6731, 3302, 2032, 1016, 508]]"), mentions: "otherRingRadiiMeters" }
+        Bad { maps: map_with("\"sizeMeters\": 2192.3, \"ringRadiiMeters\": [0.6731, 0.3302, 0.2032, 0.1016, 0.0508]"), mentions: "ringRadiiMeters" }
+    ]
+    for c in cases {
+        let e = rp.kit.error_of(c.maps, c.stats, c.games)
+        std.test.assert_eq(e.text(), e.file, c.file)
+        if !e.text().contains(c.mentions) { std.test.assert_eq("the message", e.text(), c.mentions) }
+        assert e.text().starts_with(c.file)
+    }
+}
+
+/// What importing one file says when it cannot be used.
+fn said(name: str, text: str) -> str {
+    try {
+        let _ = rp.import_data([rp.DataFile { name: name.clone(), text: text.clone() }], [MAPS, STATS, ""])?
+        ""
+    } catch {
+        rp.DataError { file, message } => rp.DataError { file, message }.text(),
+    }
+}
+
+test "imported files are recognised by what is in them" {
+    let in_use: Vec<str> = [MAPS, STATS, ""]
+    let one = rp.import_data([rp.DataFile { name: "my-numbers.json", text: row("Beta", "2", "0.5", "10") }], in_use)?
+    assert one.is_new[1] && !one.is_new[0] && !one.is_new[2]
+    assert one.data.stats.len() == 1 && one.data.stats[0].poi == "Beta" && one.texts[0] == MAPS
+
+    assert said("notes.json", "{\"hello\": \"world\"}").starts_with("notes.json: not a Ring_PredictV2 data file")
+    assert said("mine.json", row("Nowhere", "2", "0.5", "10")).starts_with("mine.json: row 1")
+    let slip = said("my-maps.json", "[{\"name\": \"KINGS CANYON\",\n \"pois\": [}]")
+    assert slip.starts_with("my-maps.json: not valid JSON") && slip.contains("line 2")
+}
+
+test "points belong to the outline that holds them, else the nearest" {
+    provide { std.sys.Host } {
+        let d = rp.kit.shipped()?
+        assert rp.assign_poi(d.maps[0], 438.5, 442.8) == d.maps[0].poi_index("Resort")
+        // off in the corner: Resort is the nearest outline
+        assert rp.assign_poi(d.maps[0], 5.0, 5.0) == d.maps[0].poi_index("Resort")
+    }
+}
+
+test "places are named the way V1 named them" {
+    let d = rp.parse_data(r#"[{"name": "M", "pois": [
+        {"name": "A", "x": 50, "y": 50, "outline": [[0, 0], [100, 0], [100, 100], [0, 100]]},
+        {"name": "B", "x": 1050, "y": 50, "outline": [[1000, 0], [1100, 0], [1100, 100], [1000, 100]]}]}]"#, "[]", "")?
+    assert rp.place_name(d.maps[0], 50.0, 50.0) == "A"
+    assert rp.place_name(d.maps[0], 150.0, 50.0) == "Beside A"
+    assert rp.place_name(d.maps[0], 550.0, 50.0) == "Between A and B"
+    let bare = rp.parse_data(MAPS, STATS, "")?
+    assert rp.assign_poi(bare.maps[0], 130.0, 560.0) is .Some(0)
+    assert rp.place_name(bare.maps[0], 123.4, 567.8) == "Alpha"
+}

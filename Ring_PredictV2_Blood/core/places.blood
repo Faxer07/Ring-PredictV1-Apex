@@ -1,0 +1,94 @@
+/// Which location a point belongs to, and how to say so in words.
+namespace rp
+
+pub fn inside_polygon(pts: Vec<Point>, x: f64, y: f64) -> bool {
+    let hit = false
+    let n = pts.len()
+    if n == 0 { return false }
+    let j = n - 1
+    for i in 0..n {
+        let a = pts[i]
+        let p = pts[j]
+        if (a.y > y) != (p.y > y) && x < (p.x - a.x) * (y - a.y) / (p.y - a.y) + a.x { hit = !hit }
+        j = i
+    }
+    hit
+}
+
+/// Distance from a point to the edge of an outline.
+fn edge_distance(pts: Vec<Point>, x: f64, y: f64) -> f64 {
+    let best: f64 = 1e18
+    let j = pts.len() - 1
+    for i in 0..pts.len() {
+        let a = pts[j]
+        let dx = pts[i].x - a.x
+        let dy = pts[i].y - a.y
+        let len = dx * dx + dy * dy
+        let t = (((x - a.x) * dx + (y - a.y) * dy) / (if len > 0.0 { len } else { 1.0 })).clamp(0.0, 1.0)
+        best = best.min((x - a.x - t * dx).hypot(y - a.y - t * dy))
+        j = i
+    }
+    best
+}
+
+@derive(Copy)
+struct Reach {
+    index: u64
+    inside: bool
+    area: f64
+    distance: f64
+}
+
+/// How every location with known ground relates to a point.
+fn reaches(map: MapInfo, x: f64, y: f64) -> Vec<Reach> {
+    let out: Vec<Reach> = []
+    for i in 0..map.pois.len() {
+        let p = map.pois[i].clone()
+        if p.is_placeholder() { continue }
+        if p.outline.len() >= 3 {
+            let inside = inside_polygon(p.outline, x, y)
+            out.push(Reach { index: i, inside, area: p.area(), distance: if inside { 0.0 } else { edge_distance(p.outline, x, y) } })
+        } else {
+            let d = (x - p.x).hypot(y - p.y)
+            out.push(Reach { index: i, inside: d <= BARE_RADIUS, area: std.f64.PI * BARE_RADIUS * BARE_RADIUS, distance: (d - BARE_RADIUS).max(0.0) })
+        }
+    }
+    out
+}
+
+/// The location a point belongs to: the smallest outline that holds it, else the nearest one.
+/// None on a map without locations.
+pub fn assign_poi(map: MapInfo, x: f64, y: f64) -> Option<u64> {
+    let best: Option<u64> = .None
+    let best_area = 1e300
+    let best_distance = 1e300
+    let any_inside = false
+    for r in reaches(map, x, y) {
+        if r.inside {
+            if !any_inside || r.area < best_area {
+                best = .Some(r.index)
+                best_area = r.area
+            }
+            any_inside = true
+        } else if !any_inside && r.distance < best_distance {
+            best = .Some(r.index)
+            best_distance = r.distance
+        }
+    }
+    best
+}
+
+/// A point in words: "Energy Bank", "Beside Energy Bank" or "Between Energy Bank and City Hall".
+pub fn place_name(map: MapInfo, x: f64, y: f64) -> str {
+    let all = reaches(map, x, y)
+    if all.is_empty() { return "" }
+    let here: Option<Reach> = .None
+    for r in all {
+        if r.inside && (here is .None || (here is .Some(h) && r.area < h.area)) { here = .Some(r) }
+    }
+    if here is .Some(h) { return map.pois[h.index].name.clone() }
+    all.sort_by { a, b => if a.distance < b.distance { .Less } else if b.distance < a.distance { .Greater } else { .Equal } }
+    let first = map.pois[all[0].index].name.clone()
+    if all.len() < 2 || all[1].distance > all[0].distance * 2.0 + 60.0 { return "Beside $first" }
+    "Between $first and ${map.pois[all[1].index].name}"
+}

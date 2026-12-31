@@ -1,0 +1,218 @@
+//! The Maps page and a location's own page: what the recorded games say about one location, and how it is said. How often
+//! games end there, how it lies to the pull center, and where the rings went next when one was centered on it.
+namespace rp
+
+/// What stands where a number has not been measured yet.
+pub const NO_FIGURE: str = "N/A (PLACEHOLDER)"
+
+/// How many destinations are named before the rest becomes "Elsewhere".
+const DESTINATIONS: u64 = 4
+
+/// One big figure with what it means under it.
+pub struct Figure {
+    figure: str = "",
+    caption: str = "",
+    lines: Vec<str> = [],           // further sentences, in order
+    placeholder: bool = false,
+}
+
+/// Where the next ring went when one was centered here.
+pub struct Step { heading: str, lead: str = "", bars: Vec<Bar> = [], note: str = "" }
+
+pub struct PlacePage {
+    title: str,                     // "Energy Bank (on E-DISTRICT)"
+    zones_lead: str = "",           // COMMON ENDING ZONES, or why there are none
+    zones_missing: str = "",
+    frequency: Figure = Figure {},  // APPEARANCE FREQUENCY
+    frequency_bars: Vec<Bar> = [],  // this location, then an even split; empty for a placeholder
+    pull: Figure = Figure {},       // PULL CENTER RELATION
+    steps: Vec<Step> = [],          // RING TRANSITIONS, or why there are none
+    steps_missing: str = "",
+}
+
+/// The row that says how often games end on a location: the first of Rings 2, 3 and 4 that has been measured.
+priv fn measured(data: DataSet, map: MapInfo, poi: str) -> Option<u64> {
+    for ring in 2..5i64 {
+        if data.stat(map.name, ring, poi) is .Some(row) { if !data.stats[row].is_placeholder() { return .Some(row) } }
+    }
+    .None
+}
+
+/// One recorded game, as the three places its rings were centered and the location under each.
+@derive(Copy)
+priv struct Path { ring3: Point, ring4: Point, end: Point, on3: Option<u64>, on4: Option<u64>, on_end: Option<u64> }
+
+priv fn paths_of(data: DataSet, map: MapInfo) -> Vec<Path> {
+    let out: Vec<Path> = []
+    let .Some(set) = data.games_for(map.name) else { return out }
+    for g in data.games[set].games {
+        let end = Point { x: g.end_x, y: g.end_y }
+        let ring3 = Point { x: g.end_x + g.ring3_dx, y: g.end_y + g.ring3_dy }
+        let ring4 = Point { x: g.end_x + g.ring4_dx, y: g.end_y + g.ring4_dy }
+        out.push(Path { ring3, ring4, end, on3: assign_poi(map, ring3.x, ring3.y), on4: assign_poi(map, ring4.x, ring4.y), on_end: assign_poi(map, end.x, end.y) })
+    }
+    out
+}
+
+priv fn is_at(found: Option<u64>, poi: u64) -> bool { if found is .Some(i) { i == poi } else { false } }
+
+priv fn step_of(map: MapInfo, poi: u64, from: i64, paths: Vec<Path>) -> Step {
+    let name = map.pois[poi].name.clone()
+    let first = from == 3
+    let step = Step { heading: if first { "From Ring 3 to Ring 4" } else { "From Ring 4 to the last ring" } }
+    let count = Vec.filled<i64>(map.pois.len(), 0)
+    let games: i64 = 0
+    let moved: f64 = 0.0
+    for p in paths {
+        if !is_at(if first { p.on3 } else { p.on4 }, poi) { continue }
+        let a = if first { p.ring3 } else { p.ring4 }
+        let b = if first { p.ring4 } else { p.end }
+        games += 1
+        moved += (b.x - a.x).hypot(b.y - a.y)
+        if (if first { p.on4 } else { p.on_end }) is .Some(next) { count[next] += 1 }
+    }
+    if games == 0 { step.lead = "No recorded game had Ring $from centered on $name."; return step }
+
+    let next = if first { "Ring 4 was centered on:" } else { "the last ring closed on:" }
+    let average = meters_in_words(moved / games.to_f64())
+    let stayed = count[poi].to_f64() / games.to_f64()
+    let order: Vec<u64> = []
+    for i in 0..count.len() { if count[i] > 0 { order.push(i) } }
+    order.sort_by { a, b => if count[a] > count[b] { .Less } else if count[a] < count[b] { .Greater } else { .Equal } }
+    let listed: i64 = 0
+    for k in 0..std.num.min(order.len(), DESTINATIONS) {
+        listed += count[order[k]]
+        step.bars.push(small_bar(count[order[k]].to_f64() / games.to_f64(), map.pois[order[k]].name))
+    }
+    if listed < games { step.bars.push(small_bar((games - listed).to_f64() / games.to_f64(), "Elsewhere")) }
+    if games == 1 {
+        step.lead = "In the one recorded game with Ring $from centered on $name, $next"
+        step.note = "The center moved $average."
+    } else {
+        step.lead = "In the ${figure(games)} recorded games with Ring $from centered on $name, $next"
+        step.note = "${if first { "Ring 4 stayed on" } else { "The last ring closed on" }} $name in ${percent(stayed)} of them. The center moved $average on average."
+    }
+    step
+}
+
+priv fn small_bar(share: f64, label: str) -> Bar { Bar { share, percent: if share < 0.005 { "<1%" } else { percent(share) }, label: label.clone() } }
+
+/// `how_to_edit` is said after a file's name where a number is missing: how to change the data files.
+pub fn place_page(data: DataSet, map_index: u64, poi_index: u64, how_to_edit: str) -> Option<PlacePage> {
+    if map_index >= data.maps.len() || poi_index >= data.maps[map_index].pois.len() { return .None }
+    let map = data.maps[map_index]
+    let poi = map.pois[poi_index]
+    let name = poi.name.clone()
+    let on = map_in_words(map.name)
+    let page = PlacePage { title: "$name (on ${map.name})" }
+    let no_point = "$name has no point on the map yet"
+    let give_point = "Give it an x and a y in maps.json$how_to_edit"
+    page.frequency_of(data, map, name, on, how_to_edit)
+    if poi.is_placeholder() {
+        page.zones_missing = "$no_point, so no ring can be centered on it. $give_point"
+        page.steps_missing = "$no_point, so no ring can be counted as centered on it. $give_point"
+        page.pull = Figure { figure: NO_FIGURE, caption: "$no_point, so its distance to the pull center is not known.", lines: [give_point.clone()], placeholder: true }
+        return .Some(page)
+    }
+    page.zones_lead = "Where the last ring closes when Ring 2 is centered on $name:"
+    let paths = paths_of(data, map)
+    page.pull = pull_of(map, poi_index, paths)
+    if paths.is_empty() { page.steps_missing = "There are no recorded games for $on. Add them to recordedGames.json$how_to_edit" }
+    else { page.steps = [step_of(map, poi_index, 3, paths), step_of(map, poi_index, 4, paths)] }
+    .Some(page)
+}
+
+priv fn PlacePage.frequency_of(mut page: PlacePage, data: DataSet, map: MapInfo, name: str, on: str, how_to_edit: str) {
+    let .Some(mine) = measured(data, map, name) else {
+        page.frequency = Figure { figure: NO_FIGURE, caption: "No share has been measured for $name.", lines: ["Add its probability and sample size to zoneStats.json$how_to_edit"], placeholder: true }
+        return
+    }
+    let share = data.stats[mine].probability
+    let rank: i64 = 1
+    let ranked: i64 = 0
+    for other in map.pois {
+        if measured(data, map, other.name) is .Some(row) { ranked += 1; if data.stats[row].probability > share { rank += 1 } }
+    }
+    let even = 1.0 / ranked.to_f64()
+    page.frequency.figure = share_in_words(share)
+    page.frequency.caption = "of the ${figure(data.stats[mine].sample_size)} recorded games on $on ended on $name."
+    page.frequency.lines = [if ranked > 1 { "Rank $rank of $ranked locations on $on. An even split would give each ${share_in_words(even)}." } else { "The only location on $on with a measured share." }]
+    page.frequency_bars.push(Bar { share, percent: share_in_words(share), label: name.clone() })
+    if ranked > 1 { page.frequency_bars.push(Bar { share: even, percent: share_in_words(even), label: "Even split" }) }
+}
+
+priv fn pull_of(map: MapInfo, poi_index: u64, paths: Vec<Path>) -> Figure {
+    let poi = map.pois[poi_index]
+    let name = poi.name.clone()
+    let c = map.pull_center
+    let at = Point { x: poi.x, y: poi.y }
+    let distance = (at.x - c.x).hypot(at.y - c.y)
+    let endings: i64 = 0                    // recorded games whose last ring closed here
+    let sum: f64 = 0.0
+    let sum_closer: f64 = 0.0               // how much closer to the pull center their Ring 3 was than the ending
+    for p in paths {
+        if !is_at(p.on_end, poi_index) { continue }
+        let far = (p.end.x - c.x).hypot(p.end.y - c.y)
+        endings += 1
+        sum += far
+        sum_closer += far - (p.ring3.x - c.x).hypot(p.ring3.y - c.y)
+    }
+    let side = compass_side(c, at).lower()
+    let on_it = distance < 5.0
+    let sits = "$name sits on the pull center (the cross), measured from its name on the map."
+    let f = Figure {}
+    if endings > 0 {
+        f.figure = meters_in_words(sum / endings.to_f64())
+        f.caption = if endings == 1 { "Distance from the pull center to the one recorded ending on $name." } else { "Average distance from the pull center to the ${figure(endings)} recorded endings on $name." }
+        f.lines.push(if on_it { sits } else { "$name is ${meters_in_words(distance)} $side of the pull center (the cross), measured from its name on the map." })
+    } else {
+        f.figure = meters_in_words(distance)
+        let where_it_is = if on_it { sits } else { "From the pull center (the cross) $side to $name, measured to its name on the map." }
+        f.caption = "$where_it_is No recorded game ended on $name, so there is no average over endings."
+    }
+    // the engine's rule: the pull on a ring grows with how far the ring would reach from the pull center
+    let pull = if map.pull_outer > map.pull_inner { ((distance + map.ring_radii[1] - map.pull_inner) / (map.pull_outer - map.pull_inner)).clamp(0.0, 1.0) } else { 0.0 }
+    f.lines.push(if pull <= 0.0 { "This close to the pull center, rings are not pushed: Ring 2 can sit anywhere around a Ring 3 centered here." }
+        else if pull >= 1.0 { "This far out the pull is total: Ring 2 is pushed as far toward the pull center as it goes, so a Ring 3 centered here sits at Ring 2's far edge." }
+        else { "The pull is at ${percent(pull)} here: Ring 2 leans toward the pull center around a Ring 3 centered here." })
+    if endings > 0 {
+        let closer = sum_closer / endings.to_f64()
+        let those = if endings == 1 { "In that game" } else { "In those games" }
+        let average = if endings == 1 { "" } else { ", on average" }
+        f.lines.push(if closer.abs() < 2.5 { "$those Ring 3 was centered as far from the pull center as the ending$average." }
+            else { "$those Ring 3 was centered ${meters_in_words(closer.abs())} ${if closer > 0.0 { "closer to" } else { "farther from" }} the pull center than the ending$average." })
+    }
+    f
+}
+
+// ---- A map on the Maps page
+
+/// `fill`: length of its bar, 0 to 1, against the map's most frequent location; -1: not measured.
+pub struct MapLine { poi: u64, name: str, figure: str, fill: f64 }
+
+pub fn map_summary(data: DataSet, index: u64) -> str {
+    let map = data.maps[index]
+    let games = if data.games_for(map.name) is .Some(set) { data.games[set].games.len().to_i64() } else { 0 }
+    let places = map.pois.len()
+    let recorded = if games == 0 { "no recorded games" } else { "${figure(games)} recorded ${if games == 1 { "game" } else { "games" }}" }
+    "$places ${if places == 1 { "location" } else { "locations" }}, $recorded${if map.geometry_placeholder { ", placeholder geometry" } else { "" }}"
+}
+
+/// The map's locations, in the order of the alphabet.
+pub fn map_lines(data: DataSet, index: u64) -> Vec<MapLine> {
+    let map = data.maps[index]
+    let most: f64 = 0.0
+    let shares: Vec<Option<f64>> = []
+    for p in map.pois {
+        let share: Option<f64> = if measured(data, map, p.name) is .Some(row) { .Some(data.stats[row].probability) } else { .None }
+        if share is .Some(v) { most = most.max(v) }
+        shares.push(share)
+    }
+    let lines: Vec<MapLine> = []
+    for i in 0..map.pois.len() {
+        let name = map.pois[i].name.clone()
+        lines.push(if shares[i] is .Some(v) { MapLine { poi: i, name, figure: share_in_words(v), fill: if most > 0.0 { v / most } else { 0.0 } } } else { MapLine { poi: i, name, figure: NO_FIGURE, fill: -1.0 } })
+    }
+    lines.sort_by { a, b => a.name.lower().cmp(b.name.lower()) }
+    lines
+}

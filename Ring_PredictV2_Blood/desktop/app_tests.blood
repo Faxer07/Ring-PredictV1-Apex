@@ -1,0 +1,203 @@
+/// The whole program without its window: what a player does, and what comes of it. The controls are worked by keyboard.
+namespace rp.desk.app_tests
+
+const ROOT: str = "target/test-app"
+const RES: str = "../Ring_PredictV2/resources"
+const SCREENS: str = "../Ring_PredictV2/tests/fixtures/screens"
+
+priv fn same<T: std.Eq + std.Show>(got: T, want: T) needs { std.test.Asserts } { std.test.assert_eq("got $got instead of $want", got, want) }
+
+/// Windows, for the tests: ALT+Z may be in another program's hands.
+layer Desk(taken: bool): rp.desk.Keys {
+    fn take(_id: u64, modifiers: u32, code: u32) -> bool { !(taken && modifiers == 1 && code == 0x5A) }
+    fn give_back(_id: u64) {}
+}
+struct Stage { app: rp.desk.App, reader: rp.desk.Reader, now: i64 = 1000, screen: str = "" }
+
+fn fonts() -> Vec<Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<Vec<u8>> = []
+    for f in rp.desk.FONT_FILES { out.push(std.sys.Fs.read_os(std.path.OsPath.from_str("$RES/fonts/$f"))?) }
+    out
+}
+fn stage(name: str) -> Stage needs { std.sys.Fs, rp.desk.Keys } fails { std.sys.IoError, text.font.Error, rp.DataError } {
+    try { std.sys.Fs.remove_tree("$ROOT/$name")? } catch { _ => {} }
+    let file = "$ROOT/$name/config.json"
+    let app = rp.desk.App.new(rp.desk.Paper.new(fonts()?)?, rp.desk.Paper.new(fonts()?)?, rp.desk.load_settings(file), file, rp.desk.Store.new("$ROOT/$name/data", "../Ring_PredictV2/data"), "$RES/images")?
+    let s = Stage { reader: rp.desk.Reader { folders: app.images.clone() }, app }
+    s.app.overlay.place = rp.desk.box_at(0, 0, 440, 190)
+    s.pass(100)
+    s
+}
+/// What the windows and the reader do for the program.
+fn Stage.work(mut s: Stage) needs { std.sys.Fs, rp.desk.Keys } {
+    loop {
+        let asks = std.mem.replace(mut s.app.asks, [])
+        for a in asks {
+            if a == .Look {
+                let shots: Vec<rp.desk.Shot> = []
+                if rp.desk.open_file(s.screen, true) is .Some(p) { shots.push(p) }
+                s.app.looked(shots, [])
+            } else { s.app.asks.push(a); return }
+        }
+        let .Some(t) = s.app.next_task() else { return }
+        match move t {
+            .Learn(d) => s.reader.learn(d),
+            .Read(j) => { let a = s.reader.read(move j); s.app.answered(move a) }
+        }
+    }
+}
+fn Stage.paint(mut s: Stage) needs { std.sys.Fs, rp.desk.Keys } { s.app.ui.now = s.now; s.app.paint(1440, 940, 1.0) }
+fn Stage.pass(mut s: Stage, ms: i64) needs { std.sys.Fs, rp.desk.Keys } {
+    let until = s.now + ms
+    while s.now < until { s.now += 50; s.app.tick(s.now, false); s.work() }
+    s.paint()
+}
+fn Stage.key(mut s: Stage, code: u32, ctrl: bool = false, alt: bool = false, shift: bool = false) needs { std.sys.Fs, rp.desk.Keys } {
+    s.app.ui.keys.push(rp.desk.Press { code, ctrl, alt, shift })
+    s.paint()
+    s.work()
+    s.paint()
+}
+/// Uses a control: gives it the keyboard and presses ENTER.
+fn Stage.use(mut s: Stage, id: str) needs { std.sys.Fs, rp.desk.Keys } { s.app.ui.focus = id.clone(); s.key(0x0D) }
+
+test "a picture is read, read again as another map, moved to another ring, and confirmed" {
+    provide { std.sys.Host, Desk(false) } {
+        let s = stage("read")?
+        s.app.read_file("$SCREENS/storm-point-1-scanned.webp")
+        s.work()
+        s.paint()
+        assert s.app.pending
+        same(s.app.s.map_name(), "STORM POINT")
+        let first = s.app.s.results.basis.clone()
+        // the list: open, up one, take it
+        s.use("read map")
+        s.key(0x26)
+        s.key(0x0D)
+        s.pass(200)
+        assert s.app.pending
+        assert s.app.s.map_name() != "STORM POINT"
+        s.use("read map")
+        s.key(0x28)
+        s.key(0x0D)
+        s.pass(200)
+        same(s.app.s.map_name(), "STORM POINT")
+        same(s.app.s.results.basis, first)
+        s.use("read ring")
+        s.key(0x28)
+        s.key(0x0D)
+        same(s.app.read.newest_ring(), 3)
+        same(s.app.s.stage, 3)
+        s.use("confirm")
+        assert !s.app.pending
+        same(s.app.s.stage, 3)
+        assert s.app.status.text.starts_with("Confirmed")
+        assert s.app.s.has_placed_rings()
+        s.use("new game")
+        assert !s.app.s.has_placed_rings()
+    }
+}
+
+test "a discarded reading leaves everything as it was" {
+    provide { std.sys.Host, Desk(false) } {
+        let s = stage("discard")?
+        let map = s.app.s.map_name().clone()
+        let basis = s.app.s.results.basis.clone()
+        s.app.read_file("$SCREENS/storm-point-1-scanned.webp")
+        s.work()
+        s.paint()
+        assert s.app.s.map_name() != map
+        s.use("discard")
+        assert !s.app.pending
+        same(s.app.s.map_name(), map)
+        same(s.app.s.results.basis, basis)
+    }
+}
+
+test "the hotkey reads the screen, and says so when there is no map" {
+    provide { std.sys.Host, Desk(false) } {
+        let s = stage("hotkey")?
+        s.screen = "$SCREENS/storm-point-1-scanned.webp"
+        s.app.hotkey(0)
+        assert s.app.busy()
+        s.pass(3000)
+        assert !s.app.busy()
+        assert s.app.pending
+        same(s.app.s.map_name(), "STORM POINT")
+        s.use("discard")
+        s.screen = "../Ring_PredictV2/tests/fixtures/photos/no-map.jpg"
+        s.app.hotkey(0)
+        s.pass(6000)
+        assert !s.app.busy()
+        same(s.app.status.text, "No map detected — open the map and try again.")
+        assert !s.app.miss_art.is_empty()
+        s.app.save_pictures("$ROOT/hotkey/saw.png")
+        assert std.sys.Fs.exists("$ROOT/hotkey/saw.png")?
+        s.use("close pictures")
+        assert s.app.miss_art.is_empty()
+    }
+}
+
+test "a hotkey is recorded, kept, refused when it is taken, and put back" {
+    provide { std.sys.Host, Desk(false) } {
+        let s = stage("keys")?
+        s.app.go(.Settings)
+        s.paint()
+        s.use("field 0")
+        assert s.app.recording is .Some(_)
+        s.key(0x4B, true, false, true)
+        assert s.app.recording is .None
+        same(s.app.keys.binding(.Capture).text(), "CTRL+SHIFT+K")
+        same(rp.desk.load_settings("$ROOT/keys/config.json").capture, "CTRL+SHIFT+K")
+        s.use("field 0")
+        s.key(0x59, false, true)                                // ALT+Y is the other one's
+        same(s.app.keys.binding(.Capture).text(), "CTRL+SHIFT+K")
+        assert s.app.refused != ""
+        s.key(0x1B)
+        s.use("reset hotkeys")
+        same(s.app.keys.binding(.Capture).text(), "ALT+Z")
+    }
+}
+
+test "a hotkey that another program has is told at the start" {
+    provide { std.sys.Host, Desk(true) } {
+        let s = stage("taken")?
+        assert s.app.keys.error(.Capture).starts_with("ALT+Z could not be registered")
+    }
+}
+
+test "data comes in and goes out through Settings" {
+    provide { std.sys.Host, Desk(false) } {
+        let s = stage("data")?
+        s.app.go(.Settings)
+        s.app.exported("$ROOT/data/out")
+        assert std.sys.Fs.exists("$ROOT/data/out/recordedGames.json")?
+        std.sys.Fs.write_atomic("$ROOT/data/bad.json", "{}")?
+        s.app.imported(["$ROOT/data/bad.json"])
+        assert s.app.data_notice.problem
+        same(s.app.s.data.maps.len(), 5)
+        s.app.imported(["$ROOT/data/out/maps.json"])
+        assert !s.app.data_notice.problem
+        s.pass(500)
+        same(s.app.s.data.maps.len(), 5)
+    }
+}
+
+test "the overlay goes on and off, and keeps its place" {
+    provide { std.sys.Host, Desk(false) } {
+        let s = stage("overlay")?
+        s.app.show_overlay(true)                                // as at the start
+        s.app.hotkey(1)
+        assert !s.app.overlay.wanted
+        s.app.hotkey(1)
+        assert s.app.overlay.wanted
+        let screen = rp.desk.box_at(0, 0, 1920, 1040)
+        s.app.set_adjusting(true)
+        s.app.overlay.mouse(100.0, 100.0, 100, 100, screen)
+        s.app.overlay.mouse_down(100, 100)
+        s.app.overlay.mouse(100.0, 100.0, 150, 180, screen)
+        s.app.overlay_let_go()
+        let .Some(kept) = rp.desk.load_settings("$ROOT/overlay/config.json").place else { std.test.fail_msg("no place was kept"); return }
+        assert kept == rp.desk.box_at(50, 80, 440, 190)
+    }
+}

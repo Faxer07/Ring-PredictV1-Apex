@@ -1,0 +1,363 @@
+//! Points that stand out in a picture, such as corners of buildings and ends of roads, and a description of what
+//! surrounds each of them. The method is SIFT (David Lowe, 2004). North is always at the top of the game's map, so points
+//! are described as they stand, or as if the picture were turned back by a given angle.
+namespace rp.vision
+
+const LAYERS: u64 = 3               // sizes looked at while the picture halves once
+const SIGMA: f64 = 1.6
+const CONTRAST: f32 = 0.05
+const EDGE: f32 = 10.0
+const BORDER: u64 = 5
+/// How many numbers describe a point.
+pub const LOOK: u64 = 128
+/// The length of every description.
+pub const UNIT: f64 = 4096.0
+
+/// A point that stands out. Its place is in pixels of the picture, counted from the middle of the first one.
+@derive(Copy)
+pub struct Spot {
+    x: f32,
+    y: f32,
+    size: f32,
+    strength: f32,
+    octave: u32,                    // the first one is of the picture at twice its size
+    layer: u32,
+}
+
+/// The picture blurred more and more, at half the size each time.
+pub struct Pyramid { octaves: Vec<Vec<Plane>> }
+
+/// Points and what they look like. Two descriptions are the more alike, the larger the sum of the products of their
+/// numbers is.
+pub struct Points {
+    at: Vec<rp.Point>,
+    looks: Vec<i16>,                // LOOK numbers for each point
+}
+
+pub fn Points.none() -> Points { Points { at: [], looks: [] } }
+pub fn Points.len(p: Points) -> u64 { p.at.len() }
+
+// ---- Finding them
+
+priv fn doubled(p: Plane) -> Plane { p.enlarged(p.w * 2, p.h * 2) }
+
+priv fn halved(p: Plane) -> Plane {
+    let out = Plane.zero(std.num.max(p.w / 2, 1), std.num.max(p.h / 2, 1))
+    for y in 0..out.h {
+        let from = p.row(y * 2)
+        let to: [f32] = out.px.slice_mut(y * out.w, (y + 1) * out.w)
+        for x in 0..out.w { to[x] = from[x * 2] }
+    }
+    out
+}
+
+/// The points that stand out in a gray picture where `usable` is not 0, with the pyramid to describe them from.
+/// `usable` may be empty: then all of the picture is.
+pub fn stand_out(gray: Plane, usable: Plane) -> (Vec<Spot>, Pyramid) {
+    let spots: Vec<Spot> = []
+    let octaves: Vec<Vec<Plane>> = []
+    if gray.w == 0 || gray.h == 0 { return (move spots, Pyramid { octaves: move octaves }) }
+    let steps: Vec<f64> = []
+    for i in 1..(LAYERS + 3) {
+        let before = SIGMA * (2.0f64).pow((i - 1).to_f64() / LAYERS.to_f64())
+        let after = before * (2.0f64).pow(1.0 / LAYERS.to_f64())
+        steps.push((after * after - before * before).sqrt())
+    }
+    let next = doubled(gray).blurred((SIGMA * SIGMA - 1.0).sqrt(), .Mirrored)
+    let many = (std.num.min(gray.w, gray.h) * 2).to_f64().log2() - 2.0
+    let count = std.num.max(whole(many), 0).to_u64()
+    for o in 0..count {
+        let planes: Vec<Plane> = [next.clone()]
+        for i in 0..steps.len() { planes.push(planes[i].blurred(steps[i], .Mirrored)) }
+        next = halved(planes[LAYERS])
+        find_in(planes, o.to_u32(), mut spots)
+        // only the middle ones are needed to describe points from
+        planes.truncate(LAYERS + 1)
+        octaves.push(move planes)
+        if next.w <= 2 * BORDER || next.h <= 2 * BORDER { break }
+    }
+    for s in mut spots { s.x *= 0.5; s.y *= 0.5; s.size *= 0.5 }
+    if usable.w > 0 {
+        spots = spots.filter({ s => usable.at(std.num.min((s.x + 0.5).to_u64(), usable.w - 1), std.num.min((s.y + 0.5).to_u64(), usable.h - 1)) != 0.0 })
+    }
+    spots.sort_by { a, b =>
+        if a.x != b.x { if a.x < b.x { .Less } else { .Greater } }
+        else if a.y != b.y { if a.y < b.y { .Less } else { .Greater } }
+        else if a.size != b.size { if a.size > b.size { .Less } else { .Greater } }
+        else { .Equal }
+    }
+    // a place found from two layers is listed once
+    let once = Vec.with_capacity<Spot>(spots.len())
+    for s in spots {
+        if once.len() > 0 {
+            let last = once[once.len() - 1]
+            if same(last, s) { continue }
+        }
+        once.push(s)
+    }
+    (move once, Pyramid { octaves: move octaves })
+}
+
+priv fn same(a: Spot, b: Spot) -> bool {
+    (a.x * 10.0).round_ties_even() == (b.x * 10.0).round_ties_even() && (a.y * 10.0).round_ties_even() == (b.y * 10.0).round_ties_even()
+        && (a.size * 10.0).round_ties_even() == (b.size * 10.0).round_ties_even()
+}
+
+/// The points that stand out most, in this order.
+pub fn strongest_first(mut spots: Vec<Spot>, most: u64) {
+    spots.sort_by { a, b => if a.strength > b.strength { .Less } else if a.strength < b.strength { .Greater } else { .Equal } }
+    if spots.len() > most { spots.truncate(most) }
+}
+
+/// Places that differ more from their blurred surroundings than all their neighbors do, in place and in size.
+priv fn find_in(planes: Vec<Plane>, octave: u32, mut spots: Vec<Spot>) {
+    let w = planes[0].w
+    let h = planes[0].h
+    if w <= 2 * BORDER || h <= 2 * BORDER { return }
+    let gaps = Vec.with_capacity<Plane>(LAYERS + 2)
+    for i in 0..(LAYERS + 2) { gaps.push(difference(planes[i + 1], planes[i])) }
+    let least = std.simd.f32x8.splat(2.0)
+    for layer in 1..(LAYERS + 1) {
+        let here: [f32] = gaps[layer].px.view_of()
+        let below: [f32] = gaps[layer - 1].px.view_of()
+        let above: [f32] = gaps[layer + 1].px.view_of()
+        for y in BORDER..(h - BORDER) {
+            let x = BORDER
+            let end = w - BORDER
+            while x < end {
+                let i = y * w + x
+                if x + 8 <= end {
+                    if (std.simd.f32x8.load_slice(here, i).abs() > least).bitmask() == 0 { x += 8; continue }
+                }
+                let stop = std.num.min(x + 8, end)
+                while x < stop {
+                    let i = y * w + x
+                    let v = here[i]
+                    if v.abs() > 2.0 && is_peak(v, here, below, above, i, w) {
+                        if settled(gaps, octave, layer, x, y) is .Some(s) { spots.push(s) }
+                    }
+                    x += 1
+                }
+            }
+        }
+    }
+}
+
+priv fn difference(a: Plane, b: Plane) -> Plane {
+    let out = a.clone()
+    add_scaled(mut out.px.view_of_mut(), b.px.view_of(), -1.0)
+    out
+}
+
+@inline
+priv fn is_peak(v: f32, here: [f32], below: [f32], above: [f32], i: u64, w: u64) -> bool {
+    let s: f32 = if v > 0.0 { 1.0 } else { -1.0 }
+    let top = v * s
+    if here[i - 1] * s > top || here[i + 1] * s > top { return false }
+    for r in 0..3u64 {
+        let k = i + r * w - w - 1
+        if here[k] * s > top || here[k + 1] * s > top || here[k + 2] * s > top { return false }
+        if below[k] * s > top || below[k + 1] * s > top || below[k + 2] * s > top { return false }
+        if above[k] * s > top || above[k + 1] * s > top || above[k + 2] * s > top { return false }
+    }
+    true
+}
+
+/// Moves a peak to its place between the pixels. None when it is faint, or lies along an edge.
+priv fn settled(gaps: Vec<Plane>, octave: u32, layer0: u64, x0: u64, y0: u64) -> Option<Spot> {
+    let unit: f32 = 1.0 / 255.0
+    let w = gaps[0].w
+    let h = gaps[0].h
+    let layer = layer0
+    let x = x0
+    let y = y0
+    let xi: f32 = 0.0
+    let xr: f32 = 0.0
+    let xc: f32 = 0.0
+    let turn: u64 = 0
+    while turn < 5 {
+        let here = gaps[layer].px.view_of()
+        let below = gaps[layer - 1].px.view_of()
+        let above = gaps[layer + 1].px.view_of()
+        let i = y * w + x
+        let dx = (here[i + 1] - here[i - 1]) * unit * 0.5
+        let dy = (here[i + w] - here[i - w]) * unit * 0.5
+        let ds = (above[i] - below[i]) * unit * 0.5
+        let twice = here[i] * 2.0
+        let dxx = (here[i + 1] + here[i - 1] - twice) * unit
+        let dyy = (here[i + w] + here[i - w] - twice) * unit
+        let dss = (above[i] + below[i] - twice) * unit
+        let dxy = (here[i + w + 1] - here[i + w - 1] - here[i - w + 1] + here[i - w - 1]) * unit * 0.25
+        let dxs = (above[i + 1] - above[i - 1] - below[i + 1] + below[i - 1]) * unit * 0.25
+        let dys = (above[i + w] - above[i - w] - below[i + w] + below[i - w]) * unit * 0.25
+        // three equations, by determinants
+        let a = dyy * dss - dys * dys
+        let b = dxy * dss - dys * dxs
+        let c = dxy * dys - dyy * dxs
+        let det = dxx * a - dxy * b + dxs * c
+        if det == 0.0 { xc = 0.0; xr = 0.0; xi = 0.0 } else {
+            xc = -(dx * a - dxy * (dy * dss - dys * ds) + dxs * (dy * dys - dyy * ds)) / det
+            xr = -(dxx * (dy * dss - dys * ds) - dx * b + dxs * (dxy * ds - dy * dxs)) / det
+            xi = -(dxx * (dyy * ds - dy * dys) - dxy * (dxy * ds - dy * dxs) + dx * c) / det
+        }
+        if xi.abs() < 0.5 && xr.abs() < 0.5 && xc.abs() < 0.5 { break }
+        if !(xi.abs() < 1.0e6) || !(xr.abs() < 1.0e6) || !(xc.abs() < 1.0e6) { return .None }
+        let nx = x.to_i64() + xc.round_ties_even().to_i64()
+        let ny = y.to_i64() + xr.round_ties_even().to_i64()
+        let nl = layer.to_i64() + xi.round_ties_even().to_i64()
+        let edge = BORDER.to_i64()
+        if nl < 1 || nl > LAYERS.to_i64() || nx < edge || nx >= w.to_i64() - edge || ny < edge || ny >= h.to_i64() - edge { return .None }
+        x = nx.to_u64()
+        y = ny.to_u64()
+        layer = nl.to_u64()
+        turn += 1
+    }
+    if turn >= 5 { return .None }
+    let here = gaps[layer].px.view_of()
+    let i = y * w + x
+    let dx = (here[i + 1] - here[i - 1]) * unit * 0.5
+    let dy = (here[i + w] - here[i - w]) * unit * 0.5
+    let ds = (gaps[layer + 1].px[i] - gaps[layer - 1].px[i]) * unit * 0.5
+    let contrast = here[i] * unit + (dx * xc + dy * xr + ds * xi) * 0.5
+    if contrast.abs() * LAYERS.to_f32() < CONTRAST { return .None }
+    let twice = here[i] * 2.0
+    let dxx = (here[i + 1] + here[i - 1] - twice) * unit
+    let dyy = (here[i + w] + here[i - w] - twice) * unit
+    let dxy = (here[i + w + 1] - here[i + w - 1] - here[i - w + 1] + here[i - w - 1]) * unit * 0.25
+    let sum = dxx + dyy
+    let det = dxx * dyy - dxy * dxy
+    if det <= 0.0 || sum * sum * EDGE >= (EDGE + 1.0) * (EDGE + 1.0) * det { return .None }
+    let scale = (1u64 << octave.to_u64()).to_f32()
+    let size = SIGMA.to_f32() * ((layer.to_f32() + xi) / LAYERS.to_f32()).exp2() * scale * 2.0
+    .Some(Spot { x: (x.to_f32() + xc) * scale, y: (y.to_f32() + xr) * scale, size, strength: contrast.abs(), octave, layer: layer.to_u32() })
+}
+
+// ---- Describing them
+
+/// What the points look like once the picture is turned back by `turn` degrees.
+pub fn describe(pyramid: Pyramid, spots: [Spot], turn: f64) -> Points {
+    let out = Points { at: Vec.with_capacity<rp.Point>(spots.len), looks: Vec.with_capacity<i16>(spots.len * LOOK) }
+    let hist = Vec.filled<f32>(6 * 6 * 9, 0.0)
+    let falling = Vec.filled<f32>(256, 0.0)
+    for s in spots {
+        out.at.push(rp.Point { x: s.x.to_f64() + 0.5, y: s.y.to_f64() + 0.5 })
+        describe_one(pyramid, s, turn, mut hist, mut falling, mut out.looks)
+    }
+    out
+}
+
+/// Degrees from 0 to 360, to a third of a degree.
+@inline
+priv fn direction(y: f32, x: f32) -> f32 {
+    let ax = x.abs()
+    let ay = y.abs()
+    let steep = ay > ax
+    let c = if steep { ax / (ay + 2.2204460e-16) } else { ay / (ax + 2.2204460e-16) }
+    let cc = c * c
+    let a = (((-2.6767373 * cc + 8.9140005) * cc - 18.667446) * cc + 57.283627) * c
+    if steep { a = 90.0 - a }
+    if x < 0.0 { a = 180.0 - a }
+    if y < 0.0 { a = 360.0 - a }
+    a
+}
+
+/// The line of the grid at or before a place from -1 to 4, counted from 0.
+@inline
+pub fn grid_line(place: f32) -> u64 {
+    // One more makes it positive, and then cutting off is rounding down. A place just below 4 becomes 5 by that, though.
+    std.num.min((place + 1.0).to_u64(), 4)
+}
+
+priv fn describe_one(pyramid: Pyramid, s: Spot, turn: f64, mut hist: [f32], mut falling: [f32], mut looks: Vec<i16>) {
+    let img = pyramid.octaves[s.octave.to_u64()][s.layer.to_u64()]
+    let scale = 2.0f32 / (1u64 << s.octave.to_u64()).to_f32()
+    let px = (s.x * scale).round_ties_even().to_i64()
+    let py = (s.y * scale).round_ties_even().to_i64()
+    let cell = 3.0f32 * (s.size * scale * 0.5)
+    let far = (cell * 1.4142135 * 5.0 * 0.5).round_ties_even().to_i64()
+    let reach = std.num.min(std.num.min(far, (img.w * img.w + img.h * img.h).to_f64().sqrt().to_i64()), 255)
+    // the angle runs the other way round in the description
+    let ori = if turn == 0.0 { 0.0f32 } else { (360.0 - turn).to_f32() }
+    let (sin, cos) = (ori.to_f64() * std.f64.PI / 180.0).sin_cos()
+    let ct = cos.to_f32() / cell
+    let st = sin.to_f32() / cell
+    for k in 0..(reach + 1).to_u64() {
+        let t = k.to_f32() / cell
+        falling[k] = (-(t * t) / 8.0).exp()
+    }
+    std.slice.fill<f32>(mut hist, 0.0)
+    let data: [f32] = img.px.view_of()
+    let w = img.w.to_i64()
+    let h = img.h.to_i64()
+    let i = std.num.max(-reach, 1 - py)
+    let last_i = std.num.min(reach, h - 2 - py)
+    let first_j = std.num.max(-reach, 1 - px)
+    let last_j = std.num.min(reach, w - 2 - px)
+    while i <= last_i {
+        let fi = i.to_f32()
+        let wi = falling[i.abs().to_u64()]
+        let line = ((py + i) * w + px)
+        let j = first_j
+        while j <= last_j {
+            let fj = j.to_f32()
+            let rb = fj * st + fi * ct + 1.5
+            let cb = fj * ct - fi * st + 1.5
+            if rb > -1.0 && rb < 4.0 && cb > -1.0 && cb < 4.0 {
+                let at = (line + j).to_u64()
+                let dx = data[at + 1] - data[at - 1]
+                let dy = data[at - img.w] - data[at + img.w]
+                let mag = (dx * dx + dy * dy).sqrt() * wi * falling[j.abs().to_u64()]
+                let ob = (direction(dy, dx) - ori) * (8.0 / 360.0)
+                if ob < 0.0 { ob += 8.0 }
+                if ob >= 8.0 { ob -= 8.0 }
+                let r0 = grid_line(rb)
+                let c0 = grid_line(cb)
+                let o0 = std.num.min(ob.to_u64(), 7)
+                let fr = rb + 1.0 - r0.to_f32()
+                let fc = cb + 1.0 - c0.to_f32()
+                let fo = ob - o0.to_f32()
+                let k = (r0 * 6 + c0) * 9 + o0
+                let v1 = mag * fr
+                let v0 = mag - v1
+                let v11 = v1 * fc
+                let v10 = v1 - v11
+                let v01 = v0 * fc
+                let v00 = v0 - v01
+                hist[k] += v00 * (1.0 - fo)
+                hist[k + 1] += v00 * fo
+                hist[k + 9] += v01 * (1.0 - fo)
+                hist[k + 10] += v01 * fo
+                hist[k + 54] += v10 * (1.0 - fo)
+                hist[k + 55] += v10 * fo
+                hist[k + 63] += v11 * (1.0 - fo)
+                hist[k + 64] += v11 * fo
+            }
+            j += 1
+        }
+        i += 1
+    }
+    let raw: [f32; 128] = [0.0; 128]
+    let sum: f32 = 0.0
+    for r in 0..4u64 {
+        for c in 0..4u64 {
+            let k = ((r + 1) * 6 + c + 1) * 9
+            hist[k] += hist[k + 8]
+            for o in 0..8u64 {
+                let v = hist[k + o]
+                raw[(r * 4 + c) * 8 + o] = v
+                sum += v * v
+            }
+        }
+    }
+    let most = sum.sqrt() * 0.2
+    sum = 0.0
+    for k in 0..LOOK { raw[k] = raw[k].min(most); sum += raw[k] * raw[k] }
+    let grow = 512.0f32 / sum.sqrt().max(1.1920929e-7)
+    // the square roots of the shares: with these, the plain distance between two descriptions compares them more fairly
+    let total: f64 = 1.0e-7
+    for k in 0..LOOK {
+        raw[k] = (raw[k] * grow).round_ties_even().min(255.0)
+        total += raw[k].to_f64()
+    }
+    for k in 0..LOOK { looks.push((UNIT * (raw[k].to_f64() / total).sqrt()).round().to_i16()) }
+}

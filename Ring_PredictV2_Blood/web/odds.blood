@@ -1,0 +1,664 @@
+//! The rings, the odds and the words for the page in the browser. The page asks in JSON and is answered in JSON.
+//!
+//! A request names what to do, and an answer brings the view that follows from it:
+//!
+//!   {"do": "data", "texts": [maps, zoneStats, recordedGames]}     the data files' text   -> "info": the maps themselves
+//!   {"do": "view"}                                                nothing but the view
+//!   {"do": "map", "index": 3}    {"do": "stage", "ring": 3}       another map, another ring to place
+//!   {"do": "tap", "x": 900, "y": 1200}                            the ring to be placed goes here (meters)
+//!   {"do": "drag", "ring": 2, "x": .., "y": .., "first": true}    "first" with the first step of a drag: one step for Undo
+//!   {"do": "undo"}    {"do": "newGame"}
+//!   {"do": "reading", "source": "camera", "name": ""}             a picture is about to be read
+//!   {"do": "read", "source": .., "name": .., "opened": true, ...} what came of it: the fields of the reader's answer, and
+//!                                                                 "asked": the map it was compared with alone, if any
+//!   {"do": "ring", "ring": 3}    {"do": "confirm"}    {"do": "discard"}      the answers to "is this right?"
+//!   {"do": "page", "map": 0, "poi": 4}                            a location's page      -> "page"
+//!   {"do": "import", "files": [{name, text}], "inUse": [..3]}     files the user picked  -> "texts", "isNew"
+//!   {"do": "save"}    {"do": "restore", "saved": ..}              the rings, to keep while the page is closed -> "saved"
+//!
+//! An answer may also carry "status", a line to show with its kind (busy, good, info, warn, bad), and "readAs": the page
+//! then has the picture read again, compared with that map alone. What cannot be done is answered with "error".
+namespace rp.web
+
+/// There is no data folder in a browser.
+const IN_SETTINGS: str = ". Settings exports the file and imports it again."
+
+/// A reading that has been put on the map and waits for a yes. DISCARD brings back what was there before. Naming another
+/// map has the picture read again as that one.
+priv struct Waiting {
+    reading: rp.Reading,
+    before: rp.Snapshot,
+    wanted: Option<u64> = .None,    // the map the picture is being compared with again
+    busy: bool = false,             // the reader has it
+}
+
+pub struct Odds { session: rp.Session, ready: bool, waiting: Option<Waiting> }
+
+pub fn Odds.new() -> Odds { Odds { session: rp.Session.new(rp.DataSet { maps: [], stats: [], games: [] }), ready: false, waiting: .None } }
+
+/// What a request led to, beside the view.
+priv struct Answer { status: str = "", kind: str = "", read_as: Option<u64> = .None }
+
+
+// ---- Reading a request
+
+priv fn bad(message: str) -> rp.DataError { rp.DataError { file: "", message: message.clone() } }
+
+priv fn number(v: std.json.Value, key: str) -> f64 fails { rp.DataError } {
+    if v.get_view(key) is .Some(x) { if x.as_f64() is .Some(n) { return n } }
+    fail bad("The request has no number \"$key\"")
+}
+
+priv fn number_or(v: std.json.Value, key: str, other: f64) -> f64 { if v.get_view(key) is .Some(x) { x.as_f64() ?? other } else { other } }
+priv fn text_or(v: std.json.Value, key: str, other: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? other.clone() } else { other.clone() } }
+priv fn yes(v: std.json.Value, key: str, other: bool) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? other } else { other } }
+
+priv fn text(v: std.json.Value, key: str) -> str fails { rp.DataError } {
+    if v.get_view(key) is .Some(x) { if x.as_str() is .Some(s) { return s } }
+    fail bad("The request has no text \"$key\"")
+}
+
+/// A whole number that any other number can be told from.
+priv fn small(n: f64) -> i64 { if n.is_nan() { -1 } else { n.clamp(-1.0e6, 1.0e6).to_i64() } }
+
+/// A place in a list; none when it is negative.
+priv fn place(n: f64) -> Option<u64> { let i = small(n); if i < 0 { .None } else { .Some(i.to_u64()) } }
+
+priv fn three_texts(v: std.json.Value, key: str) -> Vec<str> fails { rp.DataError } {
+    let out: Vec<str> = []
+    if v.get_view(key) is .Some(list) { for i in 0..list.len() { if list.at_view(i) is .Some(x) { if x.as_str() is .Some(s) { out.push(s) } } } }
+    if out.len() != 3 { fail bad("The request needs three texts in \"$key\"") }
+    out
+}
+
+priv fn source_from(name: str) -> rp.Source { if name == "camera" { .Camera } else if name == "screen" { .Screen } else { .File } }
+
+priv fn reading_from(v: std.json.Value) -> rp.Reading fails { rp.DataError } {
+    let rings: Vec<rp.DetectedRing> = []
+    if v.get_view("rings") is .Some(list) {
+        for i in 0..list.len() {
+            let .Some(one) = list.at_view(i) else { continue }
+            let kind = text_or(one, "kind", "next")
+            rings.push(rp.DetectedRing {
+                kind: if kind == "closed" { .Closed } else if kind == "revealed" { .Revealed } else { .Next },
+                n: small(number(one, "n")?), u: number(one, "u")?, v: number(one, "v")?, r: number_or(one, "r", 0.0), score: number_or(one, "score", 0.0),
+            })
+        }
+    }
+    rp.Reading {
+        source: source_from(text_or(v, "source", "file")), name: text_or(v, "name", ""), map: place(number_or(v, "map", -1.0)), asked: place(number_or(v, "asked", -1.0)),
+        strength: number_or(v, "strength", 0.0), hidden: number_or(v, "hidden", 0.0), rings,
+    }
+}
+
+// ---- Small things on their way to the page
+
+priv fn tenth(meters: f64) -> f64 { (meters * 10.0).round() / 10.0 }
+
+priv fn write_index(mut w: std.json.Writer, key: str, i: Option<u64>) { if i is .Some(n) { w.field_u64(key, n) } else { w.field_i64(key, -1) } }
+
+priv fn write_ring(mut w: std.json.Writer, key: str, r: Option<rp.PlacedRing>) {
+    let .Some(p) = r else { w.field_null(key); return }
+    w.key(key)
+    w.begin_object()
+    w.field_i64("n", p.n)
+    w.field_f64("x", p.x)
+    w.field_f64("y", p.y)
+    w.field_bool("example", p.example)
+    w.end_object()
+}
+
+priv fn write_bars(mut w: std.json.Writer, key: str, bars: Vec<rp.Bar>) {
+    w.key(key)
+    w.begin_array()
+    for b in bars {
+        w.begin_object()
+        w.field_f64("share", b.share)
+        w.field_str("percent", b.percent)
+        w.field_str("label", b.label)
+        w.end_object()
+    }
+    w.end_array()
+}
+
+priv fn write_texts(mut w: std.json.Writer, key: str, texts: Vec<str>) {
+    w.key(key)
+    w.begin_array()
+    for t in texts { w.str(t) }
+    w.end_array()
+}
+
+/// Outlines as [[x, y, x, y, ...], ...], to a tenth of a meter.
+priv fn write_outlines(mut w: std.json.Writer, key: str, loops: Vec<Vec<rp.Point>>) {
+    w.key(key)
+    w.begin_array()
+    for l in loops {
+        w.begin_array()
+        for p in l { w.f64(tenth(p.x)); w.f64(tenth(p.y)) }
+        w.end_array()
+    }
+    w.end_array()
+}
+
+priv fn write_point(mut w: std.json.Writer, key: str, p: rp.Point) {
+    w.key(key)
+    w.begin_object()
+    w.field_f64("x", p.x)
+    w.field_f64("y", p.y)
+    w.end_object()
+}
+
+// ---- What does not change while the data stays the same
+
+priv fn write_map(mut w: std.json.Writer, data: rp.DataSet, index: u64) {
+    let m = data.maps[index]
+    w.begin_object()
+    w.field_str("name", m.name)
+    w.field_str("words", rp.map_in_words(m.name))
+    w.field_str("summary", rp.map_summary(data, index))
+    w.field_str("image", m.image)
+    w.field_str("background", m.background)
+    w.field_f64("size", m.size_meters)
+    w.key("radii")
+    w.begin_array()
+    for k in 0..5u64 { w.f64(m.ring_radii[k]) }
+    w.end_array()
+    w.key("view")
+    w.begin_object()
+    w.field_f64("x", m.view_center.x)
+    w.field_f64("y", m.view_center.y)
+    w.field_f64("span", m.view_span)
+    w.end_object()
+    write_point(mut w, "pull", m.pull_center)
+    w.key("pois")
+    w.begin_array()
+    for p in m.pois {
+        w.begin_object()
+        w.field_str("name", p.name)
+        w.field_f64("x", p.x)
+        w.field_f64("y", p.y)
+        w.key("outline")
+        w.begin_array()
+        for q in p.outline { w.f64(q.x); w.f64(q.y) }
+        w.end_array()
+        w.field_f64("area", p.area())
+        w.field_bool("placeholder", p.is_placeholder())
+        w.end_object()
+    }
+    w.end_array()
+    w.key("lines")
+    w.begin_array()
+    for l in rp.map_lines(data, index) {
+        w.begin_object()
+        w.field_u64("poi", l.poi)
+        w.field_str("name", l.name)
+        w.field_str("figure", l.figure)
+        w.field_f64("fill", l.fill)
+        w.end_object()
+    }
+    w.end_array()
+    w.end_object()
+}
+
+priv fn write_info(mut w: std.json.Writer, data: rp.DataSet) {
+    w.key("info")
+    w.begin_object()
+    w.key("maps")
+    w.begin_array()
+    for i in 0..data.maps.len() { write_map(mut w, data, i) }
+    w.end_array()
+    w.key("spots")                                              // per ring: radius of a numbered spot
+    w.begin_object()
+    for n in 2..5i64 { w.field_f64("$n", rp.stage_tuning(n).spot) }
+    w.end_object()
+    w.key("slack")                                              // and the allowance for an inexact tap
+    w.begin_object()
+    for n in 2..5i64 { w.field_f64("$n", rp.stage_tuning(n).tap) }
+    w.end_object()
+    w.end_object()
+}
+
+// ---- What follows from the rings
+
+priv fn write_odds(mut w: std.json.Writer, s: rp.Session) {
+    let r = s.results
+    let p = s.prediction
+    w.key("odds")
+    w.begin_object()
+    w.field_bool("has", r.has_prediction)
+    w.field_i64("ring", r.ring)
+    w.field_str("mapName", r.map_name)
+    w.field_str("warning", r.warning)
+    w.field_str("warningKind", if r.warning == "" { "" } else if r.has_prediction { "rare" } else if r.clash { "clash" } else { "none" })
+    w.key("spots")
+    w.begin_array()
+    for spot in r.spots {
+        w.begin_object()
+        w.field_f64("p", spot.p)
+        w.field_f64("x", spot.x)
+        w.field_f64("y", spot.y)
+        w.field_str("percent", spot.percent)
+        w.field_str("place", spot.location)
+        w.field_str("offset", spot.offset)
+        w.field_str("line", spot.line)
+        w.end_object()
+    }
+    w.end_array()
+    w.field_str("why", r.explanation)
+    w.field_str("basis", r.basis)
+    write_bars(mut w, "where", r.histogram)
+    w.field_str("accuracyHeading", r.accuracy_heading)
+    write_bars(mut w, "accuracy", r.accuracy)
+    w.field_str("accuracyNote", r.accuracy_note)
+    w.field_f64("limit", p.limit)
+    write_outlines(mut w, "most", rp.contour(p, p.level80))
+    write_outlines(mut w, "half", rp.contour(p, p.level50))
+    w.end_object()
+}
+
+/// The place of a spot as a name: "Energy Bank".
+priv fn place_of(s: rp.Session, spot: rp.SpotLine) -> str { if s.map is .Some(i) { rp.place_name(s.data.maps[i], spot.x, spot.y) } else { "" } }
+
+/// The shares without their sign: a voice says "percent".
+priv fn spoken_percent(p: str) -> str { "${p[0..p.len() - 1]} percent" }
+
+/// "Ring 2, E-District. Energy Bank, 43 percent, 60 meters north-west of center. Then City Hall, 25 percent, and Resort, 15 percent."
+priv fn spoken(s: rp.Session) -> str {
+    let r = s.results
+    if !r.has_prediction || r.spots.is_empty() { return "" }
+    let offset = r.spots[0].offset.lower().replace(" m ", " meters ")
+    let out = "Ring ${r.ring}, ${rp.map_in_words(r.map_name)}. ${place_of(s, r.spots[0])}, ${spoken_percent(r.spots[0].percent)}, $offset."
+    if r.spots.len() < 2 { return out }
+    out = "$out Then ${place_of(s, r.spots[1])}, ${spoken_percent(r.spots[1].percent)}"
+    if r.spots.len() > 2 { out = "$out, and ${place_of(s, r.spots[2])}, ${spoken_percent(r.spots[2].percent)}" }
+    "$out."
+}
+
+/// "Ring 2 on E-District: 43% Energy Bank (60 m north-west of center), 25% City Hall, 15% Resort"
+priv fn shared(s: rp.Session) -> str {
+    let r = s.results
+    if !r.has_prediction || r.spots.is_empty() { return "" }
+    let out = "Ring ${r.ring} on ${rp.map_in_words(r.map_name)}: "
+    for i in 0..r.spots.len() {
+        out.push("${if i > 0 { ", " } else { "" }}${r.spots[i].percent} ${place_of(s, r.spots[i])}")
+        if i == 0 { out.push(" (${r.spots[0].offset.lower()})") }
+    }
+    out
+}
+
+/// For a screen reader: "E-DISTRICT map. Ring 2 at Energy Bank."
+priv fn described(s: rp.Session) -> str {
+    let .Some(i) = s.map else { return "Map: none" }
+    let f = s.focus()
+    let place = rp.place_name(s.data.maps[i], f.x, f.y)
+    "${s.map_name()} map. ${if f.example { "Example ring" } else { "Ring ${f.n}" }}${if place == "" { "" } else { " ${rp.whereabouts(place)}" }}."
+}
+
+/// The fields of a view; the object around them is the caller's.
+priv fn write_view(mut w: std.json.Writer, s: rp.Session) {
+    write_index(mut w, "map", s.map)
+    w.field_i64("stage", s.stage)
+    w.key("rings")
+    w.begin_array()
+    for n in 2..5i64 {
+        if s.ring(n) is .Some(p) {
+            w.begin_object()
+            w.field_i64("n", n)
+            w.field_f64("x", p.x)
+            w.field_f64("y", p.y)
+            w.end_object()
+        }
+    }
+    w.end_array()
+    write_ring(mut w, "focus", .Some(s.focus()))
+    write_ring(mut w, "parent", s.parent())
+    write_ring(mut w, "adjustable", s.adjustable())
+    w.field_bool("canUndo", s.can_undo())
+    write_texts(mut w, "captions", [s.ring_caption(2), s.ring_caption(3), s.ring_caption(4)])
+    w.field_str("far", s.instruction(false))
+    w.field_str("near", s.instruction(true))
+    w.field_str("described", described(s))
+    write_odds(mut w, s)
+    w.field_str("spoken", spoken(s))
+    w.field_str("shared", shared(s))
+}
+
+/// The card that asks whether a reading is right.
+priv fn write_card(mut w: std.json.Writer, data: rp.DataSet, waiting: Option<Waiting>) {
+    let .Some(it) = waiting else { w.field_null("card"); return }
+    let r = it.reading
+    w.key("card")
+    w.begin_object()
+    w.field_str("title", r.title())
+    write_index(mut w, "map", if it.wanted is .Some(_) { it.wanted } else { r.shown_map() })
+    w.field_i64("ring", r.newest_ring())
+    w.field_str("mapNote", r.map_note(data))
+    w.field_str("mapSure", if r.map is .Some(_) { rp.map_confidence(r.strength).word() } else { "none" })
+    w.field_str("ringNote", r.ring_note())
+    w.field_str("ringSure", if r.ring_sure() is .Some(sure) { sure.word() } else { "none" })
+    w.key("rings")
+    w.begin_array()
+    for d in r.rings {
+        w.begin_object()
+        w.field_i64("n", d.n + r.shift)
+        w.field_f64("u", d.u)
+        w.field_f64("v", d.v)
+        w.field_f64("r", d.r)
+        w.end_object()
+    }
+    w.end_array()
+    w.field_bool("busy", it.busy)
+    w.end_object()
+}
+
+// ---- The requests
+
+/// Puts a reading into the session: the map, and every ring from Ring 2 on, numbered as the user corrected them.
+priv fn apply(mut s: rp.Session, r: rp.Reading) {
+    if r.map is .Some(map) { let rings = r.placed(s.data); let _ = s.apply_detected_rings(map, rings) }
+    else if r.asked is .Some(map) { let _ = s.set_map(map) }
+}
+
+priv fn Odds.set_map(mut o: Odds, index: u64) -> Answer {
+    let _ = o.session.set_map(index)                            // the page shows the map that was named, at once
+    let a = Answer {}
+    if index >= o.session.data.maps.len() { return a }
+    let .Some(it) = o.waiting.take() else { return a }
+    // while a reading waits, the map chosen on the page says which map the picture shows
+    let now = if it.wanted is .Some(_) { it.wanted } else { it.reading.shown_map() }
+    if !(now is .Some(m) && m == index) {
+        it.wanted = .Some(index)
+        a.status = rp.reading_again_as(o.session.data, index)
+        a.kind = "busy"
+        if !it.busy { a.read_as = .Some(index) }                // else asked for when the comparison that runs is back
+        it.busy = true
+    }
+    o.waiting = .Some(move it)
+    a
+}
+
+/// The same picture again, as the map the user named.
+priv fn Odds.read_again(mut o: Odds, move r: rp.Reading, asked: u64) -> Answer {
+    let a = Answer {}
+    let .Some(it) = o.waiting.take() else { return a }
+    if it.busy {
+        it.busy = false
+        if it.wanted is .Some(other) && other != asked {        // the user has picked another since
+            it.busy = true
+            a = Answer { status: rp.reading_again_as(o.session.data, other), kind: "busy", read_as: .Some(other) }
+        } else {
+            a = Answer { status: r.read_again(o.session.data), kind: if r.map is .Some(_) { "good" } else { "bad" } }
+            it.wanted = .None
+            it.reading = move r
+            o.session.restore(it.before)
+            apply(mut o.session, it.reading)
+        }
+    }
+    o.waiting = .Some(move it)
+    a
+}
+
+priv fn Odds.read(mut o: Odds, request: std.json.Value) -> Answer fails { rp.DataError } {
+    let r = reading_from(request)?
+    if r.asked is .Some(asked) { return o.read_again(move r, asked) }
+    if !yes(request, "opened", true) { return Answer { status: r.not_opened(), kind: "bad" } }
+    let known = if r.map is .Some(m) { m < o.session.data.maps.len() } else { false }
+    if !known { return Answer { status: r.no_map(), kind: "bad" } }
+    // a map. A reading that was still waiting stands as it is; this one can be discarded back to it.
+    let before = o.session.snapshot()
+    apply(mut o.session, r)
+    let a = Answer { status: r.summary(o.session.data), kind: if r.newest_ring() > 0 && !r.part_hidden() { "good" } else if r.only_ring_1() { "info" } else { "warn" } }
+    o.waiting = .Some(Waiting { reading: move r, before })
+    a
+}
+
+priv fn Odds.renumber(mut o: Odds, ring: i64) -> Answer {
+    let a = Answer {}
+    let .Some(it) = o.waiting.take() else { return a }
+    let now = it.reading.newest_ring()
+    if now > 0 && ring >= 2 && ring <= 4 && ring != now {
+        it.reading.renumber(ring)
+        o.session.restore(it.before)
+        apply(mut o.session, it.reading)
+        a = Answer { status: it.reading.renumbered(), kind: "good" }
+    }
+    o.waiting = .Some(move it)
+    a
+}
+
+priv fn Odds.finish(mut o: Odds, keep: bool) -> Answer {
+    let .Some(it) = o.waiting.take() else { return Answer {} }
+    if keep { return Answer { status: it.reading.confirmed(o.session.data), kind: "good" } }
+    o.session.restore(it.before)
+    Answer { status: rp.DISCARDED, kind: "info" }
+}
+
+// ---- Rings kept while the page is closed
+
+priv fn write_saved(mut w: std.json.Writer, s: rp.Snapshot) {
+    w.key("saved")
+    w.begin_object()
+    w.field_str("map", s.map)
+    w.field_i64("stage", s.stage)
+    w.key("rings")
+    w.begin_object()
+    for k in s.rings {
+        if k.rings.at[0] is .None && k.rings.at[1] is .None && k.rings.at[2] is .None { continue }
+        w.key(k.map)
+        w.begin_object()
+        for i in 0..3u64 {
+            if k.rings.at[i] is .Some(p) { w.key("${i + 2}"); w.begin_array(); w.f64(p.x); w.f64(p.y); w.end_array() }
+        }
+        w.end_object()
+    }
+    w.end_object()
+    w.end_object()
+}
+
+/// What the browser kept may be from another version, or cut off: what does not fit the data is left out. None when it is
+/// no session at all.
+priv fn snapshot_from(saved: std.json.Value, data: rp.DataSet) -> Option<rp.Snapshot> {
+    let .Some(map) = saved.get_view("map") else { return .None }
+    let .Some(name) = map.as_str() else { return .None }
+    let .Some(stage) = saved.get_view("stage") else { return .None }
+    let .Some(ring) = stage.as_f64() else { return .None }
+    let .Some(all) = saved.get_view("rings") else { return .None }
+    if !all.is_object() { return .None }
+    let rings: Vec<rp.MapRings> = []
+    for m in data.maps {
+        let .Some(mine) = all.get_view(m.name) else { continue }
+        if !mine.is_object() { return .None }
+        let kept = rp.Rings {}
+        for i in 0..3u64 {
+            let .Some(at) = mine.get_view("${i + 2}") else { continue }
+            let .Some(vx) = at.at_view(0) else { return .None }
+            let .Some(vy) = at.at_view(1) else { return .None }
+            let .Some(x) = vx.as_f64() else { return .None }
+            let .Some(y) = vy.as_f64() else { return .None }
+            if x.is_finite() && y.is_finite() { kept.at[i] = .Some(rp.Point { x: x.clamp(0.0, m.size_meters), y: y.clamp(0.0, m.size_meters) }) }
+        }
+        rings.push(rp.MapRings { map: m.name.clone(), rings: kept })
+    }
+    .Some(rp.Snapshot { map: name, stage: small(ring), rings })
+}
+
+// ---- A location's page
+
+priv fn write_figure(mut w: std.json.Writer, key: str, f: rp.Figure, bars: Option<Vec<rp.Bar>>) {
+    w.key(key)
+    w.begin_object()
+    w.field_str("figure", f.figure)
+    w.field_str("caption", f.caption)
+    write_texts(mut w, "lines", f.lines)
+    w.field_bool("placeholder", f.placeholder)
+    if bars is .Some(b) { write_bars(mut w, "bars", b) }
+    w.end_object()
+}
+
+priv fn Odds.write_page(mut o: Odds, mut w: std.json.Writer, map: Option<u64>, poi: Option<u64>) {
+    w.key("page")
+    w.begin_object()
+    write_index(mut w, "map", map)
+    write_index(mut w, "poi", poi)
+    let found: Option<rp.PlacePage> = if map is .Some(m) { if poi is .Some(p) { rp.place_page(o.session.data, m, p, IN_SETTINGS) } else { .None } } else { .None }
+    w.field_bool("exists", found is .Some(_))
+    let .Some(p) = found else {
+        w.field_str("title", "")
+        w.field_null("view")
+        w.end_object()
+        return
+    }
+    let mi = map ?? 0
+    let pi = poi ?? 0
+    w.field_str("title", p.title)
+    let lead = p.zones_lead.clone()
+    let missing = p.zones_missing.clone()
+    let note = ""
+    if o.session.data.maps[mi].pois[pi].is_placeholder() { w.field_null("view") } else {
+        // the page's own picture: a game with nothing but a Ring 2 on this location. The player's game is put back after it.
+        let name = o.session.data.maps[mi].pois[pi].name.clone()
+        let at = rp.Point { x: o.session.data.maps[mi].pois[pi].x, y: o.session.data.maps[mi].pois[pi].y }
+        let before = o.session.pause()
+        let _ = o.session.set_map(mi)
+        let _ = o.session.place_ring(2, at.x, at.y)
+        w.key("view")
+        w.begin_object()
+        write_view(mut w, o.session)
+        w.end_object()
+        let r = o.session.results
+        w.field_str("about", "The white circle is Ring 2, centered on $name.${if r.has_prediction { " The numbers mark the likeliest spots." } else { "" }}")
+        if r.has_prediction {
+            if r.warning != "" { note = "A Ring 2 hardly ever lands centered here, so these odds rest on few games." }
+        } else if o.session.prediction.games_on_map == 0 {
+            missing = r.warning.clone()                         // no recorded games and no measured shares to go by
+        } else {
+            lead = ""
+            note = "No recorded game on ${rp.map_in_words(o.session.data.maps[mi].name)} ended where a Ring 2 centered on $name can still close, so there are no odds to show."
+        }
+        o.session.resume(move before)
+    }
+    w.key("zones")
+    w.begin_object()
+    w.field_str("lead", lead)
+    w.field_str("missing", missing)
+    w.field_str("note", note)
+    w.end_object()
+    write_figure(mut w, "frequency", p.frequency, .Some(p.frequency_bars.clone()))
+    write_figure(mut w, "pull", p.pull, .None)
+    w.key("steps")
+    w.begin_array()
+    for s in p.steps {
+        w.begin_object()
+        w.field_str("heading", s.heading)
+        w.field_str("lead", s.lead)
+        write_bars(mut w, "bars", s.bars)
+        w.field_str("note", s.note)
+        w.end_object()
+    }
+    w.end_array()
+    w.field_str("stepsMissing", p.steps_missing)
+    w.end_object()
+}
+
+// ---- One request, one answer
+
+priv fn Odds.write_answer(mut o: Odds, mut w: std.json.Writer, request: std.json.Value) fails { rp.DataError } {
+    let what = text(request, "do")?
+    let a = Answer {}
+    if what == "data" {
+        let texts = three_texts(request, "texts")?
+        let data = rp.parse_data(texts[0], texts[1], texts[2])?
+        o.waiting = .None
+        o.session.set_data(move data)
+        o.ready = true
+        write_info(mut w, o.session.data)
+    } else if what == "import" {
+        let picked: Vec<rp.DataFile> = []
+        if request.get_view("files") is .Some(list) {
+            for i in 0..list.len() { if list.at_view(i) is .Some(f) { picked.push(rp.DataFile { name: text(f, "name")?, text: text(f, "text")? }) } }
+        }
+        let all = rp.import_data(picked, three_texts(request, "inUse")?)?
+        write_texts(mut w, "texts", all.texts)
+        w.key("isNew")
+        w.begin_array()
+        for i in 0..3u64 { w.bool(all.is_new[i]) }
+        w.end_array()
+        return
+    } else if !o.ready {
+        fail bad("There is no data yet")
+    } else if what == "map" {
+        if place(number(request, "index")?) is .Some(i) { a = o.set_map(i) }
+    } else if what == "stage" {
+        let _ = o.session.set_stage(small(number(request, "ring")?))
+    } else if what == "tap" {
+        let stage = o.session.stage
+        let _ = o.session.place_ring(stage, number(request, "x")?, number(request, "y")?)
+    } else if what == "drag" {
+        let ring = small(number(request, "ring")?)
+        let x = number(request, "x")?
+        let y = number(request, "y")?
+        if yes(request, "first", false) { o.session.begin_drag() }
+        let _ = o.session.drag_ring(ring, x, y)
+    } else if what == "undo" {
+        let _ = o.session.undo()
+    } else if what == "newGame" {
+        let _ = o.session.new_game()
+        if o.waiting.take() is .Some(_) { a.kind = "info" }     // the reading belongs to the game that is over
+    } else if what == "reading" {
+        a = Answer { status: rp.Reading { source: source_from(text_or(request, "source", "file")), name: text_or(request, "name", "") }.started(), kind: "busy" }
+    } else if what == "read" {
+        a = o.read(request)?
+    } else if what == "ring" {
+        a = o.renumber(small(number(request, "ring")?))
+    } else if what == "confirm" || what == "discard" {
+        a = o.finish(what == "confirm")
+    } else if what == "page" {
+        o.write_page(mut w, place(number(request, "map")?), place(number(request, "poi")?))
+        return
+    } else if what == "save" {
+        write_saved(mut w, o.session.snapshot())
+        return
+    } else if what == "restore" {
+        if request.get_view("saved") is .Some(saved) {
+            if snapshot_from(saved, o.session.data) is .Some(kept) { o.waiting = .None; o.session.restore(kept) }
+        }
+    } else if what != "view" { fail bad("No such request: $what") }
+
+    if a.kind != "" {
+        w.key("status")
+        w.begin_object()
+        w.field_str("text", a.status)
+        w.field_str("kind", a.kind)
+        w.end_object()
+    }
+    if a.read_as is .Some(m) { w.field_u64("readAs", m) }
+    w.key("view")
+    w.begin_object()
+    write_view(mut w, o.session)
+    write_card(mut w, o.session.data, o.waiting)
+    w.end_object()
+}
+
+pub fn failure(e: rp.DataError) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("error", e.text())
+    if e.file != "" { w.field_str("file", e.file) }
+    w.end_object()
+    w.finish()
+}
+
+/// JSON in, JSON out. A request that cannot be done is an answer too.
+pub fn Odds.answer(mut o: Odds, request: str) -> str {
+    try {
+        let v = std.json.Value.parse(request)?
+        let w = std.json.Writer.new()
+        w.begin_object()
+        o.write_answer(mut w, v)?
+        w.end_object()
+        w.finish()
+    } catch {
+        rp.DataError { file, message } => failure(rp.DataError { file, message }),
+        std.json.Bad { .. } => failure(bad("The request is no JSON")),
+    }
+}

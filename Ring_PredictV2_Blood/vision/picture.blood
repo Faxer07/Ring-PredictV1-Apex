@@ -1,0 +1,327 @@
+//! Pictures and planes of numbers, and what the map reader does with them: change their size, blur them, look between
+//! their pixels.
+namespace rp.vision
+
+/// An 8-bit picture: red, green and blue of every pixel, row by row.
+pub struct Picture { w: u64, h: u64, px: Vec<u8> }
+
+/// One number for every pixel, row by row.
+pub struct Plane { w: u64, h: u64, px: Vec<f32> }
+
+/// What to take for the pixels beyond the edge when a plane is blurred.
+@derive(Copy, Eq)
+pub enum Beyond { Mirrored, Repeated }
+
+pub fn Picture.is_empty(p: Picture) -> bool { p.w == 0 || p.h == 0 }
+
+/// A picture out of raw pixels, four bytes each: red, green, blue, alpha. The alpha is left out.
+pub fn Picture.from_rgba(w: u64, h: u64, bytes: [u8]) -> Picture requires bytes.len >= w * h * 4 {
+    let px = Vec.zeroed_u8(w * h * 3)
+    let out: [u8] = px.view_of_mut()
+    for i in 0..(w * h) {
+        out[i * 3] = bytes[i * 4]
+        out[i * 3 + 1] = bytes[i * 4 + 1]
+        out[i * 3 + 2] = bytes[i * 4 + 2]
+    }
+    Picture { w, h, px }
+}
+
+/// Brightness, in whole steps from 0 to 255.
+pub fn Picture.gray(p: Picture) -> Plane {
+    let out = Plane.zero(p.w, p.h)
+    let to: [f32] = out.px.view_of_mut()
+    let from: [u8] = p.px.view_of()
+    for i in 0..(p.w * p.h) {
+        let sum = from[i * 3].to_u32() * 9798 + from[i * 3 + 1].to_u32() * 19235 + from[i * 3 + 2].to_u32() * 3735
+        to[i] = ((sum + 16384) >> 15).to_f32()
+    }
+    out
+}
+
+/// One of the three colors as a plane: 0 red, 1 green, 2 blue.
+pub fn Picture.color(p: Picture, c: u64) -> Plane requires c < 3 {
+    let out = Plane.zero(p.w, p.h)
+    let to: [f32] = out.px.view_of_mut()
+    let from: [u8] = p.px.view_of()
+    for i in 0..(p.w * p.h) { to[i] = from[i * 3 + c].to_f32() }
+    out
+}
+
+pub fn Plane.zero(w: u64, h: u64) -> Plane { Plane { w, h, px: Vec.filled<f32>(w * h, 0.0) } }
+pub fn Plane.filled(w: u64, h: u64, v: f32) -> Plane { Plane { w, h, px: Vec.filled<f32>(w * h, v) } }
+
+@inline
+pub fn Plane.at(p: Plane, x: u64, y: u64) -> f32 { p.px[y * p.w + x] }
+
+@inline
+pub fn Plane.row(p: Plane, y: u64) -> [f32] { p.px.view_of()[(y * p.w)..(y * p.w + p.w)] }
+
+/// Each pixel of `a` with that of `b` in the same place.
+@inline
+pub fn combine(a: Plane, b: Plane, f: |f32, f32| -> f32) -> Plane requires a.w == b.w && a.h == b.h {
+    let out = Plane.zero(a.w, a.h)
+    let to: [f32] = out.px.view_of_mut()
+    let p: [f32] = a.px.view_of()
+    let q: [f32] = b.px.view_of()
+    for i in 0..(a.w * a.h) { to[i] = f(p[i], q[i]) }
+    out
+}
+
+/// Rounds to a whole number, halves to the even one.
+@inline
+pub fn whole(x: f64) -> i64 { x.round_ties_even().to_i64() }
+
+// ---- Smaller, by averaging
+
+/// Which pixels of the source go into each pixel of the smaller picture along one axis, and with what share.
+priv struct Shares { first: Vec<u64>, start: Vec<u64>, share: Vec<f32> }
+
+priv fn shares(from: u64, to: u64) -> Shares {
+    let first = Vec.with_capacity<u64>(to)
+    let start = Vec.with_capacity<u64>(to + 1)
+    let share = Vec.with_capacity<f32>(from + 2 * to)
+    let scale = from.to_f64() / to.to_f64()
+    for d in 0..to {
+        let a = d.to_f64() * scale
+        let b = (a + scale).min(from.to_f64())
+        let width = b - a
+        let s = a.floor().to_u64()
+        start.push(share.len())
+        // a sliver that only rounding makes is left out
+        if (s + 1).to_f64() - a < 0.001 { s += 1 }
+        first.push(s)
+        while s < from && s.to_f64() < b - 0.001 {
+            let part = (b.min((s + 1).to_f64()) - a.max(s.to_f64())) / width
+            share.push(part.to_f32())
+            s += 1
+        }
+    }
+    start.push(share.len())
+    Shares { first, start, share }
+}
+
+/// Runs the averaging: `load` gives a row of the source, `store` takes a row of the smaller picture.
+priv fn average(w: u64, h: u64, colors: u64, to_w: u64, to_h: u64, load: |u64, mut [f32]| -> (), store: |u64, [f32]| -> ()) {
+    let across = shares(w, to_w)
+    let down = shares(h, to_h)
+    let row = Vec.filled<f32>(w * colors, 0.0)
+    let small = Vec.filled<f32>(to_w * colors, 0.0)
+    let sum = Vec.filled<f32>(to_w * colors, 0.0)
+    let loaded: u64 = h
+    for y in 0..to_h {
+        std.slice.fill<f32>(mut sum.view_of_mut(), 0.0)
+        let first = down.first[y]
+        for k in down.start[y]..down.start[y + 1] {
+            let sy = first + k - down.start[y]
+            if loaded != sy {
+                load(sy, mut row.view_of_mut())
+                shrink_row(row, across, colors, mut small)
+                loaded = sy
+            }
+            add_scaled(mut sum.view_of_mut(), small.view_of(), down.share[k])
+        }
+        store(y, sum.view_of())
+    }
+}
+
+priv fn shrink_row(row: [f32], across: Shares, colors: u64, mut small: [f32]) {
+    let start: [u64] = across.start.view_of()
+    let share: [f32] = across.share.view_of()
+    for x in 0..across.first.len() {
+        let s = across.first[x] * colors
+        if colors == 3 {
+            let r: f32 = 0.0
+            let g: f32 = 0.0
+            let b: f32 = 0.0
+            for k in start[x]..start[x + 1] {
+                let part = share[k]
+                r += row[s] * part
+                g += row[s + 1] * part
+                b += row[s + 2] * part
+                s += 3
+            }
+            small[x * 3] = r
+            small[x * 3 + 1] = g
+            small[x * 3 + 2] = b
+        } else {
+            let v: f32 = 0.0
+            for k in start[x]..start[x + 1] { v += row[s] * share[k]; s += 1 }
+            small[x] = v
+        }
+    }
+}
+
+/// The picture at a smaller size, each pixel the mean of those it covers.
+pub fn Picture.shrunk(p: Picture, w: u64, h: u64) -> Picture requires w > 0 && h > 0 && w <= p.w && h <= p.h {
+    if w == p.w && h == p.h { return p.clone() }
+    let out = Vec.zeroed_u8(w * h * 3)
+    let width = p.w * 3
+    average(p.w, p.h, 3, w, h, { y, mut row =>
+        let from: [u8] = p.px.view_of()[(y * width)..((y + 1) * width)]
+        for i in 0..width { row[i] = from[i].to_f32() }
+    }, { y, row =>
+        let to: [u8] = out.slice_mut(y * w * 3, (y + 1) * w * 3)
+        for i in 0..(w * 3) { to[i] = row[i].round_ties_even().to_u8() }
+    })
+    Picture { w, h, px: out }
+}
+
+pub fn Plane.shrunk(p: Plane, w: u64, h: u64) -> Plane requires w > 0 && h > 0 && w <= p.w && h <= p.h {
+    if w == p.w && h == p.h { return p.clone() }
+    let out = Plane.zero(w, h)
+    average(p.w, p.h, 1, w, h, { y, mut row => let _ = std.slice.copy_from<f32>(mut row, p.row(y)) }, { y, row =>
+        let to: [f32] = out.px.slice_mut(y * w, (y + 1) * w)
+        let _ = std.slice.copy_from<f32>(mut to, row)
+    })
+    out
+}
+
+// ---- Larger, by drawing lines between the pixels
+
+/// The plane at a larger size.
+pub fn Plane.enlarged(p: Plane, w: u64, h: u64) -> Plane {
+    let out = Plane.zero(w, h)
+    let kx = p.w.to_f64() / w.to_f64()
+    let ky = p.h.to_f64() / h.to_f64()
+    let left = Vec.with_capacity<u64>(w)
+    let share = Vec.with_capacity<f32>(w)
+    for x in 0..w {
+        let (a, t) = between_pixels((x.to_f64() + 0.5) * kx - 0.5, p.w)
+        left.push(a)
+        share.push(t)
+    }
+    for y in 0..h {
+        let (b, t) = between_pixels((y.to_f64() + 0.5) * ky - 0.5, p.h)
+        let up = p.row(b)
+        let low = p.row(std.num.min(b + 1, p.h - 1))
+        let row: [f32] = out.px.slice_mut(y * w, (y + 1) * w)
+        for x in 0..w {
+            let a = left[x]
+            let a2 = std.num.min(a + 1, p.w - 1)
+            let s = share[x]
+            let high = up[a] + (up[a2] - up[a]) * s
+            let deep = low[a] + (low[a2] - low[a]) * s
+            row[x] = high + (deep - high) * t
+        }
+    }
+    out
+}
+
+/// The pixel before a place and how far the place lies from it to the next one.
+@inline
+priv fn between_pixels(at: f64, size: u64) -> (u64, f32) {
+    if at <= 0.0 { return (0, 0.0f32) }
+    let a = at.floor()
+    if a.to_u64() + 1 >= size { return (size - 1, 0.0f32) }
+    (a.to_u64(), (at - a).to_f32())
+}
+
+// ---- Blurred
+
+/// to += from * k
+@inline
+pub fn add_scaled(mut to: [f32], from: [f32], k: f32) requires from.len >= to.len {
+    let kk = std.simd.f32x8.splat(k)
+    let n = to.len
+    let i: u64 = 0
+    while i + 8 <= n {
+        std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(to, i) + std.simd.f32x8.load_slice(from, i) * kk, mut to, i)
+        i += 8
+    }
+    while i < n { to[i] += from[i] * k; i += 1 }
+}
+
+/// to += (a + b) * k
+@inline
+priv fn add_pair(mut to: [f32], a: [f32], b: [f32], k: f32) requires a.len >= to.len && b.len >= to.len {
+    let kk = std.simd.f32x8.splat(k)
+    let n = to.len
+    let i: u64 = 0
+    while i + 8 <= n {
+        let both = std.simd.f32x8.load_slice(a, i) + std.simd.f32x8.load_slice(b, i)
+        std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(to, i) + both * kk, mut to, i)
+        i += 8
+    }
+    while i < n { to[i] += (a[i] + b[i]) * k; i += 1 }
+}
+
+/// The weights of a blur from its middle outwards.
+priv fn bell(sigma: f64) -> Vec<f32> {
+    let reach = ((sigma * 8.0 + 1.0).round_ties_even().to_u64() | 1) / 2
+    let sum: f64 = 0.0
+    let raw = Vec.with_capacity<f64>(reach + 1)
+    for i in 0..(reach + 1) {
+        let v = (-(i * i).to_f64() / (2.0 * sigma * sigma)).exp()
+        sum += if i == 0 { v } else { 2.0 * v }
+        raw.push(v)
+    }
+    Vec.from_fn<f32>(reach + 1, { i => (raw[i] / sum).to_f32() })
+}
+
+/// The pixel that stands in for one beyond the edge.
+priv fn inside(i: i64, size: i64, beyond: Beyond) -> u64 {
+    if i >= 0 && i < size { return i.to_u64() }
+    if beyond == .Repeated || size == 1 { return std.num.clamp(i, 0, size - 1).to_u64() }
+    let at = i
+    while at < 0 || at >= size { at = if at < 0 { -at } else { 2 * (size - 1) - at } }
+    at.to_u64()
+}
+
+/// Blurs a plane with a bell curve of this width.
+pub fn Plane.blurred(p: Plane, sigma: f64, beyond: Beyond) -> Plane {
+    if p.w == 0 || p.h == 0 { return p.clone() }
+    let weights = bell(sigma)
+    let reach = weights.len() - 1
+    let r = reach.to_i64()
+    let across = Plane.zero(p.w, p.h)
+    let wide = Vec.filled<f32>(p.w + 2 * reach, 0.0)
+    for y in 0..p.h {
+        let from = p.row(y)
+        let pad: [f32] = wide.view_of_mut()
+        for i in 0..reach {
+            pad[i] = from[inside(i.to_i64() - r, p.w.to_i64(), beyond)]
+            pad[reach + p.w + i] = from[inside((p.w + i).to_i64(), p.w.to_i64(), beyond)]
+        }
+        let _ = std.slice.copy_from<f32>(mut pad[reach..(reach + p.w)], from)
+        let to: [f32] = across.px.slice_mut(y * p.w, (y + 1) * p.w)
+        add_scaled(mut to, pad[reach..(reach + p.w)], weights[0])
+        for k in 1..(reach + 1) { add_pair(mut to, pad[(reach - k)..(reach - k + p.w)], pad[(reach + k)..(reach + k + p.w)], weights[k]) }
+    }
+    let out = Plane.zero(p.w, p.h)
+    for y in 0..p.h {
+        let to: [f32] = out.px.slice_mut(y * p.w, (y + 1) * p.w)
+        add_scaled(mut to, across.row(y), weights[0])
+        for k in 1..(reach + 1) {
+            let up = inside(y.to_i64() - k.to_i64(), p.h.to_i64(), beyond)
+            let low = inside((y + k).to_i64(), p.h.to_i64(), beyond)
+            add_pair(mut to, across.row(up), across.row(low), weights[k])
+        }
+    }
+    out
+}
+
+// ---- Between the pixels
+
+/// The value of a color at a place between pixels; beyond the edge its nearest pixel.
+@inline
+pub fn Picture.look(p: Picture, x: f64, y: f64) -> (f32, f32, f32) {
+    let (a, s) = between_pixels(x, p.w)
+    let (b, t) = between_pixels(y, p.h)
+    let a2 = std.num.min(a + 1, p.w - 1)
+    let b2 = std.num.min(b + 1, p.h - 1)
+    let px: [u8] = p.px.view_of()
+    let i00 = (b * p.w + a) * 3
+    let i01 = (b * p.w + a2) * 3
+    let i10 = (b2 * p.w + a) * 3
+    let i11 = (b2 * p.w + a2) * 3
+    (mix(px[i00], px[i01], px[i10], px[i11], s, t),
+     mix(px[i00 + 1], px[i01 + 1], px[i10 + 1], px[i11 + 1], s, t),
+     mix(px[i00 + 2], px[i01 + 2], px[i10 + 2], px[i11 + 2], s, t))
+}
+
+@inline
+priv fn mix(a: u8, b: u8, c: u8, d: u8, s: f32, t: f32) -> f32 {
+    let up = a.to_f32() + (b.to_f32() - a.to_f32()) * s
+    let low = c.to_f32() + (d.to_f32() - c.to_f32()) * s
+    up + (low - up) * t
+}

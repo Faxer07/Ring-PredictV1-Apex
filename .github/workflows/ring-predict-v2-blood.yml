@@ -1,0 +1,103 @@
+# Ring_PredictV2 written in Blood: checks and tests it, builds the Windows program and tries it on a real desktop, and puts
+# together the web page that runs on the two Blood engines. Nothing here is published.
+name: Ring_PredictV2 in Blood
+
+on:
+  push:
+    branches: [main]
+    paths: ['Ring_PredictV2_Blood/**', 'Ring_PredictV2/data/**', 'Ring_PredictV2/resources/**', 'Ring_PredictV2/web/**', '.github/workflows/ring-predict-v2-blood.yml']
+  pull_request:
+    paths: ['Ring_PredictV2_Blood/**', 'Ring_PredictV2/data/**', 'Ring_PredictV2/resources/**', 'Ring_PredictV2/web/**', '.github/workflows/ring-predict-v2-blood.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ring-predict-v2-blood-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD: 0.0.29
+
+jobs:
+  linux:
+    name: Tests and web page
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Ring_PredictV2/web/package-lock.json
+      - name: Install Blood
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 lld-18
+          echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
+          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD/tools/install/install.sh" | sh -s -- --version "$BLOOD"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Check
+        working-directory: Ring_PredictV2_Blood
+        run: blood check --all-errors
+      - name: Test
+        working-directory: Ring_PredictV2_Blood
+        run: blood test --release --slowest 10
+      - name: Put the page together
+        run: Ring_PredictV2_Blood/web/build.sh page
+      - name: Test the page
+        working-directory: page/web
+        run: |
+          cp "$GITHUB_WORKSPACE/Ring_PredictV2/web/package-lock.json" .
+          npm ci
+          npx playwright install --with-deps chromium firefox
+          npm test
+          npm run test:browser
+          RP_BROWSER=firefox npm run test:browser
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ring_PredictV2-Blood-web
+          path: page/web/dist
+
+  windows:
+    name: Windows program
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up the Microsoft build tools
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Install Blood
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/v$env:BLOOD/tools/install/install.ps1" -OutFile "$env:RUNNER_TEMP/install.ps1"
+          & "$env:RUNNER_TEMP/install.ps1" -Version $env:BLOOD -InstallRoot "$env:RUNNER_TEMP/blood" -NoPathUpdate
+          "$env:RUNNER_TEMP/blood/bin" >> $env:GITHUB_PATH
+          'C:\Program Files\LLVM\bin' >> $env:GITHUB_PATH
+      - name: Build
+        shell: pwsh
+        run: |
+          clang --version
+          Ring_PredictV2_Blood/desktop/build.ps1 package
+          Get-ChildItem package -Recurse -File | ForEach-Object { '{0,12:N0}  {1}' -f $_.Length, $_.Name }
+      - name: Give the desktop an ordinary size
+        shell: powershell
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Try it on the desktop
+        run: |
+          pip install pillow
+          python Ring_PredictV2_Blood/desktop/try.py package pictures
+      - name: Test
+        if: ${{ !cancelled() }}
+        working-directory: Ring_PredictV2_Blood
+        run: blood test --release --slowest 10
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: Ring_PredictV2-Blood-pictures
+          path: pictures
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ring_PredictV2-Blood-windows
+          path: package
