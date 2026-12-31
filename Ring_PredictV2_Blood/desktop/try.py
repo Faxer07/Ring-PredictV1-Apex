@@ -6,7 +6,7 @@ A window without a border stands in for the game and shows a screenshot of its m
 window has the keyboard. Then the ring has to be read, the game has to have kept the keyboard, and a click on the overlay has
 to arrive in the game. Needs Pillow.
 """
-import ctypes, os, subprocess, sys, tempfile, threading, time, tkinter
+import ctypes, shutil, subprocess, sys, tempfile, threading, time, tkinter
 from ctypes import wintypes
 from pathlib import Path
 from PIL import Image, ImageGrab, ImageTk
@@ -53,7 +53,7 @@ def said(): return log.read_text('utf-8') if log.exists() else ''
 looks = notes / 'looks'; looks.mkdir()
 subprocess.run([program, '--look', looks], timeout=60, check=True)
 print((looks / 'look.txt').read_text())
-for f in looks.iterdir(): f.replace(pictures / f.name) if f.suffix == '.png' else None
+for f in looks.glob('*.png'): shutil.copy(f, pictures)
 
 app = subprocess.Popen([program, '--settings', notes / 'config.json', '--data-dir', notes / 'data', '--log', log])
 window = lambda: user.FindWindowW('RingPredictV2', 'Ring Predictor V2')
