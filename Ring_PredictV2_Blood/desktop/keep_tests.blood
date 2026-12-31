@@ -122,7 +122,7 @@ test "the data folder fills itself, takes edits, and refuses broken files whole"
         same(mine.maps[0].name, "MINE")
         assert s.export_to("$ROOT/folder/out")
         assert std.sys.Fs.exists("$ROOT/folder/out/zoneStats.json")?
-        same(rp.desk.first_writable(["/proc/nothing", "$ROOT/folder/w"]), "$ROOT/folder/w")
+        same(rp.desk.first_writable(["$ROOT/folder/mine.json/inside-a-file", "$ROOT/folder/w"]), "$ROOT/folder/w")
         assert !std.sys.Fs.exists("$ROOT/folder/w/write-test.tmp")?
         let settings = rp.desk.Settings { ring: 3 }
         same(settings.save("$ROOT/folder/new/deep/config.json"), "")
