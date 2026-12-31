@@ -1,0 +1,138 @@
+//! What reader.wasm offers to the page's reader worker. Pictures come in as raw pixels (red, green, blue, alpha), because
+//! the browser decodes them itself, and answers go out as JSON.
+namespace rp.reader_module
+
+priv struct Kept { file: str, picture: rp.vision.Picture }
+
+priv struct Box {
+    data: rp.DataSet = rp.DataSet { maps: [], stats: [], games: [] },
+    files: Vec<Kept> = [],
+    detector: Option<rp.vision.Detector> = .None,
+    said: str = "",
+    flat: rp.vision.Picture = rp.vision.Picture { w: 0, h: 0, px: [] },     // the part of the map that shows, laid flat
+}
+
+@export("reader_open")
+pub fn open() -> u64 { std.hot.box_new<Box>(Box {}) }
+
+/// The maps to tell apart, given as the text of maps.json. Answers with the files of the pictures they are told by.
+@export("reader_maps")
+pub fn maps(handle: u64, text: [u8]) -> u32 {
+    std.hot.with_box_mut<Box, u32>(handle, { b =>
+        b.said = try {
+            b.data = rp.parse_data(std.text.from_utf8_lossy(text), "[]", "")?
+            b.files = []
+            b.detector = .None
+            let w = std.json.Writer.new()
+            w.begin_array()
+            for m in b.data.maps { for f in rp.vision.match_files(m) { w.str(f) } }
+            w.end_array()
+            w.finish()
+        } catch { rp.DataError { file, message } => rp.web.failure(rp.DataError { file, message }) }
+        b.said.len().to_u32()
+    })
+}
+
+/// This picture is that file.
+@export("reader_keep")
+pub fn keep(handle: u64, width: u32, height: u32, pixels: [u8], file: [u8]) {
+    let picture = rp.vision.as_reference(rp.vision.Picture.from_rgba(width.to_u64(), height.to_u64(), pixels))
+    let name = std.text.from_utf8_lossy(file)
+    std.hot.with_box_mut<Box, ()>(handle, { b => b.files.push(Kept { file: name.clone(), picture: picture.clone() }) })
+}
+
+/// That was the last file: get ready to compare.
+@export("reader_learn")
+pub fn learn(handle: u64) {
+    std.hot.with_box_mut<Box, ()>(handle, { b =>
+        let maps: Vec<rp.vision.Reference> = []
+        for m in b.data.maps {
+            let pictures: Vec<rp.vision.Picture> = []
+            for f in rp.vision.match_files(m) { for k in b.files { if k.file == f { pictures.push(k.picture.clone()); break } } }
+            maps.push(rp.vision.Reference { pictures, ring_radii: rp.vision.ring_shares(m) })
+        }
+        b.files = []
+        b.detector = .Some(rp.vision.Detector.new(maps))
+    })
+}
+
+/// `look`: 0 the screen itself, 1 a photo of a screen, 2 one frame of the running camera, 3 a screenshot or a photo.
+/// `only_map`: compare it with that map alone; -1: with all of them.
+@export("reader_read")
+pub fn read(handle: u64, width: u32, height: u32, pixels: [u8], look: u32, only_map: i32) -> u32 {
+    let picture = rp.vision.Picture.from_rgba(width.to_u64(), height.to_u64(), pixels)
+    let how: rp.vision.Look = match look { 1 => .Photo, 2 => .Glance, 3 => .Either, _ => .Screen }
+    std.hot.with_box_mut<Box, u32>(handle, { b =>
+        let only: Option<u64> = if only_map >= 0 && only_map.to_u64() < b.data.maps.len() { .Some(only_map.to_u64()) } else { .None }
+        let (found, strength): (Option<rp.vision.Detection>, f64) = if b.detector is .Some(d) { d.read(picture, rp.vision.Plane.zero(0, 0), how, only) } else { (.None, 0.0) }
+        b.flat = rp.vision.Picture { w: 0, h: 0, px: [] }
+        let w = std.json.Writer.new()
+        w.begin_object()
+        if found is .Some(f) { write_found(mut w, f); b.flat = f.flat.clone() } else {
+            w.field_i64("map", -1)
+            w.field_f64("strength", strength)
+            w.field_f64("hidden", 0.0)
+            w.field_bool("photo", false)
+            w.key("rings")
+            w.begin_array()
+            w.end_array()
+        }
+        w.end_object()
+        b.said = w.finish()
+        b.said.len().to_u32()
+    })
+}
+
+priv fn write_found(mut w: std.json.Writer, f: rp.vision.Detection) {
+    w.field_u64("map", f.map)
+    w.field_f64("strength", f.strength)
+    w.field_f64("hidden", f.hidden)
+    w.field_bool("photo", f.photo)
+    w.key("rings")
+    w.begin_array()
+    for r in f.rings {
+        w.begin_object()
+        w.field_str("kind", match r.kind { .Closed => "closed", .Next => "next", .Revealed => "revealed" })
+        w.field_i64("n", r.n)
+        w.field_f64("u", r.u)
+        w.field_f64("v", r.v)
+        w.field_f64("r", r.r)
+        w.field_f64("score", r.score)
+        w.end_object()
+    }
+    w.end_array()
+    w.key("corners")
+    w.begin_array()
+    for i in 0..4u64 { w.begin_array(); w.f64(f.corners[i].x); w.f64(f.corners[i].y); w.end_array() }
+    w.end_array()
+    w.key("shown")
+    w.begin_array()
+    w.f64(f.shown.x)
+    w.f64(f.shown.y)
+    w.f64(f.shown.w)
+    w.f64(f.shown.h)
+    w.end_array()
+    w.key("flat")
+    w.begin_array()
+    w.u64(f.flat.w)
+    w.u64(f.flat.h)
+    w.end_array()
+}
+
+@export("reader_answer")
+pub fn answer(handle: u64, mut out: [u8]) {
+    let b = std.hot.box_take<Box>(handle)
+    let _ = out.copy_from(b.said)
+    std.hot.box_put<Box>(handle, move b)
+}
+
+/// The map of the last reading laid flat, as red, green, blue, alpha.
+@export("reader_flat")
+pub fn flat(handle: u64, mut out: [u8]) {
+    let b = std.hot.box_take<Box>(handle)
+    for i in 0..std.num.min(b.flat.w * b.flat.h, out.len / 4) {
+        for c in 0..3u64 { out[i * 4 + c] = b.flat.px[i * 3 + c] }
+        out[i * 4 + 3] = 255
+    }
+    std.hot.box_put<Box>(handle, move b)
+}

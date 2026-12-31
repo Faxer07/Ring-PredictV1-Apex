@@ -1,0 +1,414 @@
+//! The session: which map and ring are selected, where the player's rings are, and everything that follows from that:
+//! the odds, the overlap warning and the sentences on screen.
+namespace rp
+
+@derive(Copy)
+pub struct PlacedRing {
+    n: i64 = 2,
+    x: f64 = 0.0,                   // middle, in meters on the map
+    y: f64 = 0.0,
+    example: bool = false,          // the stand-in Ring 2 shown before the first tap
+}
+
+/// The rings a player has put on one map. Slots 0 to 2 are Rings 2 to 4.
+@derive(Copy)
+pub struct Rings { at: [Option<Point>; 3] = [.None; 3] }
+
+pub struct MapRings { map: str, rings: Rings }
+
+/// Everything needed to put the session back as it was.
+pub struct Snapshot { map: str, stage: i64, rings: Vec<MapRings> }
+
+priv struct Past { map: str, stage: i64, rings: Rings }
+
+/// One of the three numbered spots, in words.
+pub struct SpotLine {
+    p: f64,
+    x: f64,
+    y: f64,
+    percent: str,                   // "43%"
+    location: str,                  // "ENERGY BANK"
+    offset: str,                    // "60 M NORTH-WEST OF CENTER"
+    line: str,                      // "43% — ENERGY BANK"
+}
+
+pub struct Bar { share: f64, percent: str, label: str }
+
+/// What the results view shows for the current rings.
+pub struct Results {
+    has_prediction: bool = false,   // false while rings overlap, or when there are no odds to give
+    ring: i64 = 2,                  // the ring the odds come from
+    map_name: str = "",
+    warning: str = "",              // overlap, no odds, or a ring where rings rarely are; empty when all is well
+    clash: bool = false,            // the warning is about an overlap
+    spots: Vec<SpotLine> = [],      // best first, up to three
+    explanation: str = "",          // refers to the pull center
+    basis: str = "",                // "BASED ON THE 625 RECORDED GAMES ..."
+    histogram: Vec<Bar> = [],       // where the last ring closes, by location
+    accuracy_heading: str = "",
+    accuracy: Vec<Bar> = [],        // empty when nothing was measured
+    accuracy_note: str = "",
+}
+
+pub struct Session {
+    data: DataSet,
+    engine: Engine,
+    map: Option<u64>,               // none when the data has no maps
+    stage: i64,                     // the ring being placed: 2, 3 or 4
+    kept: Vec<MapRings>,
+    past: Vec<Past>,                // earlier states, for Undo
+    prediction: Prediction,
+    results: Results,
+}
+
+/// A ring may poke this far out of a bigger one before it counts as an overlap: taps are not that exact, and rings that
+/// touch the edge of the one before are common.
+const CLASH_TOLERANCE: f64 = 25.0
+const UNDO_STEPS: u64 = 40
+const HISTOGRAM_BARS: u64 = 6
+
+pub fn Session.new(move data: DataSet) -> Session {
+    let engine = Engine.new(data)
+    let s = Session { map: if data.maps.is_empty() { .None } else { .Some(0) }, data: move data, engine, stage: 2, kept: [], past: [], prediction: no_prediction(), results: Results {} }
+    s.solve()
+    s
+}
+
+/// New data: the selected map and each map's rings are kept where the maps still exist.
+pub fn Session.set_data(mut s: Session, move data: DataSet) {
+    let selected = s.map_name()
+    s.engine = Engine.new(data)
+    s.data = move data
+    s.map = s.data.map_index(selected)
+    if s.map is .None {                                         // the selected map is gone: show the first one
+        if !s.data.maps.is_empty() { s.map = .Some(0) }
+        s.choose_newest_stage()
+    }
+    // rings on a map that has shrunk stay inside it
+    let mine = s.mine()
+    for n in 2..5i64 { if mine.at[slot(n)] is .Some(p) { s.put(n, p.x, p.y) } }
+    s.solve()
+}
+
+pub fn Session.map_name(s: Session) -> str { if s.map is .Some(i) { s.data.maps[i].name.clone() } else { "" } }
+
+priv fn slot(n: i64) -> u64 { (n - 2).to_u64() }
+
+/// On another map, carry on from its newest ring.
+priv fn Session.choose_newest_stage(mut s: Session) {
+    s.stage = 2
+    for n in 3..5i64 { if s.ring(n) is .Some(_) { s.stage = n } }
+}
+
+// Each of these says whether it did anything: then the odds and sentences have been worked out anew.
+
+pub fn Session.set_map(mut s: Session, index: u64) -> bool {
+    if index >= s.data.maps.len() || (s.map is .Some(now) && now == index) { return false }
+    s.map = .Some(index)
+    s.choose_newest_stage()
+    s.solve()
+    true
+}
+
+pub fn Session.set_stage(mut s: Session, ring: i64) -> bool {
+    if ring < 2 || ring > 4 || ring == s.stage { return false }
+    s.stage = ring
+    s.solve()
+    true
+}
+
+// ---- The player's rings
+
+priv fn Session.mine(s: Session) -> Rings {
+    let name = s.map_name()
+    for k in s.kept { if k.map == name { return k.rings } }
+    Rings {}
+}
+
+priv fn Session.set_mine(mut s: Session, rings: Rings) {
+    let name = s.map_name()
+    for i in 0..s.kept.len() { if s.kept[i].map == name { s.kept[i].rings = rings; return } }
+    s.kept.push(MapRings { map: name, rings })
+}
+
+/// Where the player put Ring n on this map.
+pub fn Session.ring(s: Session, n: i64) -> Option<PlacedRing> {
+    if s.map is .None || n < 2 || n > 4 { return .None }
+    if s.mine().at[slot(n)] is .Some(p) { .Some(PlacedRing { n, x: p.x, y: p.y }) } else { .None }
+}
+
+pub fn Session.has_placed_rings(s: Session) -> bool {
+    for n in 2..5i64 { if s.ring(n) is .Some(_) { return true } }
+    false
+}
+
+/// The ring the odds come from: the one being placed, else the nearest ring that is placed, else an example Ring 2.
+pub fn Session.focus(s: Session) -> PlacedRing {
+    for by in [0i64, -1, -2, 1, 2] { if s.ring(s.stage + by) is .Some(r) { return r } }
+    let at = if s.map is .Some(i) { s.data.maps[i].example_ring } else { Point {} }
+    PlacedRing { x: at.x, y: at.y, example: true }
+}
+
+/// The next bigger ring that is placed.
+pub fn Session.parent(s: Session) -> Option<PlacedRing> {
+    let n = s.stage - 1
+    while n >= 2 { if s.ring(n) is .Some(r) { return .Some(r) }; n -= 1 }
+    .None
+}
+
+/// The ring the map zooms in on and drags: the one being placed, or the example before the first tap.
+pub fn Session.adjustable(s: Session) -> Option<PlacedRing> {
+    if s.ring(s.stage) is .Some(r) { return .Some(r) }
+    if s.stage == 2 && s.map is .Some(_) && !s.has_placed_rings() { .Some(s.focus()) } else { .None }
+}
+
+priv fn Session.put(mut s: Session, n: i64, x: f64, y: f64) {
+    let .Some(i) = s.map else { return }
+    let size = s.data.maps[i].size_meters
+    let rings = s.mine()
+    rings.at[slot(n)] = .Some(Point { x: x.clamp(0.0, size), y: y.clamp(0.0, size) })
+    s.set_mine(rings)
+}
+
+/// Remembers the state for Undo.
+priv fn Session.keep(mut s: Session) {
+    let map = s.map_name()
+    let same: u64 = 0
+    let oldest: u64 = 0
+    for i in 0..s.past.len() { if s.past[i].map == map { if same == 0 { oldest = i }; same += 1 } }
+    if same >= UNDO_STEPS { let _ = s.past.try_remove(oldest) }
+    s.past.push(Past { stage: s.stage, rings: s.mine(), map })
+}
+
+priv fn can_place(s: Session, n: i64, x: f64, y: f64) -> bool { s.map is .Some(_) && n >= 2 && n <= 4 && x.is_finite() && y.is_finite() }
+
+/// A tap: remembers the state before, for Undo.
+pub fn Session.place_ring(mut s: Session, n: i64, x: f64, y: f64) -> bool {
+    if !can_place(s, n, x, y) { return false }
+    s.keep()
+    s.put(n, x, y)
+    s.solve()
+    true
+}
+
+/// Remember the state once ...
+pub fn Session.begin_drag(mut s: Session) { if s.map is .Some(_) { s.keep() } }
+
+/// ... then move as often as the pointer does.
+pub fn Session.drag_ring(mut s: Session, n: i64, x: f64, y: f64) -> bool {
+    if !can_place(s, n, x, y) { return false }
+    s.put(n, x, y)
+    s.solve()
+    true
+}
+
+pub fn Session.new_game(mut s: Session) -> bool {
+    if s.map is .None { return false }
+    s.keep()
+    s.set_mine(Rings {})
+    s.stage = 2
+    s.solve()
+    true
+}
+
+priv fn Session.last_past(s: Session) -> Option<u64> {
+    if s.map is .None { return .None }
+    let map = s.map_name()
+    let i = s.past.len()
+    while i > 0 { i -= 1; if s.past[i].map == map { return .Some(i) } }
+    .None
+}
+
+pub fn Session.can_undo(s: Session) -> bool { s.last_past() is .Some(_) }
+
+pub fn Session.undo(mut s: Session) -> bool {
+    let .Some(i) = s.last_past() else { return false }
+    s.stage = s.past[i].stage
+    s.set_mine(s.past[i].rings)
+    let _ = s.past.try_remove(i)
+    s.solve()
+    true
+}
+
+/// Rings read off a picture. Rings left from an earlier game go; the newest detected ring becomes the selected one.
+pub fn Session.apply_detected_rings(mut s: Session, map: u64, rings: Vec<PlacedRing>) -> bool {
+    if map >= s.data.maps.len() { return false }
+    if !(s.map is .Some(now) && now == map) { s.map = .Some(map); s.choose_newest_stage() }
+    let first: Option<PlacedRing> = .None
+    for r in rings { if can_place(s, r.n, r.x, r.y) && (first is .None || (first is .Some(f) && r.n < f.n)) { first = .Some(r) } }
+    if first is .Some(f) {
+        s.keep()
+        let radii = s.data.maps[map].ring_radii
+        let mine = s.mine()
+        // rings from an earlier game go: those the picture replaces, and bigger ones the detected ring does not fit in
+        for n in 2..5i64 {
+            if mine.at[slot(n)] is .Some(p) {
+                if n >= f.n || (p.x - f.x).hypot(p.y - f.y) > radii[(n - 1).to_u64()] - radii[(f.n - 1).to_u64()] + CLASH_TOLERANCE { mine.at[slot(n)] = .None }
+            }
+        }
+        s.set_mine(mine)
+        s.stage = f.n
+        for r in rings { if can_place(s, r.n, r.x, r.y) { s.put(r.n, r.x, r.y); s.stage = std.num.max(s.stage, r.n) } }
+    }
+    s.solve()
+    true
+}
+
+pub fn Session.snapshot(s: Session) -> Snapshot { Snapshot { map: s.map_name(), stage: s.stage, rings: s.kept.clone() } }
+
+pub fn Session.restore(mut s: Session, before: Snapshot) {
+    s.kept = before.rings.clone()
+    if s.data.map_index(before.map) is .Some(i) { s.map = .Some(i) }
+    s.stage = std.num.clamp(before.stage, 2, 4)
+    s.solve()
+}
+
+// ---- Words
+
+pub fn offset_text(ring: i64, from: Point, spot: Point) -> str {
+    let d = (spot.x - from.x).hypot(spot.y - from.y)
+    if d < stage_tuning(ring).spot * 0.35 { return "RIGHT IN THE MIDDLE OF RING $ring" }
+    "${rounded(d, if ring == 4 { 5 } else { 10 })} M ${compass_side(from, spot)} OF CENTER"
+}
+
+/// A ring that pokes out of a bigger ring the player placed; empty when none does.
+pub fn Session.clash_text(s: Session) -> str {
+    let .Some(i) = s.map else { return "" }
+    let radii = s.data.maps[i].ring_radii
+    for a in 2..4i64 {
+        for b in (a + 1)..5i64 {
+            let .Some(p) = s.ring(a) else { continue }
+            let .Some(q) = s.ring(b) else { continue }
+            let over = (p.x - q.x).hypot(p.y - q.y) - (radii[(a - 1).to_u64()] - radii[(b - 1).to_u64()])
+            if over > CLASH_TOLERANCE {
+                return "RING $b STICKS OUT OF YOUR RING $a BY ABOUT ${rounded(over, 5)} M, WHICH THE GAME NEVER ALLOWS. ONE OF THE TWO CIRCLES IS OFF."
+            }
+        }
+    }
+    ""
+}
+
+/// The line beside NEW GAME.
+pub fn Session.instruction(s: Session, zoomed_in: bool) -> str {
+    if s.map is .None { return "NO MAPS IN MAPS.JSON. ADD ONE, OR RESET THE DATA IN SETTINGS." }
+    if s.adjustable() is .Some(_) {
+        return if zoomed_in { "DRAG UNTIL THE CIRCLE MATCHES YOUR RING ${s.stage}." } else { "TAP TO MOVE RING ${s.stage}, OR ZOOM IN TO ADJUST." }
+    }
+    if s.parent() is .Some(up) { "TAP INSIDE RING ${up.n} TO PLACE RING ${s.stage}." } else { "TAP THE MAP TO PLACE RING ${s.stage}." }
+}
+
+/// Small print on a ring card.
+pub fn Session.ring_caption(s: Session, n: i64) -> str {
+    let .Some(i) = s.map else { return "" }
+    if s.ring(n) is .Some(p) {
+        let place = place_name(s.data.maps[i], p.x, p.y)
+        return if place == "" { "Placed " } else { "Placed ${whereabouts(place)}" }
+    }
+    if s.data.maps[i].accuracy_for(n) is .Some(a) { "Right ${percent(a.top1)} of the time" } else { "Accuracy: N/A (PLACEHOLDER)" }
+}
+
+// ---- The odds, and what is said about them
+
+priv fn Session.solve(mut s: Session) {
+    s.results = Results {}
+    s.prediction = no_prediction()
+    let .Some(i) = s.map else { return }
+    let f = s.focus()
+    let p = s.engine.predict(i, f.n, f.x, f.y)
+    let clash = s.clash_text()
+    s.results = say_odds(s.data.maps[i], f, clash, mut p)
+    s.prediction = move p
+}
+
+priv fn bar(share: f64, label: str) -> Bar { Bar { share, percent: percent(share), label: label.clone() } }
+
+/// Puts the odds into words. Odds that are not to be shown are taken out of `p`.
+priv fn say_odds(m: MapInfo, f: PlacedRing, clash: str, mut p: Prediction) -> Results {
+    let n = f.n
+    let name = m.name.clone()
+    let r = Results { ring: n, map_name: name.clone(), accuracy_heading: "HOW OFTEN IT'S RIGHT FROM RING $n ON $name" }
+    let tested = m.accuracy_for(n)
+    if tested is .Some(t) {
+        r.accuracy = [bar(t.top1, "Spot 1"), bar(t.top3, "Any of the three spots"), bar(t.ring_center, "Just guessing the middle of Ring $n")]
+        r.accuracy_note = "Tested on ${figure(t.games_tested)} recorded games, predicting each one from the others. Right means the last ring was centered within ${stage_tuning(n).spot.to_i64()} m of the spot."
+        if m.note != "" { r.accuracy_note = "${r.accuracy_note} ${m.note}" }
+        // recorded rings all but never have this little behind them
+        if p.weight < t.rare_evidence / 10.0 { p.heat = []; p.spots = [] }
+    } else {
+        r.accuracy_note = "N/A (PLACEHOLDER): nothing has been measured for Ring $n on ${map_in_words(name)} yet. Add an \"accuracy\" entry to maps.json."
+    }
+    p.spots = p.spots.filter({ s => s.p >= 0.01 })
+
+    if clash != "" {                                            // no prediction until the rings fit inside each other
+        p.heat = []
+        p.spots = []
+        r.warning = clash.clone()
+        r.clash = true
+        return r
+    }
+    let here = Point { x: f.x, y: f.y }
+    let far = (f.x - m.pull_center.x).hypot(f.y - m.pull_center.y)
+    if p.spots.is_empty() {
+        p.heat = []
+        r.warning = if p.games_on_map == 0 {
+            "NO ODDS FOR $name YET: ITS ZONE STATISTICS ARE PLACEHOLDERS (0.00) AND IT HAS NO RECORDED GAMES. PUT REAL VALUES IN ZONESTATS.JSON."
+        } else {
+            "NONE OF THE ${figure(p.games_on_map)} RECORDED GAMES ON $name HAD A RING $n LIKE THIS, SO THERE ARE NO ODDS TO SHOW. CHECK THE MAP AND THE CIRCLE."
+        }
+        if far > m.pull_inner { r.explanation = "By the pull rule alone, lean ${compass_side(m.pull_center, here).lower()}, away from the pull center." }
+        return r
+    }
+
+    r.has_prediction = true
+    if tested is .Some(t) {
+        if p.weight < t.rare_evidence { r.warning = "RING $n HARDLY EVER LANDS HERE. CHECK THE MAP AND THE CIRCLE BEFORE YOU TRUST THESE ODDS." }
+    }
+    for s in p.spots {
+        let share = percent(s.p)
+        let location = place_name(m, s.x, s.y).upper()
+        r.spots.push(SpotLine { p: s.p, x: s.x, y: s.y, line: "$share — $location", percent: share, location, offset: offset_text(n, here, Point { x: s.x, y: s.y }) })
+    }
+    let out = percent(p.out)
+    let distance = figure(rounded(far, 10))
+    let close = n == 2 && p.out < 0.55 && far < 450.0
+    let lead = "The middle of Ring $n is ${if close { "only " } else { "" }}$distance m from the pull center (the cross)"
+    let rest = if n > 2 { ". These odds lean on what past games did after a Ring $n like this one." }
+        else if p.out >= 0.7 { ", so expect the far side: $out of the odds are on the half facing away from it." }
+        else if p.out >= 0.55 { ". The far side is a little likelier, with $out of the odds on the half facing away from it." }
+        else if close { ". This close, the pull doesn't favor the far side." }
+        else { ". Rings this far out usually end on the far side, but few past games did here: it holds $out of the odds." }
+    r.explanation = "$lead$rest"
+    r.basis = "BASED ON THE ${figure(p.games)} RECORDED GAMES THAT ENDED WHERE THIS RING CAN STILL CLOSE, OUT OF ${figure(p.games_on_map)} ON $name"
+
+    let shown: f64 = 0.0
+    for s in histogram(m, p) {
+        if r.histogram.len() >= HISTOGRAM_BARS || s.share < 0.005 { break }     // a bar that would read 0% says nothing
+        r.histogram.push(bar(s.share, s.name))
+        shown += s.share
+    }
+    if 1.0 - shown > 0.005 { r.histogram.push(bar(1.0 - shown, "Elsewhere")) }
+    r
+}
+
+// ---- A picture of another game, while the player's waits
+
+pub struct Paused { map: Option<u64>, stage: i64, kept: Vec<MapRings>, past: Vec<Past>, prediction: Prediction, results: Results }
+
+/// Puts the player's game aside and starts an empty one. `resume` brings it back.
+pub fn Session.pause(mut s: Session) -> Paused {
+    let p = Paused {
+        map: s.map, stage: s.stage, kept: std.mem.replace(mut s.kept, []), past: std.mem.replace(mut s.past, []),
+        prediction: std.mem.replace(mut s.prediction, no_prediction()), results: std.mem.replace(mut s.results, Results {}),
+    }
+    s.stage = 2
+    p
+}
+
+pub fn Session.resume(mut s: Session, move p: Paused) {
+    s.map = p.map
+    s.stage = p.stage
+    s.kept = move p.kept
+    s.past = move p.past
+    s.prediction = move p.prediction
+    s.results = move p.results
+}

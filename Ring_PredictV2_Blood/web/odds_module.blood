@@ -1,0 +1,23 @@
+//! What odds.wasm offers to the page's odds worker: JSON in and JSON out.
+namespace rp.odds_module
+
+priv struct Box { odds: rp.web.Odds, said: str }
+
+@export("odds_open")
+pub fn open() -> u64 { std.hot.box_new<Box>(Box { odds: rp.web.Odds.new(), said: "" }) }
+
+/// Answers with the length of the answer, which `odds_answer` hands out.
+@export("odds_ask")
+pub fn ask(handle: u64, request: [u8]) -> u32 {
+    std.hot.with_box_mut<Box, u32>(handle, { b =>
+        b.said = b.odds.answer(std.text.from_utf8_lossy(request))
+        b.said.len().to_u32()
+    })
+}
+
+@export("odds_answer")
+pub fn answer(handle: u64, mut out: [u8]) {
+    let b = std.hot.box_take<Box>(handle)
+    let _ = out.copy_from(b.said)
+    std.hot.box_put<Box>(handle, move b)
+}

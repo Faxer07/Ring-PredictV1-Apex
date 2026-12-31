@@ -2,5 +2,7 @@
 Package {
     name: "rp"
     version: "2.0.0"
+    // What the two WebAssembly modules offer to the web page
+    ffi: Ffi { symbols: ["odds_open", "odds_ask", "odds_answer", "reader_open", "reader_maps", "reader_keep", "reader_learn", "reader_read", "reader_answer", "reader_flat"] }
     deps: [Dep { name: "image", source: .Blood }]
 }
