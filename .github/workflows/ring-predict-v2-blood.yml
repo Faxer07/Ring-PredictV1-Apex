@@ -79,9 +79,6 @@ jobs:
           clang --version
           Ring_PredictV2_Blood/desktop/build.ps1 package
           Get-ChildItem package -Recurse -File | ForEach-Object { '{0,12:N0}  {1}' -f $_.Length, $_.Name }
-      - name: Test
-        working-directory: Ring_PredictV2_Blood
-        run: blood test --release --slowest 10
       - name: Give the desktop an ordinary size
         shell: powershell
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
@@ -89,6 +86,10 @@ jobs:
         run: |
           pip install pillow
           python Ring_PredictV2_Blood/desktop/try.py package pictures
+      - name: Test
+        if: ${{ !cancelled() }}
+        working-directory: Ring_PredictV2_Blood
+        run: blood test --release --slowest 10
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

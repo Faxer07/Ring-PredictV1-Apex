@@ -127,6 +127,6 @@ test "the data folder fills itself, takes edits, and refuses broken files whole"
         let settings = rp.desk.Settings { ring: 3 }
         same(settings.save("$ROOT/folder/new/deep/config.json"), "")
         assert rp.desk.load_settings("$ROOT/folder/new/deep/config.json") == settings
-        same(settings.save("/proc/none/config.json"), "The settings could not be saved to /proc/none/config.json (its folder could not be created)")
+        same(settings.save("$ROOT/folder/mine.json/none/config.json"), "The settings could not be saved to $ROOT/folder/mine.json/none/config.json (its folder could not be created)")
     }
 }
