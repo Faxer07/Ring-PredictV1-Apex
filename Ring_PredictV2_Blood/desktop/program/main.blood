@@ -1,0 +1,502 @@
+//! Ring_PredictV2 for Windows: the windows, the hotkeys, the screens and the files around the program in app.blood.
+//!
+//! It only looks at the screen: a picture of the desktop is taken when the capture hotkey is pressed, and the map is read
+//! out of that picture. It does not read the game's memory, puts nothing into the game and does not send it any input.
+namespace rp.desk.program
+
+const TITLE: str = "Ring Predictor V2"
+const WINDOW: u32 = 0x02CF0000              // an ordinary window that can be resized; what is on it is not painted over
+const USUAL_W: f64 = 1440.0
+const USUAL_H: f64 = 940.0
+const LEAST_W: f64 = 760.0
+const LEAST_H: f64 = 560.0
+const BUSY: u32 = 15                        // milliseconds between two looks at the clock
+const QUIET: u32 = 60
+
+/// The two hotkeys, kept with Windows for a window.
+layer Registered(hwnd: u64): rp.desk.Keys needs { rp.win.Win } {
+    fn take(id: u64, modifiers: u32, code: u32) -> bool { rp.win.Win.hotkey(hwnd, id.to_i32() + 1, modifiers | 0x4000, code) != 0 }     // once for each press
+    fn give_back(id: u64) { let _ = rp.win.Win.drop_hotkey(hwnd, id.to_i32() + 1) }
+}
+
+struct Shell {
+    app: rp.desk.App,
+    window: u64,
+    box: u64,
+    over: u64,                              // the overlay's window
+    over_box: u64,
+    canvas: rp.win.Canvas = rp.win.Canvas {},
+    over_canvas: rp.win.Canvas = rp.win.Canvas {},
+    grabber: rp.win.Duplication,
+    k: f64 = 1.0,
+    painted: bool = false,
+    beat: u32 = 0,
+    in_the_way: bool = false,
+    looked_at: i64 = 0,
+    folder: str = "",                       // where the last picture came from
+    closed: bool = false,
+    cursors: Vec<u64> = [],
+    // what the overlay's window shows now
+    over_shown: bool = false,
+    over_through: bool = true,
+    over_place: rp.desk.Box = rp.desk.Box {},
+    over_alpha: u8 = 0,
+}
+
+fn now() -> i64 needs { rp.win.Win } { rp.win.Win.ticks().to_i64() }
+fn box_of(r: rp.win.Rect) -> rp.desk.Box { rp.desk.box_at(r.l.to_i64(), r.t.to_i64(), (r.r - r.l).to_i64(), (r.b - r.t).to_i64()) }
+fn rect_of(b: rp.desk.Box) -> rp.win.Rect { rp.win.Rect { l: b.x.to_i32(), t: b.y.to_i32(), r: (b.x + b.w).to_i32(), b: (b.y + b.h).to_i32() } }
+fn work_areas() -> Vec<rp.desk.Box> needs { rp.win.Win } { let out: Vec<rp.desk.Box> = []; for m in rp.win.screens() { out.push(box_of(m.work)) }; out }
+fn scale_of(hwnd: u64) -> f64 needs { rp.win.Win } { let d = rp.win.Win.dpi(hwnd); if d == 0 { 1.0 } else { d.to_f64() / 96.0 } }
+
+// ---- Painting
+
+fn Shell.paint(mut s: Shell) needs { rp.win.Win, std.sys.Fs, rp.desk.Keys } {
+    let r = rp.win.Rect {}
+    if rp.win.Win.client_rect(s.window, mut r) == 0 || r.r <= 0 || r.b <= 0 { return }
+    s.app.paint(r.r.to_u64(), r.b.to_u64(), s.k)
+    s.painted = true
+    s.canvas.take(r.r, r.b, s.app.ui.p.sheet.pixels)
+    let dc = s.canvas.dc
+    let kind: u64 = match s.app.ui.cursor { .Arrow => 0, .Finger => 1, .Cross => 2, .Hand => 1, .Grip => 3, .Move => 3, .Corner => 4 }
+    let cursor = s.cursors[kind]
+    let changed = std.hot.try_with_box_mut<rp.win.Inbox, bool>(s.box, { mut i: rp.win.Inbox => { i.dc = dc; i.w = r.r; i.h = r.b; let c = i.cursor != cursor && i.over; i.cursor = cursor; c } }) ?? false
+    if changed { let _ = rp.win.Win.set_cursor(cursor) }
+    let _ = rp.win.Win.dirty(s.window, 0, 0)
+}
+
+/// Makes the overlay's window look like the overlay: on the screen or not, where, how solid, and what it says.
+fn Shell.sync_overlay(mut s: Shell) needs { rp.win.Win } {
+    let on = s.app.overlay.shows() && !s.closed
+    let place = s.app.overlay.place
+    let through = !s.app.overlay.adjusting
+    if through != s.over_through {
+        s.over_through = through
+        let style = rp.win.Win.long(s.over, -20)
+        let _ = rp.win.Win.set_long(s.over, -20, if through { style | 0x20 } else { style & (-33) })
+    }
+    let alpha = (s.app.overlay.opacity(s.app.settings.opacity) * 255.0).round().to_u8()
+    if on && (s.app.overlay.fresh || place != s.over_place || alpha != s.over_alpha || !s.over_shown) {
+        if s.app.overlay.fresh || place.w != s.over_place.w || place.h != s.over_place.h || s.over_canvas.dc == 0 {
+            s.app.overlay.paint(s.app.s)
+            s.over_canvas.take(place.w.to_i32(), place.h.to_i32(), s.app.overlay.p.sheet.pixels)
+        }
+        s.over_place = place
+        s.over_alpha = alpha
+        let _ = rp.win.Win.layered(s.over, 0, rp.win.Pt { x: place.x.to_i32(), y: place.y.to_i32() }, rp.win.Size { w: place.w.to_i32(), h: place.h.to_i32() },
+            s.over_canvas.dc, rp.win.Pt {}, 0, rp.win.Blend { alpha }, 2)
+    }
+    if on != s.over_shown {
+        s.over_shown = on
+        let _ = rp.win.Win.show(s.over, if on { 8 } else { 0 })         // without making it the active window
+        if on { let _ = rp.win.Win.place(s.over, -1, 0, 0, 0, 0, 0x13) }    // on top of everything
+    }
+}
+
+// ---- What happened
+
+fn Shell.modifiers(mut s: Shell) needs { rp.win.Win } {
+    s.app.ui.mods = rp.desk.Press { code: 0, ctrl: rp.win.Win.key(0x11) < 0, shift: rp.win.Win.key(0x10) < 0, alt: rp.win.Win.key(0x12) < 0, win: rp.win.Win.key(0x5B) < 0 || rp.win.Win.key(0x5C) < 0 }
+}
+fn events_of(box: u64) -> Vec<rp.win.Event> { std.hot.try_with_box_mut<rp.win.Inbox, Vec<rp.win.Event>>(box, { mut i: rp.win.Inbox => std.mem.replace(mut i.events, []) }) ?? [] }
+
+fn Shell.window_event(mut s: Shell, e: rp.win.Event) needs { rp.win.Win, std.sys.Fs, rp.desk.Keys, std.sys.Env } {
+    match e {
+        .Move(x, y) => { s.app.ui.x = x.to_f64() / s.k; s.app.ui.y = y.to_f64() / s.k; s.app.fresh = true }
+        .Leave => { if !s.app.ui.down { s.app.ui.x = -1.0; s.app.ui.y = -1.0; s.app.fresh = true } }
+        .Down => { s.app.ui.pressed = true; s.app.ui.down = true; s.paint() }
+        .Up => { if s.app.ui.down { s.app.ui.released = true; s.app.ui.down = false; s.paint() } }
+        .Lost => { if s.app.ui.down { s.app.ui.down = false; s.app.fresh = true } }
+        .Wheel(n) => { s.app.ui.wheel += n; s.app.fresh = true }
+        .Held => { s.modifiers(); s.app.fresh = true }
+        .Key(code, again) => {
+            s.modifiers()
+            let m = s.app.ui.mods
+            if code == 0x56 && m.ctrl && !m.alt && !again && s.app.recording is .None { s.paste() }
+            else { s.app.ui.keys.push(rp.desk.Press { code, again, ctrl: m.ctrl, shift: m.shift, alt: m.alt, win: m.win }); s.paint() }
+        }
+        .Hotkey(id) => { if s.app.recording is .None { s.app.hotkey(id) } }
+        .Active(on) => { s.app.active = on; if on { s.app.overlay.window_used() } else { s.app.stop_recording() }; s.modifiers(); s.looked_at = 0; s.app.fresh = true }
+        .Drop(drop) => {
+            let files = dropped_files(drop)
+            rp.win.Win.end_drop(drop)
+            if !files.is_empty() { s.app.read_file(files[0]) }
+        }
+        .Scale(r) => {
+            s.k = scale_of(s.window)
+            s.set_least()
+            let _ = rp.win.Win.place(s.window, 0, r.l, r.t, r.r - r.l, r.b - r.t, 0x14)
+            s.app.fresh = true
+        }
+        .Resized => { s.app.fresh = true }
+        .Moved => { s.looked_at = 0 }
+        .Close => { s.closed = true }
+        .Tick | .RightUp => {}
+    }
+}
+fn Shell.overlay_event(mut s: Shell, e: rp.win.Event) needs { rp.win.Win, std.sys.Fs, rp.desk.Keys } {
+    if !s.app.overlay.adjusting { return }
+    let p = rp.win.Pt {}
+    let _ = rp.win.Win.cursor_place(mut p)
+    match e {
+        .Move(x, y) => {
+            s.app.overlay.mouse(x.to_f64(), y.to_f64(), p.x.to_i64(), p.y.to_i64(), rp.desk.fit_to_screens(.None, work_areas(), 100.0))
+            let cursor = s.cursors[match s.app.overlay.cursor { .Finger => 1, .Corner => 4, _ => 3 }]
+            let _ = std.hot.try_with_box_mut<rp.win.Inbox, ()>(s.over_box, { mut i: rp.win.Inbox => i.cursor = cursor })
+            let _ = rp.win.Win.set_cursor(cursor)
+        }
+        .Down => s.app.overlay.mouse_down(p.x.to_i64(), p.y.to_i64()),
+        .Up => {
+            s.app.overlay.place = rp.desk.fit_to_screens(.Some(s.app.overlay.place), work_areas(), s.app.overlay.k)     // no part of it off the screen
+            s.app.overlay_let_go()
+        }
+        .RightUp => {
+            let menu = rp.win.Win.menu()
+            let _ = rp.win.Win.menu_item(menu, 0, 1, rp.win.wide("Done"))
+            let _ = rp.win.Win.menu_item(menu, 0, 2, rp.win.wide("Reset Position and Size"))
+            let picked = rp.win.Win.show_menu(menu, 0x0100, p.x, p.y, 0, s.over, 0)
+            let _ = rp.win.Win.drop_menu(menu)
+            if picked == 1 { s.app.set_adjusting(false) }
+            if picked == 2 {
+                s.app.settings.place = .None
+                s.app.overlay.place = s.overlay_place()
+                s.app.overlay.fresh = true
+                s.app.save_settings()
+            }
+        }
+        _ => {}
+    }
+}
+fn Shell.overlay_place(s: Shell) -> rp.desk.Box needs { rp.win.Win } { rp.desk.fit_to_screens(s.app.settings.place, work_areas(), s.app.overlay.k) }
+
+/// No smaller than the pages can be: in pixels, with the window's frame.
+fn Shell.set_least(mut s: Shell) needs { rp.win.Win } {
+    let whole = rp.win.Rect {}
+    let inside = rp.win.Rect {}
+    let _ = rp.win.Win.window_rect(s.window, mut whole)
+    let _ = rp.win.Win.client_rect(s.window, mut inside)
+    let w = (LEAST_W * s.k).round().to_i32() + if rp.win.Win.iconic(s.window) == 0 { whole.r - whole.l - inside.r } else { 0 }
+    let h = (LEAST_H * s.k).round().to_i32() + if rp.win.Win.iconic(s.window) == 0 { whole.b - whole.t - inside.b } else { 0 }
+    let _ = std.hot.try_with_box_mut<rp.win.Inbox, ()>(s.box, { mut i: rp.win.Inbox => { i.least_w = w; i.least_h = h } })
+}
+
+// ---- Files and the clipboard
+
+fn dropped_files(drop: u64) -> Vec<str> needs { rp.win.Win } {
+    let out: Vec<str> = []
+    let none = Vec.filled<u16>(4, 0)
+    let count = rp.win.Win.dropped(drop, 0xFFFFFFFF, mut none, 0)
+    for i in 0..count {
+        let name = Vec.filled<u16>(2048, 0)
+        if rp.win.Win.dropped(drop, i, mut name, 2048) > 0 { out.push(rp.win.narrow(name)) }
+    }
+    out
+}
+
+enum Pick { Open, OpenMany, Save }
+/// Windows' own file window. Nothing when it was closed again.
+fn Shell.pick(s: Shell, how: Pick, title: str, filter: str, folder: str, name: str) -> Vec<str> needs { rp.win.Win } {
+    let units = Vec.filled<u16>(32768, 0)
+    let given = rp.win.wide(name)
+    for i in 0..given.len() { units[i] = given[i] }
+    let file = rp.win.Win.alloc(0x40, 65536)
+    rp.win.Win.put16(file, units, 65536)
+    let f = rp.win.wide(filter.replace("|", "\n"))
+    for i in 0..f.len() { if f[i] == 10 { f[i] = 0 } }
+    f.push(0)
+    let filters = rp.win.Win.alloc(0x40, f.len() * 2)
+    rp.win.Win.put16(filters, f, f.len() * 2)
+    let caption = rp.win.keep_wide(title)
+    let from = rp.win.keep_wide(folder)
+    let ext = rp.win.keep_wide("png")
+    let o = rp.win.OpenFile { owner: s.window, filter: filters, file, file_max: 32768, folder: if folder == "" { 0 } else { from }, caption, flags: 0x80000 | 0x8 | 0x4 | match how { .Open => 0x1000, .OpenMany => 0x1200, .Save => 0x2 }, default_ext: if how is .Save { ext } else { 0 } }
+    let done = if how is .Save { rp.win.Win.pick_save(mut o) } else { rp.win.Win.pick_open(mut o) }
+    if done != 0 { rp.win.Win.get16(mut units, file, 65536) }
+    for at in [file, filters, caption, from, ext] { let _ = rp.win.Win.free(at) }
+    if done == 0 { return [] }
+    let parts: Vec<str> = []
+    let at: u64 = 0
+    while at < units.len() && units[at] != 0 {
+        let part = rp.win.narrow(units[at..units.len()])
+        at += rp.win.wide(part).len()
+        parts.push(part)
+    }
+    if parts.len() < 2 { return parts }                         // one file; more come as their folder and then their names
+    let out: Vec<str> = []
+    for i in 1..parts.len() { out.push(rp.desk.join(parts[0], parts[i])) }
+    out
+}
+fn Shell.pick_folder(s: Shell, title: str) -> str needs { rp.win.Win } {
+    let caption = rp.win.keep_wide(title)
+    let list = rp.win.Win.pick_folder(rp.win.Browse { owner: s.window, title: caption })
+    let _ = rp.win.Win.free(caption)
+    if list == 0 { return "" }
+    let out = Vec.filled<u16>(1024, 0)
+    let done = rp.win.Win.folder_path(list, mut out)
+    rp.win.Win.task_free(list)
+    if done == 0 { "" } else { rp.win.narrow(out) }
+}
+
+fn Shell.paste(mut s: Shell) needs { rp.win.Win, std.sys.Fs, rp.desk.Keys } {
+    if s.app.busy() { return }
+    let files: Vec<str> = []
+    let shot: Option<rp.desk.Shot> = .None
+    if rp.win.Win.open_clipboard(s.window) != 0 {
+        let bitmap = rp.win.Win.clipboard(2)
+        if bitmap != 0 {
+            let about = rp.win.BitmapHead {}
+            if rp.win.Win.about_bitmap(bitmap, 32, mut about) != 0 && about.w > 0 && about.h > 0 && about.w.to_i64() * about.h.to_i64() <= 100_000_000 {
+                let screen = rp.win.Win.screen_dc(0)
+                let px = rp.win.pixels_of(screen, bitmap, about.w, about.h)
+                let _ = rp.win.Win.end_dc(0, screen)
+                if !px.is_empty() { shot = .Some(rp.desk.Shot { picture: picture_of(about.w.to_u64(), about.h.to_u64(), px), usable: rp.vision.Plane.zero(0, 0) }) }
+            }
+        } else {
+            let drop = rp.win.Win.clipboard(15)
+            if drop != 0 { files = dropped_files(drop) }
+        }
+        let _ = rp.win.Win.close_clipboard()
+    }
+    if move shot is .Some(p) { s.app.read_picture(move p, "the pasted picture") }
+    else if !files.is_empty() { s.app.read_file(files[0]) }
+    else { s.app.nothing_to_paste() }
+}
+/// Blue, green and red into red, green and blue.
+fn picture_of(w: u64, h: u64, bgra: [u8]) -> rp.vision.Picture {
+    let px = Vec.filled<u8>(w * h * 3, 0)
+    let i: u64 = 0
+    let o: u64 = 0
+    while i + 4 <= bgra.len && o + 3 <= px.len() {
+        px[o] = bgra[i + 2]
+        px[o + 1] = bgra[i + 1]
+        px[o + 2] = bgra[i]
+        i += 4
+        o += 3
+    }
+    rp.vision.Picture { w, h, px }
+}
+
+// ---- The screens
+
+/// Every screen as it is now. Where this program's own window is, nothing is known.
+fn Shell.look(mut s: Shell) needs { rp.win.Win, rp.win.Graphics } {
+    let own = rp.win.visible_parts(s.window)
+    let pictures: Vec<rp.desk.Shot> = []
+    let others: Vec<rp.desk.Shot> = []
+    // the copy first: it is there at once, and the map may be closed again in a moment
+    let copies: Vec<(rp.win.Rect, rp.desk.Shot)> = []
+    for m in rp.win.screens() {
+        let px = rp.win.copy_screen(m.all)
+        if !px.is_empty() { copies.push((m.all, shot_of(m.all, px, own))) }
+    }
+    let frames = s.grabber.frames(400)
+    while copies.try_remove(0) is .Some(c) {
+        let (place, copied) = c
+        let shown: Option<rp.desk.Shot> = .None
+        for f in frames { if f.place == place && f.pixels.len() == ((place.r - place.l).to_u64() * (place.b - place.t).to_u64() * 4) { shown = .Some(shot_of(place, f.pixels, own)) } }
+        let (first, second) = rp.desk.choose_shot(shown, move copied)
+        pictures.push(first)
+        if move second is .Some(o) { others.push(o) }
+    }
+    s.app.looked(pictures, others)
+}
+fn shot_of(place: rp.win.Rect, bgra: [u8], own: Vec<rp.win.Rect>) -> rp.desk.Shot {
+    let w = (place.r - place.l).to_u64()
+    let h = (place.b - place.t).to_u64()
+    let usable = rp.vision.Plane.zero(0, 0)
+    for o in own {
+        let l = std.num.max(o.l, place.l) - place.l
+        let t = std.num.max(o.t, place.t) - place.t
+        let r = std.num.min(o.r, place.r) - place.l
+        let b = std.num.min(o.b, place.b) - place.t
+        if l >= r || t >= b { continue }
+        if usable.px.is_empty() { usable = rp.vision.Plane.filled(w, h, 1.0) }
+        for y in t..b { for x in l..r { usable.px[y.to_u64() * w + x.to_u64()] = 0.0 } }
+    }
+    rp.desk.Shot { picture: picture_of(w, h, bgra), usable }
+}
+
+// ---- What the program asks for
+
+const PICTURES: str = "Pictures|*.png;*.jpg;*.jpeg;*.bmp;*.webp|All files|*.*|"
+fn Shell.do_asks(mut s: Shell) needs { rp.win.Win, rp.win.Graphics, std.sys.Fs, rp.desk.Keys, std.sys.Env } {
+    for a in std.mem.replace(mut s.app.asks, []) {
+        match a {
+            .Look => { s.look(); continue }
+            .Upload => {
+                let picked = s.pick(.Open, "Upload Screenshot", PICTURES, if s.folder == "" { pictures_folder() } else { s.folder }, "")
+                if !picked.is_empty() { s.folder = rp.desk.folder_of(picked[0]); s.app.read_file(picked[0]) }
+            }
+            .Import => { let picked = s.pick(.OpenMany, "Import Data", "Data files|*.json|All files|*.*|", "", ""); s.app.imported(picked) }
+            .Export => { let to = s.pick_folder("Export Data"); s.app.exported(to) }
+            .SavePictures => { let to = s.pick(.Save, "Save Picture", "PNG picture|*.png|", pictures_folder(), "ring-predictor-screen.png"); if !to.is_empty() { s.app.save_pictures(to[0]) } }
+            .OpenFolder => { let _ = rp.win.Win.open(s.window, rp.win.wide("open"), rp.win.wide(s.app.store.folder), 0, 0, 1) }
+        }
+        // what the mouse did meanwhile was meant for the other window
+        s.app.ui.down = false
+        s.app.ui.pressed = false
+        s.app.ui.released = false
+        s.app.ui.x = -1.0
+        s.app.ui.y = -1.0
+        s.app.fresh = true
+    }
+}
+fn from_system(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? "" }
+fn pictures_folder() -> str needs { std.sys.Env } { let home = from_system("USERPROFILE"); if home == "" { "" } else { rp.desk.join(home, "Pictures") } }
+
+/// The beat is quick while something moves or is awaited, and slow otherwise.
+fn Shell.set_beat(mut s: Shell) needs { rp.win.Win } {
+    let beat = if s.app.busy() || s.app.ui.moving || s.app.overlay.adjusting { BUSY } else { QUIET }
+    if beat != s.beat { s.beat = beat; let _ = rp.win.Win.timer(s.window, 1, beat, 0) }
+}
+
+/// One round: what happened, what time it is, what came back, and then what there is to be seen.
+fn Shell.round(mut s: Shell, tasks: std.sync.Channel<rp.desk.Task>, answers: std.sync.Channel<rp.desk.Answer>) needs { rp.win.Win, rp.win.Graphics, std.sys.Fs, rp.desk.Keys, std.sys.Env } {
+    s.app.ui.now = now()
+    for e in events_of(s.box) { s.window_event(e) }
+    for e in events_of(s.over_box) { s.overlay_event(e) }
+    if s.closed { return }
+    let t = now()
+    if t - s.looked_at >= 250 {
+        s.looked_at = t
+        s.in_the_way = false
+        let place = rect_of(s.app.overlay.place)
+        for r in rp.win.visible_parts(s.window) { if r.l < place.r && place.l < r.r && r.t < place.b && place.t < r.b { s.in_the_way = true } }
+    }
+    s.app.tick(t, s.in_the_way)
+    if answers.try_recv() is .Ok(a) { s.app.answered(move a) }
+    s.sync_overlay()                        // before a look at the screens: the overlay is not to be in the picture
+    s.do_asks()
+    while s.app.next_task() is .Some(work) { let _ = tasks.try_send(move work) }
+    if s.app.fresh && rp.win.Win.iconic(s.window) == 0 { s.paint() }
+    s.sync_overlay()
+    s.set_beat()
+}
+
+fn icon(file: str, size: i32) -> u64 needs { rp.win.Win } { rp.win.Win.icon(0, rp.win.wide(file), 1, size, size, 0x10) }
+fn fonts(folder: str) -> Vec<Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<Vec<u8>> = []
+    for f in rp.desk.FONT_FILES { out.push(std.sys.Fs.read_os(std.path.OsPath.from_str(rp.desk.join(folder, f)))?) }
+    out
+}
+fn option(args: Vec<str>, name: str) -> str { for i in 0..args.len() { if args[i] == name && i + 1 < args.len() { return args[i + 1].clone() } }; "" }
+
+fn run(home: str, args: Vec<str>) needs { rp.win.Win, rp.win.Graphics, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, text.font.Error, rp.DataError } {
+    let arrow = rp.win.Win.cursor(0, 32512)
+    let instance = rp.win.Win.module(0)
+    let large = icon(rp.desk.join(home, "app.ico"), 32)
+    let small = icon(rp.desk.join(home, "app.ico"), 16)
+    let class = rp.win.keep_wide("RingPredictV2")
+    let _ = rp.win.Win.register(rp.win.WndClass { size: 80, style: 0, proc: rp.win.Win.window_proc().raw(), extra: 0, wextra: 0, instance, icon: large, cursor: arrow, brush: rp.win.Win.stock(4), menu: 0, name: class, small })
+
+    // The window, in the middle of the main screen and wholly on it
+    let areas = work_areas()
+    let room = if areas.is_empty() { rp.desk.box_at(0, 0, 1280, 720) } else { areas[0] }
+    let window = rp.win.Win.create(0x10, rp.win.wide("RingPredictV2"), rp.win.wide(TITLE), WINDOW, room.x.to_i32(), room.y.to_i32(), 800, 600, 0, 0, instance, 0)
+    let k = scale_of(window)
+    let whole = rp.win.Rect {}
+    let inside = rp.win.Rect {}
+    let _ = rp.win.Win.window_rect(window, mut whole)
+    let _ = rp.win.Win.client_rect(window, mut inside)
+    let w = std.num.min((USUAL_W * k).round().to_i64() + (whole.r - whole.l - inside.r).to_i64(), room.w)
+    let h = std.num.min((USUAL_H * k).round().to_i64() + (whole.b - whole.t - inside.b).to_i64(), room.h)
+    let _ = rp.win.Win.place(window, 0, (room.x + (room.w - w) / 2).to_i32(), (room.y + (room.h - h) / 2).to_i32(), w.to_i32(), h.to_i32(), 0x14)
+    let _ = rp.win.Win.dress(window, 20, rp.win.Whole { n: 1 }, 4)      // a dark title bar, where Windows has them
+    let box = std.hot.box_new<rp.win.Inbox>(rp.win.Inbox { cursor: arrow })
+    let _ = rp.win.Win.set_long(window, rp.win.USER_DATA, box.to_i64())
+    rp.win.Win.take_files(window, 1)
+
+    // The overlay: on top, never the active window, and clicks go through it to the game
+    let over = rp.win.Win.create(0x80000 | 0x20 | 0x08000000 | 0x80 | 0x8, rp.win.wide("RingPredictV2"), rp.win.wide("Ring Predictor overlay"), 0x80000000, 0, 0, 440, 190, 0, 0, instance, 0)
+    let over_box = std.hot.box_new<rp.win.Inbox>(rp.win.Inbox { cursor: arrow, overlay: true })
+    let _ = rp.win.Win.set_long(over, rp.win.USER_DATA, over_box.to_i64())
+
+    let own = rp.desk.join(from_system("APPDATA"), "Ring_PredictV2")
+    let data = option(args, "--data-dir")
+    if data == "" { data = rp.desk.first_writable([rp.desk.join(own, "data"), rp.desk.join(home, "my-data")]) }
+    let settings_file = option(args, "--settings")
+    if settings_file == "" { settings_file = rp.desk.join(own, "config.json") }
+    let images = rp.desk.join(home, "images")
+    provide { Registered(window) } {
+        let face = rp.desk.join(home, "fonts")
+        let app = rp.desk.App.new(rp.desk.Paper.new(fonts(face)?)?, rp.desk.Paper.new(fonts(face)?)?, rp.desk.load_settings(settings_file), settings_file, rp.desk.Store.new(data, rp.desk.join(home, "data")), images)?
+        let cursors: Vec<u64> = [arrow, rp.win.Win.cursor(0, 32649), rp.win.Win.cursor(0, 32515), rp.win.Win.cursor(0, 32646), rp.win.Win.cursor(0, 32642)]
+        let s = Shell { app, window, box, over, over_box, grabber: rp.win.Duplication.new(), k, cursors }
+        s.app.overlay.k = if areas.is_empty() { 1.0 } else { k }
+        s.app.overlay.place = s.overlay_place()
+        s.set_least()
+        s.paint()
+        let _ = rp.win.Win.show(window, 5)
+        let _ = rp.win.Win.to_front(window)
+        let began = now()
+        if s.app.settings.overlay_on {
+            s.app.overlay.stay(began, rp.desk.AT_LAUNCH)
+            s.app.show_overlay(true)
+            let place = rect_of(s.app.overlay.place)
+            let mine = rp.win.outline(window)
+            if mine.l < place.r && place.l < mine.r && mine.t < place.b && place.t < mine.b { s.app.overlay.introduce("This is the overlay for your game. It steps aside where it would cover Ring Predictor.", began) }
+        }
+        let quit_text = option(args, "--quit-after")
+        let quit_after = std.num.parse_f64(quit_text) catch { _ => -1.0 }
+
+        let tasks = std.sync.Channel.new<rp.desk.Task>(16)
+        let answers = std.sync.Channel.new<rp.desk.Answer>(16)
+        let folders: Vec<str> = s.app.images.clone()
+        scope {
+            let worker = fork {
+                let reader = rp.desk.Reader { folders: folders.clone() }
+                loop {
+                    let .Ok(t) = (try tasks.recv()) else { break }
+                    match move t {
+                        .Learn(d) => reader.learn(d),
+                        .Read(j) => { let _ = answers.try_send(reader.read(move j)) }
+                    }
+                }
+            }
+            let m = rp.win.Msg {}
+            s.set_beat()
+            loop {
+                if s.closed || rp.win.Win.get_message(mut m, 0, 0, 0) <= 0 { break }
+                let _ = rp.win.Win.dispatch(m)
+                let more: u64 = 0
+                while more < 200 && rp.win.Win.peek_message(mut m, 0, 0, 0, 1) != 0 { if m.message == 0x12 { s.closed = true }; let _ = rp.win.Win.dispatch(m); more += 1 }
+                s.round(tasks, answers)
+                if quit_after >= 0.0 && (now() - began).to_f64() >= quit_after { s.closed = true }
+            }
+            // The combinations go back to Windows, and nothing is left on the screen while the reader finishes
+            rp.desk.Keys.give_back(0)
+            rp.desk.Keys.give_back(1)
+            let _ = rp.win.Win.show(over, 0)
+            let _ = rp.win.Win.show(window, 0)
+            tasks.close()
+            let _ = worker.join()
+        }
+        tasks.release()
+        answers.release()
+        s.canvas.close()
+        s.over_canvas.close()
+        s.grabber.close()
+    }
+    let _ = rp.win.Win.set_long(window, rp.win.USER_DATA, 0)
+    let _ = rp.win.Win.set_long(over, rp.win.USER_DATA, 0)
+    let _ = rp.win.Win.destroy(over)
+    let _ = rp.win.Win.destroy(window)
+    std.hot.box_drop<rp.win.Inbox>(box)
+    std.hot.box_drop<rp.win.Inbox>(over_box)
+}
+
+pub fn main() needs { std.sys.Env, std.sys.Fs } {
+    provide { std.Unsafe, rp.win.Win, rp.win.Graphics, std.tasks.PoolTasks } {
+        let _ = rp.win.Win.dpi_aware(-4)
+        // One at a time: a second one could not have the hotkeys and would put a second overlay on the screen
+        let _ = rp.win.Win.mutex(0, 1, rp.win.wide("Ring_PredictV2"))
+        if rp.win.Win.last_error() == 183 { let _ = rp.win.Win.box(0, rp.win.wide("Ring Predictor is already running."), rp.win.wide(TITLE), 0); return }
+        let _ = rp.win.Win.com(0, 2)
+        let path = Vec.filled<u16>(2048, 0)
+        let _ = rp.win.Win.exe_path(0, mut path, 2048)
+        let home = rp.desk.folder_of(rp.win.narrow(path))
+        try { run(home, std.os.args())? } catch { _ => {
+            let _ = rp.win.Win.box(0, rp.win.wide("Ring Predictor could not start. Its fonts, images or data folder is missing or damaged: unpack the whole download again."), rp.win.wide(TITLE), 0)
+        } }
+    }
+}

@@ -1,0 +1,12 @@
+//! The second way to a picture of a screen: straight from the graphics card, as Windows puts it together.
+namespace rp.win
+
+/// Calls by their place in an object's table.
+pub extern service Graphics {
+    @indirect fn call1(fp: u64, this: u64) -> i32
+}
+pub struct Frame { place: Rect, pixels: Vec<u8> }
+pub struct Duplication { open: bool = false }
+pub fn Duplication.new() -> Duplication { Duplication {} }
+pub fn Duplication.frames(mut d: Duplication, patience: i64) -> Vec<Frame> { [] }
+pub fn Duplication.close(mut d: Duplication) {}

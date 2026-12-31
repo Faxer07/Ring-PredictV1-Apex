@@ -1,0 +1,235 @@
+//! What Windows calls: it notes down what happened, shows the picture that was painted last, and leaves the rest to the loop
+//! in main.blood.
+namespace rp.win
+
+@derive(Copy)
+pub enum Event {
+    Move(i32, i32), Down, Up, RightUp, Leave, Lost,
+    Wheel(f64),
+    Key(u32, bool),                         // Windows' number for it, and whether it is only being held
+    Held,                                   // a modifier went up or down
+    Hotkey(u64), Active(bool), Drop(u64), Scale(Rect),
+    Close, Resized, Moved, Tick,
+}
+
+/// What a window and the loop share. Its place in memory hangs on the window.
+pub struct Inbox {
+    events: Vec<Event> = [],
+    dc: u64 = 0,                            // the picture that was painted last
+    w: i32 = 0,
+    h: i32 = 0,
+    cursor: u64 = 0,
+    least_w: i32 = 0,                       // of the whole window, in pixels
+    least_h: i32 = 0,
+    over: bool = false,                     // the mouse is, and Windows will say when it leaves
+    overlay: bool = false,
+}
+
+const USER_DATA: i32 = -21
+fn low(l: i64) -> i32 { let v = l & 0xFFFF; (if v > 0x7FFF { v - 0x10000 } else { v }).to_i32() }
+fn high(l: i64) -> i32 { low(l >> 16) }
+fn note(box: u64, e: Event) { let _ = std.hot.try_with_box_mut<Inbox, ()>(box, { mut i: Inbox => i.events.push(e) }) }
+
+@c_fn("rp_window_proc")
+pub fn window_proc(hwnd: u64, message: u32, w: u64, l: i64) -> i64 needs { Win } {
+    let box = Win.long(hwnd, USER_DATA).to_u64()
+    if box == 0 { return Win.otherwise(hwnd, message, w, l) }
+    let overlay = std.hot.try_with_box<Inbox, bool>(box, { i => i.overlay }) ?? false
+    match message {
+        0x0F => {                                               // WM_PAINT
+            let p = Paint {}
+            let dc = Win.begin_paint(hwnd, mut p)
+            let (from, iw, ih) = std.hot.try_with_box<Inbox, (u64, i32, i32)>(box, { i => (i.dc, i.w, i.h) }) ?? (0, 0, 0)
+            if from != 0 { let _ = Win.copy(dc, 0, 0, iw, ih, from, 0, 0, 0xCC0020) }
+            let r = Rect {}
+            let _ = Win.client_rect(hwnd, mut r)                // while the window is being pulled larger
+            if r.r > iw { let _ = Win.fill(dc, Rect { l: iw, t: 0, r: r.r, b: r.b }, Win.stock(4)) }
+            if r.b > ih { let _ = Win.fill(dc, Rect { l: 0, t: ih, r: r.r, b: r.b }, Win.stock(4)) }
+            let _ = Win.end_paint(hwnd, p)
+            return 0
+        }
+        0x14 => return 1                                        // WM_ERASEBKGND: no flicker
+        0x10 => { if !overlay { note(box, .Close) }; return 0 } // WM_CLOSE
+        0x05 => { note(box, .Resized); return 0 }
+        0x03 => { note(box, .Moved); return 0 }
+        0x06 => { note(box, .Active((w & 0xFFFF) != 0)) }       // WM_ACTIVATE
+        0x18 => {}
+        0x21 => { if overlay { return 3 } }                     // WM_MOUSEACTIVATE: the overlay never takes the keyboard
+        0x24 => {                                               // WM_GETMINMAXINFO
+            let (lw, lh) = std.hot.try_with_box<Inbox, (i32, i32)>(box, { i => (i.least_w, i.least_h) }) ?? (0, 0)
+            if lw > 0 {
+                let least: [u16; 4] = [(lw & 0xFFFF).to_u16(), 0, (lh & 0xFFFF).to_u16(), 0]
+                Win.put16(l.to_u64() + 24, least, 8)
+                return 0
+            }
+        }
+        0x20 => {                                               // WM_SETCURSOR, inside the window
+            if (l & 0xFFFF) == 1 {
+                let c = std.hot.try_with_box<Inbox, u64>(box, { i => i.cursor }) ?? 0
+                if c != 0 { let _ = Win.set_cursor(c); return 1 }
+            }
+        }
+        0x0200 => {
+            let was = std.hot.try_with_box_mut<Inbox, bool>(box, { mut i: Inbox => { let o = i.over; i.over = true; i.events.push(.Move(low(l), high(l))); o } }) ?? true
+            if !was { let t = TrackLeave { hwnd }; let _ = Win.track(mut t) }
+            return 0
+        }
+        0x02A3 => { let _ = std.hot.try_with_box_mut<Inbox, ()>(box, { mut i: Inbox => { i.over = false; i.events.push(.Leave) } }); return 0 }
+        0x0201 | 0x0203 => { let _ = Win.capture_mouse(hwnd); note(box, .Move(low(l), high(l))); note(box, .Down); return 0 }
+        0x0202 => { note(box, .Move(low(l), high(l))); note(box, .Up); let _ = Win.release_mouse(); return 0 }
+        0x0205 => { note(box, .Move(low(l), high(l))); note(box, .RightUp); return 0 }
+        0x0215 => { note(box, .Lost); return 0 }                // WM_CAPTURECHANGED
+        0x020A => { note(box, .Wheel(high(w.to_i64()).to_f64() / 120.0)); return 0 }
+        0x0100 | 0x0104 => {                                    // a key; ALT+F4 and ALT+SPACE stay with Windows
+            let code = w.to_u32()
+            if code >= 0x10 && code <= 0x12 { note(box, .Held); return 0 }
+            if message == 0x0104 && (code == 0x73 || code == 0x20) { return Win.otherwise(hwnd, message, w, l) }
+            note(box, .Key(code, (l & 0x40000000) != 0))
+            return 0
+        }
+        0x0101 | 0x0105 => {
+            let code = w.to_u32()
+            if code == 0x2C { note(box, .Key(code, false)) }    // PRINTSCREEN only ever comes up
+            if code >= 0x10 && code <= 0x12 { note(box, .Held); return 0 }
+        }
+        0x0106 => { if w != 32 { return 0 } }                   // WM_SYSCHAR would beep
+        0x0312 => { note(box, .Hotkey(w - 1)); return 0 }
+        0x0113 => { note(box, .Tick); return 0 }
+        0x0233 => { note(box, .Drop(w)); return 0 }
+        0x02E0 => {                                             // WM_DPICHANGED: another screen, and the place it suggests
+            let v: [u16; 8] = [0; 8]
+            Win.get16(mut v, l.to_u64(), 16)
+            note(box, .Scale(Rect { l: whole(v[0], v[1]), t: whole(v[2], v[3]), r: whole(v[4], v[5]), b: whole(v[6], v[7]) }))
+            return 0
+        }
+        _ => {}
+    }
+    Win.otherwise(hwnd, message, w, l)
+}
+fn whole(low: u16, high: u16) -> i32 { let v = low.to_i64() + high.to_i64() * 65536; (if v > 0x7FFFFFFF { v - 0x100000000 } else { v }).to_i32() }
+
+/// Called once for each monitor.
+@c_fn("rp_monitor_proc")
+pub fn monitor_proc(monitor: u64, _dc: u64, _rect: u64, box: u64) -> i32 needs { Win } {
+    let i = MonitorInfo {}
+    if Win.monitor_info(monitor, mut i) != 0 {
+        let _ = std.hot.try_with_box_mut<Vec<MonitorInfo>, ()>(box, { mut all: Vec<MonitorInfo> => all.push(i) })
+    }
+    1
+}
+/// Every screen, the main one first.
+pub fn screens() -> Vec<MonitorInfo> needs { Win } {
+    let box = std.hot.box_new<Vec<MonitorInfo>>([])
+    let _ = Win.each_monitor(0, 0, Win.monitor_proc().raw(), box)
+    let all = std.hot.box_into_inner<Vec<MonitorInfo>>(box)
+    let out: Vec<MonitorInfo> = []
+    for m in all { if (m.flags & 1) != 0 { out.push(m) } }
+    for m in all { if (m.flags & 1) == 0 { out.push(m) } }
+    out
+}
+
+// ---- Pictures
+
+/// A bitmap in memory that can be painted from and into.
+pub struct Canvas { dc: u64 = 0, bitmap: u64 = 0, before: u64 = 0, w: i32 = 0, h: i32 = 0, swapped: Vec<u8> = [] }
+
+pub fn Canvas.close(mut c: Canvas) needs { Win } {
+    if c.dc == 0 { return }
+    let _ = Win.select(c.dc, c.before)
+    let _ = Win.delete(c.bitmap)
+    let _ = Win.delete_dc(c.dc)
+    c.dc = 0
+    c.w = 0
+    c.h = 0
+}
+pub fn Canvas.fit(mut c: Canvas, w: i32, h: i32) needs { Win } {
+    if c.dc != 0 && c.w == w && c.h == h { return }
+    c.close()
+    let screen = Win.screen_dc(0)
+    c.dc = Win.memory_dc(screen)
+    let bits: u64 = 0
+    c.bitmap = Win.dib(screen, BitmapInfo { w, h: 0 - h }, 0, mut bits, 0, 0)
+    c.before = Win.select(c.dc, c.bitmap)
+    let _ = Win.end_dc(0, screen)
+    c.w = w
+    c.h = h
+}
+/// Takes over a painted sheet: red, green, blue and how solid it is, with the colors already dimmed by that.
+pub fn Canvas.take(mut c: Canvas, w: i32, h: i32, rgba: [u8]) needs { Win } {
+    c.fit(w, h)
+    if c.swapped.len() != rgba.len { c.swapped = Vec.filled<u8>(rgba.len, 0) }
+    let i: u64 = 0
+    while i + 4 <= rgba.len {
+        c.swapped[i] = rgba[i + 2]
+        c.swapped[i + 1] = rgba[i + 1]
+        c.swapped[i + 2] = rgba[i]
+        c.swapped[i + 3] = rgba[i + 3]
+        i += 4
+    }
+    let _ = Win.write_bitmap(c.dc, c.bitmap, 0, h.to_u32(), c.swapped, BitmapInfo { w, h: 0 - h }, 0)
+}
+/// The pixels of a bitmap: blue, green, red and one more.
+pub fn pixels_of(dc: u64, bitmap: u64, w: i32, h: i32) -> Vec<u8> needs { Win } {
+    let out = Vec.filled<u8>(w.to_u64() * h.to_u64() * 4, 0)
+    let info = BitmapInfo { w, h: 0 - h }
+    if Win.read_bitmap(dc, bitmap, 0, h.to_u32(), mut out, mut info, 0) == 0 { return [] }
+    out
+}
+/// A copy of part of the desktop, as it is on the screen.
+pub fn copy_screen(r: Rect) -> Vec<u8> needs { Win } {
+    let w = r.r - r.l
+    let h = r.b - r.t
+    if w <= 0 || h <= 0 { return [] }
+    let c = Canvas {}
+    c.fit(w, h)
+    let screen = Win.screen_dc(0)
+    let done = Win.copy(c.dc, 0, 0, w, h, screen, r.l, r.t, 0x00CC0020)
+    let out: Vec<u8> = if done != 0 { pixels_of(c.dc, c.bitmap, w, h) } else { [] }
+    let _ = Win.end_dc(0, screen)
+    c.close()
+    out
+}
+
+// ---- Which part of a window can be seen
+
+/// What is left of a rectangle after others were cut out of it.
+pub fn cut(own: Rect, others: Vec<Rect>) -> Vec<Rect> {
+    let left: Vec<Rect> = [own]
+    for o in others {
+        let next: Vec<Rect> = []
+        for r in left {
+            if o.l >= r.r || o.r <= r.l || o.t >= r.b || o.b <= r.t { next.push(r); continue }
+            if o.t > r.t { next.push(Rect { l: r.l, t: r.t, r: r.r, b: o.t }) }
+            if o.b < r.b { next.push(Rect { l: r.l, t: o.b, r: r.r, b: r.b }) }
+            let t = std.num.max(r.t, o.t)
+            let b = std.num.min(r.b, o.b)
+            if o.l > r.l { next.push(Rect { l: r.l, t, r: o.l, b }) }
+            if o.r < r.r { next.push(Rect { l: o.r, t, r: r.r, b }) }
+        }
+        left = move next
+    }
+    left
+}
+pub fn outline(hwnd: u64) -> Rect needs { Win } {
+    let r = Rect {}
+    if Win.drawn_rect(hwnd, 9, mut r, 16) != 0 || r.r <= r.l { let _ = Win.window_rect(hwnd, mut r) }       // as it is drawn: without the unseen border for resizing
+    r
+}
+/// The parts of a window that nothing covers. A click-through overlay covers nothing: what is under it shows.
+pub fn visible_parts(hwnd: u64) -> Vec<Rect> needs { Win } {
+    if Win.visible(hwnd) == 0 || Win.iconic(hwnd) != 0 { return [] }
+    let over: Vec<Rect> = []
+    let other = Win.above(hwnd, 3)                              // the next one in front
+    let most: u64 = 0
+    while other != 0 && most < 2000 {
+        most += 1
+        let style = Win.long(other, -20)
+        let through = (style & 0x80000) != 0 && (style & 0x20) != 0
+        if Win.visible(other) != 0 && Win.iconic(other) == 0 && !through {
+            let cloaked: u32 = 0                                // on another virtual desktop, or an app that was put to sleep
+            if !(Win.cloaked(other, 14, mut cloaked, 4) == 0 && cloaked != 0) { over.push(outline(other)) }
+        }
+        other = Win.above(other, 3)
+    }
+    cut(outline(hwnd), over)
+}

@@ -137,3 +137,30 @@ pub fn Reader.read(r: Reader, move job: Job) -> Answer needs { std.sys.Fs } {
     out.kept = job.shots.try_remove(at)
     out
 }
+
+/// Whether two pictures of a screen show the same, apart from a clock or a cursor.
+fn looks_the_same(a: rp.vision.Picture, b: rp.vision.Picture) -> bool {
+    if a.w != b.w || a.h != b.h { return false }
+    let step = std.num.max<u64>(1, a.w / 240)
+    let all: u64 = 0
+    let apart: u64 = 0
+    let y = step / 2
+    while y < a.h {
+        let x = step / 2
+        while x < a.w {
+            all += 1
+            for c in 0..3 { let i = (y * a.w + x) * 3 + c; let d = a.px[i].to_i64() - b.px[i].to_i64(); if d > 12 || d < -12 { apart += 1; break } }
+            x += step
+        }
+        y += step
+    }
+    apart * 100 <= all
+}
+/// Out of two pictures of a screen, taken in two ways, the one to read first, and the other where it shows something else.
+pub fn choose_shot(shown: Option<Shot>, move copied: Shot) -> (Shot, Option<Shot>) {
+    let .Some(s) = shown else { return (copied, .None) }
+    let first = Shot { picture: s.picture.clone(), usable: s.usable.clone() }
+    if s.one_color() { return (copied, .None) }
+    if copied.one_color() || looks_the_same(s.picture, copied.picture) { return (first, .None) }
+    (first, .Some(copied))
+}

@@ -10,7 +10,9 @@ namespace rp.win
 @repr(C) @derive(Copy) pub struct WndClass { size: u32, style: u32, proc: u64, extra: i32, wextra: i32, instance: u64, icon: u64, cursor: u64, brush: u64, menu: u64, name: u64, small: u64 }
 @repr(C) @derive(Copy) pub struct Paint { dc: u64 = 0, erase: i32 = 0, rect: Rect = Rect {}, a: i32 = 0, b: i32 = 0, c: [u32; 9] = [0; 9] }
 @repr(C) @derive(Copy) pub struct BitmapInfo { size: u32 = 40, w: i32, h: i32, planes: u16 = 1, bits: u16 = 32, compression: u32 = 0, bytes: u32 = 0, xppm: i32 = 0, yppm: i32 = 0, used: u32 = 0, important: u32 = 0, colors: u32 = 0 }
+@repr(C) @derive(Copy) pub struct BitmapHead { kind: i32 = 0, w: i32 = 0, h: i32 = 0, row: i32 = 0, planes: u16 = 0, bits: u16 = 0, pad: u32 = 0, at: u64 = 0 }
 @repr(C) @derive(Copy) pub struct Blend { op: u8 = 0, flags: u8 = 0, alpha: u8 = 255, format: u8 = 1 }
+@repr(C) @derive(Copy) pub struct Whole { n: i32 }
 @repr(C) @derive(Copy) pub struct Size { w: i32, h: i32 }
 @repr(C) @derive(Copy) pub struct MonitorInfo { size: u32 = 40, all: Rect = Rect {}, work: Rect = Rect {}, flags: u32 = 0 }
 @repr(C) @derive(Copy) pub struct TrackLeave { size: u32 = 24, flags: u32 = 2, hwnd: u64, hover: u32 = 0, pad: u32 = 0 }
@@ -56,7 +58,8 @@ pub extern service Win {
     fn set_long(hwnd: u64, index: i32, value: i64) -> i64 = "SetWindowLongPtrW"
     fn dirty(hwnd: u64, rect: u64, erase: i32) -> i32 = "InvalidateRect"
     fn get_message(mut m: Msg, hwnd: u64, from: u32, to: u32) -> i32 = "GetMessageW"
-    fn translate(m: Msg) -> i32 = "TranslateMessage"
+    fn peek_message(mut m: Msg, hwnd: u64, from: u32, to: u32, how: u32) -> i32 = "PeekMessageW"
+    fn otherwise(hwnd: u64, message: u32, w: u64, l: i64) -> i64 = "DefWindowProcW"
     fn dispatch(m: Msg) -> i64 = "DispatchMessageW"
     fn timer(hwnd: u64, id: u64, ms: u32, proc: u64) -> u64 = "SetTimer"
     fn begin_paint(hwnd: u64, mut p: Paint) -> u64 = "BeginPaint"
@@ -83,7 +86,16 @@ pub extern service Win {
     fn metric(index: i32) -> i32 = "GetSystemMetrics"
     fn cloaked(hwnd: u64, what: u32, mut value: u32, size: u32) -> i32 = "DwmGetWindowAttribute"
     fn drawn_rect(hwnd: u64, what: u32, mut r: Rect, size: u32) -> i32 = "DwmGetWindowAttribute"
+    fn dress(hwnd: u64, what: u32, value: Whole, size: u32) -> i32 = "DwmSetWindowAttribute"
     fn flush() -> i32 = "DwmFlush"
+    fn each_monitor(dc: u64, clip: u64, call: u64, with: u64) -> i32 = "EnumDisplayMonitors"
+    fn menu() -> u64 = "CreatePopupMenu"
+    fn menu_item(menu: u64, flags: u32, id: u64, @ptr text: [u16]) -> i32 = "AppendMenuW"
+    fn show_menu(menu: u64, flags: u32, x: i32, y: i32, reserved: i32, hwnd: u64, rect: u64) -> i32 = "TrackPopupMenu"
+    fn drop_menu(menu: u64) -> i32 = "DestroyMenu"
+    fn to_front(hwnd: u64) -> i32 = "SetForegroundWindow"
+    @c_symbol("rp_window_proc") fn window_proc() -> std.ffi.CFn<u64>
+    @c_symbol("rp_monitor_proc") fn monitor_proc() -> std.ffi.CFn<u64>
     fn open_clipboard(hwnd: u64) -> i32 = "OpenClipboard"
     fn close_clipboard() -> i32 = "CloseClipboard"
     fn clipboard(format: u32) -> u64 = "GetClipboardData"
@@ -102,14 +114,16 @@ pub extern service Win {
     fn end_dc(hwnd: u64, dc: u64) -> i32 = "ReleaseDC"
     fn memory_dc(dc: u64) -> u64 = "CreateCompatibleDC"
     fn delete_dc(dc: u64) -> i32 = "DeleteDC"
+    fn bitmap(dc: u64, w: i32, h: i32) -> u64 = "CreateCompatibleBitmap"
     fn dib(dc: u64, info: BitmapInfo, usage: u32, mut bits: u64, section: u64, offset: u32) -> u64 = "CreateDIBSection"
+    fn write_bitmap(dc: u64, bitmap: u64, start: u32, lines: u32, @ptr pixels: [u8], info: BitmapInfo, usage: u32) -> i32 = "SetDIBits"
+    fn read_bitmap(dc: u64, bitmap: u64, start: u32, lines: u32, @ptr mut pixels: [u8], mut info: BitmapInfo, usage: u32) -> i32 = "GetDIBits"
+    fn about_bitmap(bitmap: u64, size: i32, mut about: BitmapHead) -> i32 = "GetObjectW"
+    fn fill(dc: u64, r: Rect, brush: u64) -> i32 = "FillRect"
     fn select(dc: u64, what: u64) -> u64 = "SelectObject"
     fn delete(what: u64) -> i32 = "DeleteObject"
     fn copy(to: u64, x: i32, y: i32, w: i32, h: i32, from: u64, sx: i32, sy: i32, how: u32) -> i32 = "BitBlt"
     fn stock(index: i32) -> u64 = "GetStockObject"
-    fn rect_region(l: i32, t: i32, r: i32, b: i32) -> u64 = "CreateRectRgn"
-    fn combine(to: u64, a: u64, b: u64, how: i32) -> i32 = "CombineRgn"
-    fn region_data(area: u64, n: u32, @ptr mut out: [i32]) -> u32 = "GetRegionData"
 }
 
 /// Text as Windows takes it: UTF-16 with a zero at the end.
